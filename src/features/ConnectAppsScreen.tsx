@@ -1,10 +1,11 @@
 import { useCallback } from 'react';
-import { Pressable, ScrollView, StyleSheet, Switch, Text, View } from 'react-native';
+import { ScrollView, StyleSheet, Switch, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
 import { CalendarDays, ChevronRight, MessageSquare, Phone, Users } from 'lucide-react-native';
 
 import { AppHeader } from '@/components/AppHeader';
+import { PressableHighlight } from '@/components/PressableHighlight';
 import { useTabBarFootprint } from '@/platform/tab-bar';
 import { useCalendarSync } from '@/features/calendar-sync-context';
 import { useI18n } from '@/i18n/I18nProvider';
@@ -86,21 +87,20 @@ export function ConnectAppsScreen() {
               />
             </View>
             {consent.calendar && permission === 'denied' ? (
-              <Pressable
+              <PressableHighlight
                 accessibilityRole="button"
                 accessibilityLabel={strings.connectApps.denied}
                 testID="connect-calendar-denied"
-                style={({ pressed }) => [
-                  styles.syncRow,
-                  pressed ? { backgroundColor: tokens.overlayPressed } : null,
-                ]}
+                highlightInset="flush"
+                highlightRadius={radius.field}
+                style={styles.syncRow}
                 onPress={() => openAppSettings()}
               >
                 <Text style={[styles.syncMeta, { color: tokens.danger }]}>
                   {strings.connectApps.denied}
                 </Text>
                 <ChevronRight size={16} color={tokens.textPlaceholder} />
-              </Pressable>
+              </PressableHighlight>
             ) : null}
             {consent.calendar && permission === 'granted' && calendars.length === 0 ? (
               <Text
@@ -144,21 +144,20 @@ export function ConnectAppsScreen() {
               />
             </View>
             {consent.contacts && contactsPermission === 'denied' ? (
-              <Pressable
+              <PressableHighlight
                 accessibilityRole="button"
                 accessibilityLabel={strings.connectApps.denied}
                 testID="connect-contacts-denied"
-                style={({ pressed }) => [
-                  styles.syncRow,
-                  pressed ? { backgroundColor: tokens.overlayPressed } : null,
-                ]}
+                highlightInset="flush"
+                highlightRadius={radius.field}
+                style={styles.syncRow}
                 onPress={() => openAppSettings()}
               >
                 <Text style={[styles.syncMeta, { color: tokens.danger }]}>
                   {strings.connectApps.denied}
                 </Text>
                 <ChevronRight size={16} color={tokens.textPlaceholder} />
-              </Pressable>
+              </PressableHighlight>
             ) : null}
           </View>
 
@@ -198,21 +197,20 @@ export function ConnectAppsScreen() {
                 />
               </View>
               {consent.sms && smsPermission === 'denied' ? (
-                <Pressable
+                <PressableHighlight
                   accessibilityRole="button"
                   accessibilityLabel={strings.connectApps.denied}
                   testID="connect-sms-denied"
-                  style={({ pressed }) => [
-                    styles.syncRow,
-                    pressed ? { backgroundColor: tokens.overlayPressed } : null,
-                  ]}
+                  highlightInset="flush"
+                  highlightRadius={radius.field}
+                  style={styles.syncRow}
                   onPress={() => openAppSettings()}
                 >
                   <Text style={[styles.syncMeta, { color: tokens.danger }]}>
                     {strings.connectApps.denied}
                   </Text>
                   <ChevronRight size={16} color={tokens.textPlaceholder} />
-                </Pressable>
+                </PressableHighlight>
               ) : null}
             </View>
           ) : null}
@@ -302,7 +300,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     minHeight: layout.hitTarget - 8,
-    borderRadius: radius.pill,
+    borderRadius: radius.field,
     ...continuousCorners,
     paddingHorizontal: 8,
     gap: 8,

@@ -1,11 +1,12 @@
 import { useCallback, useRef, useState, type ReactNode } from 'react';
-import { Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useLocalSearchParams, useNavigation, useRouter } from 'expo-router';
 import { ChevronRight, CloudOff, FileText, Folder } from 'lucide-react-native';
 
 import { ScreenHeader, TOP_EDGES } from '@/platform/screen-header';
 import { EmptyState, SkeletonList } from '@/components/ListStates';
+import { PressableHighlight } from '@/components/PressableHighlight';
 import type { KnowledgeDocument } from '@/core/api/types';
 import { KnowledgeApi } from '@/core/api/knowledge';
 import { useAuth } from '@/features/auth';
@@ -169,12 +170,14 @@ export function KnowledgeDocsScreen() {
           const folder = isKnowledgeFolder(doc);
           const docId = knowledgeDocumentId(doc) || label;
           return (
-            <Pressable
+            <PressableHighlight
               key={docId}
               accessibilityRole="button"
               accessibilityLabel={folder ? `${label}, ${strings.knowledge.folder}` : label}
               testID={`knowledge-doc-${docId}`}
-              style={({ pressed }) => [
+              highlightInset="inset"
+              highlightRadius={radius.field}
+              style={[
                 styles.row,
                 index < current.docs.length - 1
                   ? {
@@ -182,7 +185,6 @@ export function KnowledgeDocsScreen() {
                       borderBottomColor: tokens.separator,
                     }
                   : null,
-                pressed ? { backgroundColor: tokens.overlayPressed } : null,
               ]}
               onPress={() => openDoc(doc)}
             >
@@ -195,7 +197,7 @@ export function KnowledgeDocsScreen() {
                 {label}
               </Text>
               {folder ? <ChevronRight size={18} color={tokens.textTertiary} /> : null}
-            </Pressable>
+            </PressableHighlight>
           );
         })}
       </View>

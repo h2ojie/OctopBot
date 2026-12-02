@@ -264,10 +264,7 @@ describe('interactive HITL question cards', () => {
         {
           question: 'Which database?',
           header: 'Database',
-          options: [
-            { label: 'Postgres', description: 'Relational' },
-            { label: 'SQLite' },
-          ],
+          options: [{ label: 'Postgres', description: 'Relational' }, { label: 'SQLite' }],
         },
       ]),
       'Confirmation needed',
@@ -282,9 +279,7 @@ describe('interactive HITL question cards', () => {
     });
     expect(parsed.questions?.[0]?.options?.map(o => o.label)).toEqual(['Postgres', 'SQLite']);
     expect(parsed.allowedDecisions).toEqual(['respond']);
-    expect(parsed.actions).toEqual([
-      { name: 'ask_user_question', allowedDecisions: ['respond'] },
-    ]);
+    expect(parsed.actions).toEqual([{ name: 'ask_user_question', allowedDecisions: ['respond'] }]);
   });
 
   it('parses questions the model emitted as a JSON string', () => {
@@ -385,7 +380,7 @@ describe('interactive HITL question cards', () => {
     expect(state.turns.at(-1)).toMatchObject({ kind: 'user', text: 'Yes' });
   });
 
-  it('restores the pending and drops the answer when the resume fails', () => {
+  it('restores the pending, shows an error, and drops the answer when the resume fails', () => {
     let state = reduceChatTurn(initialChatTurnState(), {
       type: 'threadReady',
       threadId: 't-1',
@@ -407,6 +402,179 @@ describe('interactive HITL question cards', () => {
       restore: pending,
     });
     expect(state.hitl?.pendingId).toBe('p-1');
+    expect(state.busy).toBe(true);
     expect(state.turns.some(t => t.kind === 'user' && t.text === 'Yes')).toBe(false);
+    expect(state.turns.filter(t => t.kind === 'error')).toHaveLength(1);
+    expect(state.turns.at(-2)).toMatchObject({ kind: 'error', text: 'network down' });
+    expect(state.turns.at(-1)).toMatchObject({
+      kind: 'hitl',
+      pendingId: 'p-1',
+      actionType: 'question',
+    });
+  });
+
+  it('clears the previous retry error and restored card when retrying hitlDecide', () => {
+    let state = reduceChatTurn(initialChatTurnState(), {
+      type: 'threadReady',
+      threadId: 't-1',
+    });
+    state = reduceChatTurn(state, {
+      type: 'frame',
+      frame: askFrame([{ question: 'Ship it?', options: [{ label: 'Yes' }] }]),
+      defaults: {
+        hitlTitle: 'Confirmation needed',
+        hitlQuestionTitle: 'Response needed',
+        sendFailed: 'failed',
+      },
+    });
+    const pending = state.hitl;
+    state = reduceChatTurn(state, { type: 'hitlDecide', userMessage: 'Yes' });
+    state = reduceChatTurn(state, {
+      type: 'hitlFailed',
+      message: 'network down',
+      restore: pending,
+    });
+    state = reduceChatTurn(state, { type: 'hitlDecide', userMessage: 'Yes' });
+    expect(state.hitl).toBeNull();
+    expect(state.turns.filter(t => t.kind === 'hitl')).toHaveLength(0);
+    expect(state.turns.filter(t => t.kind === 'error')).toHaveLength(0);
+    expect(state.turns.at(-1)).toMatchObject({ kind: 'user', text: 'Yes' });
+  });
+
+  it('appends an error and clears busy when hitlFailed has no restore', () => {
+    let state = reduceChatTurn(initialChatTurnState(), {
+      type: 'threadReady',
+      threadId: 't-1',
+    });
+    state = reduceChatTurn(state, {
+      type: 'frame',
+      frame: askFrame([{ question: 'Ship it?', options: [{ label: 'Yes' }] }]),
+      defaults: {
+        hitlTitle: 'Confirmation needed',
+        hitlQuestionTitle: 'Response needed',
+        sendFailed: 'failed',
+      },
+    });
+    state = reduceChatTurn(state, { type: 'hitlDecide', userMessage: 'Yes' });
+    state = reduceChatTurn(state, { type: 'hitlFailed', message: 'aborted' });
+    expect(state.hitl).toBeNull();
+    expect(state.busy).toBe(false);
+    expect(state.turns.at(-1)).toMatchObject({ kind: 'error', text: 'aborted' });
+  });
+
+  it('clears optimisticUserId on terminal frames so later failures cannot drop committed answers', () => {
+    let state = reduceChatTurn(initialChatTurnState(), {
+      type: 'threadReady',
+      threadId: 't-1',
+    });
+    state = reduceChatTurn(state, {
+      type: 'frame',
+      frame: askFrame([{ question: 'Ship it?', options: [{ label: 'Yes' }] }]),
+      defaults: {
+        hitlTitle: 'Confirmation needed',
+        hitlQuestionTitle: 'Response needed',
+        sendFailed: 'failed',
+      },
+    });
+    state = reduceChatTurn(state, { type: 'hitlDecide', userMessage: 'Yes' });
+    state = reduceChatTurn(state, {
+      type: 'frame',
+      frame: { type: 'done', thread_id: 't-1' },
+      defaults: {
+        hitlTitle: 'Confirmation needed',
+        hitlQuestionTitle: 'Response needed',
+        sendFailed: 'failed',
+      },
+    });
+    expect(state.optimisticUserId).toBeNull();
+    state = reduceChatTurn(state, {
+      type: 'hitlFailed',
+      message: 'late error',
+      restore: null,
+    });
+    expect(state.turns.some(t => t.kind === 'user' && t.text === 'Yes')).toBe(true);
+  });
+
+  it('attaches process summary to the assistant turn and resets counts on next userSend', () => {
+    let state = reduceChatTurn(initialChatTurnState(), {
+      type: 'threadReady',
+      threadId: 't-1',
+    });
+    state = reduceChatTurn(state, { type: 'userSend', text: 'first' });
+    state = reduceChatTurn(state, {
+      type: 'frame',
+      frame: { type: 'reasoning', content: 'thinking 1', thread_id: 't-1' },
+      defaults: { hitlTitle: 'HITL', sendFailed: 'failed' },
+    });
+    state = reduceChatTurn(state, {
+      type: 'frame',
+      frame: { type: 'tool_call_chunk', name: 'search', index: 0, args: '', thread_id: 't-1' },
+      defaults: { hitlTitle: 'HITL', sendFailed: 'failed' },
+    });
+    state = reduceChatTurn(state, { type: 'flushTokens', delta: 'hello ' });
+    state = reduceChatTurn(state, {
+      type: 'frame',
+      frame: { type: 'tool_call_chunk', name: 'read_file', index: 1, args: '', thread_id: 't-1' },
+      defaults: { hitlTitle: 'HITL', sendFailed: 'failed' },
+    });
+    const firstAssistant = state.turns.at(-1);
+    expect(firstAssistant).toMatchObject({
+      kind: 'assistant',
+      text: 'hello ',
+      process: { tools: 2, thinking: 1 },
+    });
+
+    state = reduceChatTurn(state, { type: 'userSend', text: 'second' });
+    expect(state.process.tools).toBe(0);
+    expect(state.process.thinking).toBe(0);
+    expect(state.turns[1]).toMatchObject({
+      kind: 'assistant',
+      process: { tools: 2, thinking: 1 },
+    });
+    state = reduceChatTurn(state, { type: 'flushTokens', delta: 'plain reply' });
+    expect(state.turns.at(-1)).toMatchObject({
+      kind: 'assistant',
+      text: 'plain reply',
+      process: undefined,
+    });
+  });
+
+  it('attaches process summary onto a hitl turn when paused before assistant text', () => {
+    let state = reduceChatTurn(initialChatTurnState(), {
+      type: 'threadReady',
+      threadId: 't-1',
+    });
+    state = reduceChatTurn(state, { type: 'userSend', text: 'ask me' });
+    state = reduceChatTurn(state, {
+      type: 'frame',
+      frame: { type: 'reasoning', content: 'deciding', thread_id: 't-1' },
+      defaults: { hitlTitle: 'HITL', sendFailed: 'failed' },
+    });
+    state = reduceChatTurn(state, {
+      type: 'frame',
+      frame: {
+        type: 'tool_call_chunk',
+        name: 'ask_user_question',
+        index: 0,
+        args: '',
+        thread_id: 't-1',
+      },
+      defaults: { hitlTitle: 'HITL', sendFailed: 'failed' },
+    });
+    state = reduceChatTurn(state, {
+      type: 'frame',
+      frame: askFrame([{ question: 'Ship it?', options: [{ label: 'Yes' }] }]),
+      defaults: {
+        hitlTitle: 'Confirmation needed',
+        hitlQuestionTitle: 'Response needed',
+        sendFailed: 'failed',
+      },
+    });
+    expect(state.turns.at(-1)).toMatchObject({
+      kind: 'hitl',
+      pendingId: 'p-1',
+      process: { tools: 1, thinking: 1 },
+    });
+    expect(state.hitl?.process).toMatchObject({ tools: 1, thinking: 1 });
   });
 });

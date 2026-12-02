@@ -1,16 +1,9 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import { StyleSheet, View } from 'react-native';
-import Animated, {
-  Easing,
-  useAnimatedStyle,
-  useSharedValue,
-  withTiming,
-} from 'react-native-reanimated';
+import Animated, { useAnimatedStyle, useSharedValue, withTiming } from 'react-native-reanimated';
 import { scheduleOnRN } from 'react-native-worklets';
 
-import { motion } from '@/theme';
-
-const EASE_OUT = Easing.bezier(0.23, 1, 0.32, 1);
+import { EASE_OUT, motion } from '@/theme';
 
 interface CollapsibleProps {
   expanded: boolean;

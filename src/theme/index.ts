@@ -1,5 +1,6 @@
 export * from './tokens';
 export * from './palettes';
 export * from './syntax-colors';
+export * from './motion';
 export * from './useStackAnimation';
 export { ThemeProvider, useTheme, useTokens } from './ThemeProvider';

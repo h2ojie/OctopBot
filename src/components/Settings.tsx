@@ -1,7 +1,8 @@
-import { Pressable, StyleSheet, Switch, Text, View } from 'react-native';
+import { StyleSheet, Switch, Text, View } from 'react-native';
 import { Check, ChevronRight } from 'lucide-react-native';
 import type { ReactNode } from 'react';
 
+import { PressableHighlight } from '@/components/PressableHighlight';
 import { continuousCorners, layout, radius, typeScale, useTokens } from '@/theme';
 
 /**
@@ -71,14 +72,16 @@ export function SettingsRow({
   const isChoice = selected !== undefined;
 
   return (
-    <Pressable
+    <PressableHighlight
       accessibilityRole={isChoice ? 'radio' : onPress ? 'button' : 'text'}
       accessibilityState={isChoice ? { selected } : undefined}
       accessibilityLabel={value ? `${title}, ${value}` : title}
       disabled={!onPress}
+      highlightInset="inset"
+      highlightRadius={radius.field}
       testID={testID}
       onPress={onPress}
-      style={({ pressed }) => [styles.row, pressed ? { backgroundColor: t.overlayPressed } : null]}
+      style={styles.row}
     >
       <View
         style={[
@@ -109,7 +112,7 @@ export function SettingsRow({
         {selected ? <Check size={20} strokeWidth={2.5} color={t.accent} /> : null}
         {disclosure ? <ChevronRight size={18} color={t.textPlaceholder} /> : null}
       </View>
-    </Pressable>
+    </PressableHighlight>
   );
 }
 

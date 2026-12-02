@@ -80,6 +80,10 @@ export class CronApi {
     return this.http.get(`/api/agents/${agentId}/cron`);
   }
 
+  get(agentId: string, cronId: string): Promise<CronJob> {
+    return this.http.get(`/api/agents/${agentId}/cron/${cronId}`);
+  }
+
   create(agentId: string, draft: CronJobDraft): Promise<CronJob> {
     return this.http.post(`/api/agents/${agentId}/cron`, draft);
   }

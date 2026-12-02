@@ -2,7 +2,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Alert } from 'react-native';
 
-import { VoiceApi } from '@/core/api/voice';
+import { isVoiceSttSupported, VoiceApi } from '@/core/api/voice';
+import type { HttpClient } from '@/core/api/http';
 import type { ActiveVoice } from '@/core/api/types';
 import { useAuth } from '@/features/auth';
 import { useI18n } from '@/i18n/I18nProvider';
@@ -44,10 +45,11 @@ export function useVoiceInput(handlers: VoiceInputHandlers) {
   const { locale, t: strings } = useI18n();
   const [recording, setRecording] = useState(false);
   const [transcribing, setTranscribing] = useState(false);
-  const [active, setActive] = useState<ActiveVoice>({
-    stt: BROWSER_STT,
-    tts: BROWSER_STT,
-  });
+  const [voiceConfig, setVoiceConfig] = useState<{
+    client: HttpClient;
+    active: ActiveVoice | null;
+  }>({ client: httpClient, active: null });
+  const active = voiceConfig.client === httpClient ? voiceConfig.active : null;
 
   const handlersRef = useRef(handlers);
   handlersRef.current = handlers;
@@ -60,10 +62,14 @@ export function useVoiceInput(handlers: VoiceInputHandlers) {
       .getActive()
       .then(next => {
         if (!cancelled) {
-          setActive(next);
+          setVoiceConfig({ client: httpClient, active: next });
         }
       })
-      .catch(() => undefined);
+      .catch(() => {
+        if (!cancelled) {
+          setVoiceConfig({ client: httpClient, active: null });
+        }
+      });
     return () => {
       cancelled = true;
       void recorderRef.current?.cancel();
@@ -183,6 +189,7 @@ export function useVoiceInput(handlers: VoiceInputHandlers) {
     language,
     promptMicPermission,
     reportError,
+    strings.voice.micDenied,
     strings.voice.micNotAvailable,
     strings.voice.micUnavailable,
     strings.voice.sttFailed,
@@ -206,23 +213,25 @@ export function useVoiceInput(handlers: VoiceInputHandlers) {
     }
   }, [promptMicPermission, reportError, strings.voice.micNotAvailable]);
 
+  const supported = isVoiceSttSupported(active, speech.isAvailable());
+
   const start = useCallback(async () => {
-    if (recording || transcribing) {
+    if (!supported || recording || transcribing) {
       return;
     }
     // Branch on the cached active provider so the mic starts immediately;
     // refresh in the background for the next tap.
-    const stt = active.stt || BROWSER_STT;
+    const stt = active?.stt || BROWSER_STT;
     void new VoiceApi(httpClient)
       .getActive()
-      .then(next => setActive(next))
+      .then(next => setVoiceConfig({ client: httpClient, active: next }))
       .catch(() => undefined);
     if (stt === BROWSER_STT) {
       await startSystem();
     } else {
       await startCloud();
     }
-  }, [active.stt, httpClient, recording, startCloud, startSystem, transcribing]);
+  }, [active?.stt, httpClient, recording, startCloud, startSystem, supported, transcribing]);
 
   const stop = useCallback(async () => {
     if (recorderRef.current) {
@@ -250,10 +259,11 @@ export function useVoiceInput(handlers: VoiceInputHandlers) {
   }, [recording, start, stop, transcribing]);
 
   return {
+    supported,
     recording,
     transcribing,
     busy: recording || transcribing,
-    activeStt: active.stt || BROWSER_STT,
+    activeStt: active?.stt || BROWSER_STT,
     start,
     stop,
     toggle,

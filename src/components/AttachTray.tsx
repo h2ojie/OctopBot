@@ -1,7 +1,8 @@
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { StyleSheet, Text, View } from 'react-native';
 import { Camera, File, Images } from 'lucide-react-native';
 import type { ReactNode } from 'react';
 
+import { PressableScale } from '@/components/PressableScale';
 import type { AttachSource } from '@/core/api/attachments';
 import { continuousCorners, layout, radius, typeScale, useTokens } from '@/theme';
 
@@ -65,12 +66,14 @@ function Tile({
 }) {
   const t = useTokens();
   return (
-    <Pressable
+    <PressableScale
       accessibilityRole="button"
       accessibilityLabel={label}
       testID={testID}
+      scaleTo={0.95}
+      dimTo={0.75}
       onPress={onPress}
-      style={({ pressed }) => [styles.tile, pressed ? { opacity: 0.7 } : null]}
+      style={styles.tile}
     >
       <View
         style={[styles.tileFace, { backgroundColor: t.surfaceRaised, borderColor: t.borderSubtle }]}
@@ -80,7 +83,7 @@ function Tile({
       <Text style={[styles.tileLabel, { color: t.textSecondary }]} numberOfLines={1}>
         {label}
       </Text>
-    </Pressable>
+    </PressableScale>
   );
 }
 

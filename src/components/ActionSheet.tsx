@@ -1,6 +1,7 @@
-import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { ScrollView, StyleSheet, Text, View } from 'react-native';
 
 import { BottomSheet } from '@/components/BottomSheet';
+import { PressableHighlight } from '@/components/PressableHighlight';
 import { haptics } from '@/platform/haptics';
 import { continuousCorners, layout, radius, typeScale, useTokens } from '@/theme';
 
@@ -81,18 +82,19 @@ export function ActionSheet({
           showsHorizontalScrollIndicator={false}
         >
           {ordered.map((item, index) => (
-            <Pressable
+            <PressableHighlight
               key={item.label}
               accessibilityRole="button"
               accessibilityLabel={item.label}
               testID={testID ? `${testID}-${index}` : undefined}
+              highlightInset="inset"
+              highlightRadius={radius.card}
               onPress={() => choose(item)}
-              style={({ pressed }) => [
+              style={[
                 styles.row,
                 index < ordered.length - 1
                   ? { borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: t.separator }
                   : null,
-                pressed ? { backgroundColor: t.overlayPressed } : null,
               ]}
             >
               <Text
@@ -101,26 +103,25 @@ export function ActionSheet({
               >
                 {item.label}
               </Text>
-            </Pressable>
+            </PressableHighlight>
           ))}
         </ScrollView>
       </View>
 
       <View style={[styles.card, continuousCorners, { backgroundColor: t.surface }]}>
-        <Pressable
+        <PressableHighlight
           accessibilityRole="button"
           accessibilityLabel={cancelLabel}
           testID={testID ? `${testID}-cancel` : undefined}
+          highlightInset="inset"
+          highlightRadius={radius.card}
           onPress={onClose}
-          style={({ pressed }) => [
-            styles.row,
-            pressed ? { backgroundColor: t.overlayPressed } : null,
-          ]}
+          style={styles.row}
         >
           <Text style={[styles.rowLabel, styles.cancelLabel, { color: t.textPrimary }]}>
             {cancelLabel}
           </Text>
-        </Pressable>
+        </PressableHighlight>
       </View>
     </BottomSheet>
   );

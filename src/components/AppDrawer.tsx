@@ -9,8 +9,6 @@ import {
 } from 'react-native';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import Animated, {
-  Easing,
-  cubicBezier,
   useAnimatedStyle,
   useReducedMotion,
   useSharedValue,
@@ -24,13 +22,20 @@ import { IconChevronDown, LogoHeader, MenuTokens } from '@/components/icons';
 import { AgentAvatar } from '@/components/AgentAvatar';
 import { Collapsible } from '@/components/Collapsible';
 import { DrawerThreadRow } from '@/components/DrawerThreadRow';
+import { PressableHighlight } from '@/components/PressableHighlight';
 import { UnreadBadge } from '@/components/UnreadBadge';
 import { useI18n } from '@/i18n/I18nProvider';
 import { haptics } from '@/platform/haptics';
-import { continuousCorners, layout, motion, radius, typeScale, useTokens } from '@/theme';
-
-/** iOS sheet curve — the drawer is a sheet that enters from the leading edge. */
-const EASE_SHEET = Easing.bezier(0.32, 0.72, 0, 1);
+import {
+  CSS_EASE_OUT,
+  EASE_SHEET,
+  continuousCorners,
+  layout,
+  motion,
+  radius,
+  typeScale,
+  useTokens,
+} from '@/theme';
 
 /** A touch that travels further than this (pt) is a drag, not a tap. */
 const TAP_SLOP = 10;
@@ -134,7 +139,7 @@ const THREAD_PREVIEW = 3;
 const chevronTransition = {
   transitionProperty: 'transform',
   transitionDuration: motion.state,
-  transitionTimingFunction: cubicBezier(0.23, 1, 0.32, 1),
+  transitionTimingFunction: CSS_EASE_OUT,
 } as const;
 
 /**
@@ -371,18 +376,17 @@ function MoreThreadsRow({
   const t = useTokens();
   const tap = useTap(onPress);
   return (
-    <Pressable
+    <PressableHighlight
       accessibilityRole="button"
       accessibilityLabel={label}
       testID={testID}
-      style={({ pressed }) => [
-        styles.moreRow,
-        pressed ? { backgroundColor: t.overlayPressed } : null,
-      ]}
+      highlightInset="flush"
+      highlightRadius={radius.card}
+      style={styles.moreRow}
       {...tap}
     >
       <Text style={[styles.moreLabel, { color: t.textSecondary }]}>{label}</Text>
-    </Pressable>
+    </PressableHighlight>
   );
 }
 
@@ -401,15 +405,14 @@ function GroupRow({
   const t = useTokens();
   const tap = useTap(onPress);
   return (
-    <Pressable
+    <PressableHighlight
       accessibilityRole="button"
       accessibilityLabel={group.name}
       accessibilityState={{ expanded }}
       testID={`drawer-group-${group.agentId}`}
-      style={({ pressed }) => [
-        styles.groupRow,
-        pressed ? { backgroundColor: t.overlayPressed } : null,
-      ]}
+      highlightInset="flush"
+      highlightRadius={radius.card}
+      style={styles.groupRow}
       {...tap}
     >
       <AgentAvatar
@@ -429,7 +432,7 @@ function GroupRow({
       </Text>
       {unreadCount > 0 ? <UnreadBadge count={unreadCount} /> : null}
       <Chevron expanded={expanded} color={t.textTertiary} />
-    </Pressable>
+    </PressableHighlight>
   );
 }
 
@@ -449,23 +452,21 @@ function NavRow({
   const t = useTokens();
   const tap = useTap(onPress);
   return (
-    <Pressable
+    <PressableHighlight
       accessibilityRole="button"
       accessibilityState={{ selected: active }}
       accessibilityLabel={label}
       testID={testID}
-      style={({ pressed }) => [
-        styles.navRow,
-        active ? { backgroundColor: t.overlaySubtle } : null,
-        pressed ? { backgroundColor: t.overlayPressed } : null,
-      ]}
+      highlightInset="flush"
+      highlightRadius={radius.card}
+      style={[styles.navRow, active ? { backgroundColor: t.overlaySubtle } : null]}
       {...tap}
     >
       {icon}
       <Text style={[styles.navLabel, { color: t.textBody }]} numberOfLines={1}>
         {label}
       </Text>
-    </Pressable>
+    </PressableHighlight>
   );
 }
 
@@ -494,7 +495,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: 12,
     minHeight: layout.rowMinHeight,
-    borderRadius: radius.pill,
+    borderRadius: radius.card,
     ...continuousCorners,
     paddingHorizontal: 12,
     paddingVertical: 8,
@@ -535,7 +536,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: 8,
     minHeight: layout.rowMinHeight,
-    borderRadius: radius.pill,
+    borderRadius: radius.card,
     ...continuousCorners,
     paddingHorizontal: 12,
     paddingVertical: 8,
@@ -549,7 +550,7 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     paddingLeft: 40,
     paddingRight: 12,
-    borderRadius: radius.pill,
+    borderRadius: radius.card,
     ...continuousCorners,
     paddingVertical: 6,
   },

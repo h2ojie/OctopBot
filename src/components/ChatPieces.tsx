@@ -1,8 +1,6 @@
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { StyleSheet, Text, View } from 'react-native';
 import { useEffect, useState } from 'react';
 import Animated, {
-  Easing,
-  cubicBezier,
   useAnimatedStyle,
   useReducedMotion,
   useSharedValue,
@@ -10,13 +8,23 @@ import Animated, {
 } from 'react-native-reanimated';
 import { Terminal } from 'lucide-react-native';
 
+import { PressableHighlight } from '@/components/PressableHighlight';
 import { PressableScale } from '@/components/PressableScale';
 import { EXPERT_ICONS } from '@/components/expert-icons';
 import { IconArrowRight, IconChevronSmall, IconGlobe } from '@/components/icons';
 import { useI18n } from '@/i18n/I18nProvider';
 import { RemoteImage } from '@/platform/remote-image';
 import { CODE_FONT } from '@/theme/code-font';
-import { continuousCorners, layout, motion, radius, typeScale, useTokens } from '@/theme';
+import {
+  CSS_EASE_OUT,
+  EASE_OUT,
+  continuousCorners,
+  layout,
+  motion,
+  radius,
+  typeScale,
+  useTokens,
+} from '@/theme';
 import { reasoningText, stepIsVisible, type ProcessStep } from '@/core/chat/process-steps';
 
 /** One thumbnail rendered inside a user bubble (local URI or auth-gated URL). */
@@ -140,32 +148,34 @@ export function ProcessCard({
 
   useEffect(() => {
     const target = expanded ? contentHeight : 0;
-    height.value = reduceMotion
-      ? target
-      : withTiming(target, {
-          duration: motion.sheet,
-          easing: Easing.bezier(0.23, 1, 0.32, 1),
-        });
+    height.set(
+      reduceMotion
+        ? target
+        : withTiming(target, {
+            duration: motion.sheet,
+            easing: EASE_OUT,
+          }),
+    );
   }, [contentHeight, expanded, height, reduceMotion]);
 
   const bodyStyle = useAnimatedStyle(() => ({
-    height: height.value,
+    height: height.get(),
     // Fades with the growth so lines do not shear against the clipping edge.
-    opacity: contentHeight > 0 ? Math.min(1, height.value / contentHeight) : 0,
+    opacity: contentHeight > 0 ? Math.min(1, height.get() / contentHeight) : 0,
   }));
 
   return (
     <View style={styles.processBlock}>
-      <Pressable
+      <PressableHighlight
         accessibilityRole="button"
         accessibilityLabel={strings.chat.processSummary(tools, thinking)}
         accessibilityState={{ expanded, disabled: !expandable }}
         testID="process-toggle"
         disabled={!expandable}
-        style={({ pressed }) => [
-          styles.processCard,
-          pressed && expandable ? { backgroundColor: t.overlaySubtle } : null,
-        ]}
+        highlightInset="flush"
+        highlightRadius={radius.field}
+        highlightColor={t.overlaySubtle}
+        style={styles.processCard}
         onPress={() => {
           const next = !open;
           setOpen(next);
@@ -187,7 +197,7 @@ export function ProcessCard({
             <IconChevronSmall width={16} height={16} color={t.textSecondary} />
           </Animated.View>
         ) : null}
-      </Pressable>
+      </PressableHighlight>
 
       {mounted ? (
         <Animated.View
@@ -242,7 +252,7 @@ export function ProcessCard({
 const chevronFlip = {
   transitionProperty: 'transform',
   transitionDuration: motion.state,
-  transitionTimingFunction: cubicBezier(0.23, 1, 0.32, 1),
+  transitionTimingFunction: CSS_EASE_OUT,
 } as const;
 
 /** Inline code chip per design: readable fill, radius 4, monospace footnote. */
@@ -338,6 +348,10 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: 6,
     paddingVertical: 8,
+    paddingHorizontal: 10,
+    marginHorizontal: -10,
+    borderRadius: radius.field,
+    ...continuousCorners,
     minHeight: layout.hitTarget,
   },
   processClip: {

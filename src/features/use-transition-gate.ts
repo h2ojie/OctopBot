@@ -11,6 +11,7 @@ import { HAS_STACK_TRANSITION_EVENTS } from '@/platform/stack-transition';
 export type TransitionAwareNavigation = {
   addListener: (event: 'transitionStart' | 'transitionEnd', callback: () => void) => () => void;
   isFocused: () => boolean;
+  setOptions?: (options: Record<string, unknown>) => void;
 };
 
 /**

@@ -1,15 +1,10 @@
 import { Modal, Pressable, StyleSheet, Text, View } from 'react-native';
-import Animated, {
-  Easing,
-  FadeIn,
-  FadeOut,
-  ZoomIn,
-  useReducedMotion,
-} from 'react-native-reanimated';
+import Animated, { FadeIn, FadeOut, ZoomIn, useReducedMotion } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
+import { PressableHighlight } from '@/components/PressableHighlight';
 import { haptics } from '@/platform/haptics';
-import { continuousCorners, layout, motion, radius, typeScale, useTokens } from '@/theme';
+import { EASE_OUT, continuousCorners, layout, motion, radius, typeScale, useTokens } from '@/theme';
 
 export interface OverflowMenuItem {
   label: string;
@@ -25,8 +20,12 @@ interface OverflowMenuProps {
   dismissLabel: string;
 }
 
-/** Same strong ease-out the rest of the chrome uses. */
-const EASE_OUT = Easing.bezier(0.23, 1, 0.32, 1);
+const SCRIM_ENTER = FadeIn.duration(motion.press).easing(EASE_OUT);
+const SCRIM_EXIT = FadeOut.duration(motion.press).easing(EASE_OUT);
+const CARD_ENTER_REDUCED = FadeIn.duration(motion.press).easing(EASE_OUT);
+const CARD_ENTER = ZoomIn.duration(motion.state)
+  .easing(EASE_OUT)
+  .withInitialValues({ transform: [{ scale: 0.94 }] });
 
 // Header bar ≈ 52pt; sit the menu just under the kebab.
 const HEADER_OFFSET = 52;
@@ -49,11 +48,7 @@ export function OverflowMenu({ visible, items, onClose, dismissLabel }: Overflow
   // Match AppHeader's trailing inset so the card lines up with the kebab.
   const trailing = layout.screenMargin - (layout.hitTarget - 20) / 2;
 
-  const cardEntering = reduceMotion
-    ? FadeIn.duration(motion.press)
-    : ZoomIn.duration(motion.state)
-        .easing(EASE_OUT)
-        .withInitialValues({ transform: [{ scale: 0.94 }] });
+  const cardEntering = reduceMotion ? CARD_ENTER_REDUCED : CARD_ENTER;
 
   return (
     <Modal
@@ -64,11 +59,7 @@ export function OverflowMenu({ visible, items, onClose, dismissLabel }: Overflow
       onRequestClose={onClose}
     >
       <View style={styles.root} pointerEvents="box-none">
-        <Animated.View
-          entering={FadeIn.duration(motion.press)}
-          exiting={FadeOut.duration(motion.press)}
-          style={StyleSheet.absoluteFill}
-        >
+        <Animated.View entering={SCRIM_ENTER} exiting={SCRIM_EXIT} style={StyleSheet.absoluteFill}>
           <Pressable
             accessibilityRole="button"
             accessibilityLabel={dismissLabel}
@@ -94,11 +85,13 @@ export function OverflowMenu({ visible, items, onClose, dismissLabel }: Overflow
           {items.map((item, index) => {
             const last = index === items.length - 1;
             return (
-              <Pressable
+              <PressableHighlight
                 key={item.label}
                 accessibilityRole="button"
                 accessibilityLabel={item.label}
-                style={({ pressed }) => [
+                highlightInset="inset"
+                highlightRadius={radius.pill}
+                style={[
                   styles.row,
                   !last
                     ? {
@@ -106,7 +99,6 @@ export function OverflowMenu({ visible, items, onClose, dismissLabel }: Overflow
                         borderBottomColor: t.separator,
                       }
                     : null,
-                  pressed ? { backgroundColor: t.overlayPressed } : null,
                 ]}
                 onPress={() => {
                   haptics.selection();
@@ -123,7 +115,7 @@ export function OverflowMenu({ visible, items, onClose, dismissLabel }: Overflow
                 >
                   {item.label}
                 </Text>
-              </Pressable>
+              </PressableHighlight>
             );
           })}
         </Animated.View>

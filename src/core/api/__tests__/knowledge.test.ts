@@ -106,20 +106,24 @@ describe('CronApi request shapes', () => {
   it('builds cron CRUD paths', async () => {
     const { http, calls } = fakeHttp();
     const api = new CronApi(http);
+    await api.settings();
     await api.list('a1');
+    await api.get('a1', 'c1');
     await api.create('a1', { trigger: 'cron:0 9 * * *', prompt: 'standup', enabled: true });
     await api.update('a1', 'c1', { enabled: false });
     await api.remove('a1', 'c1');
     await api.runNow('a1', 'c1');
     expect(calls.map(c => c.path)).toEqual([
+      '/api/cron/settings',
       '/api/agents/a1/cron',
+      '/api/agents/a1/cron/c1',
       '/api/agents/a1/cron',
       '/api/agents/a1/cron/c1',
       '/api/agents/a1/cron/c1',
       '/api/agents/a1/cron/c1/run-now',
     ]);
-    expect(calls[1].body).toMatchObject({ trigger: 'cron:0 9 * * *', enabled: true });
-    expect(calls[2].body).toEqual({ enabled: false });
+    expect(calls[3].body).toMatchObject({ trigger: 'cron:0 9 * * *', enabled: true });
+    expect(calls[4].body).toEqual({ enabled: false });
   });
 
   it('forwards task_type so routines run as agent turns, not text reminders', async () => {

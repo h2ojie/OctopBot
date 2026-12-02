@@ -1,10 +1,11 @@
 import { useMemo, useState } from 'react';
-import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
 import { ChevronDown, ChevronRight } from 'lucide-react-native';
 
 import { ScreenHeader, TOP_EDGES } from '@/platform/screen-header';
+import { PressableHighlight } from '@/components/PressableHighlight';
 import { useI18n } from '@/i18n/I18nProvider';
 import { continuousCorners, layout, radius, typeScale, useTokens } from '@/theme';
 import licenses from '@/legal/licenses.json';
@@ -155,16 +156,15 @@ export function LicensesScreen() {
                       : null
                   }
                 >
-                  <Pressable
+                  <PressableHighlight
                     accessibilityRole="button"
                     accessibilityState={{ expanded: open }}
                     accessibilityLabel={`${family.license} ${family.count}`}
                     testID={`license-family-${family.license}`}
                     disabled={!canExpand}
-                    style={({ pressed }) => [
-                      styles.row,
-                      pressed && canExpand ? { backgroundColor: tokens.overlayPressed } : null,
-                    ]}
+                    highlightInset="inset"
+                    highlightRadius={radius.field}
+                    style={styles.row}
                     onPress={() => setExpanded(open ? null : family.license)}
                   >
                     <View style={styles.rowText}>
@@ -182,7 +182,7 @@ export function LicensesScreen() {
                         <ChevronRight size={18} color={tokens.textTertiary} />
                       )
                     ) : null}
-                  </Pressable>
+                  </PressableHighlight>
                   {open && family.text ? (
                     <Text selectable style={[styles.licenseText, { color: tokens.textSecondary }]}>
                       {family.text}

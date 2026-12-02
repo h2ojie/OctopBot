@@ -2,7 +2,7 @@ import { StyleSheet } from 'react-native';
 import type { ReactNode } from 'react';
 
 import { PressableScale } from '@/components/PressableScale';
-import { layout } from '@/theme';
+import { continuousCorners, layout, useTokens } from '@/theme';
 
 interface IconButtonProps {
   /** Localized label — icon-only buttons are invisible to VoiceOver without one. */
@@ -18,7 +18,7 @@ interface IconButtonProps {
   disabled?: boolean;
 }
 
-/** Icon-only button with a guaranteed 44pt touch target and dim-on-press. */
+/** Icon-only button with a guaranteed 44pt touch target and circular highlight on press. */
 export function IconButton({
   label,
   onPress,
@@ -27,7 +27,9 @@ export function IconButton({
   testID,
   disabled,
 }: IconButtonProps) {
+  const t = useTokens();
   const slop = Math.max(0, (layout.hitTarget - size) / 2);
+  const corner = size / 2;
   return (
     <PressableScale
       accessibilityRole="button"
@@ -37,8 +39,10 @@ export function IconButton({
       onPress={onPress}
       hitSlop={slop}
       scaleTo={0.9}
-      dimTo={0.5}
-      style={[styles.frame, { width: size, height: size }]}
+      dimTo={0.65}
+      highlightColor={t.overlayPressed}
+      highlightRadius={corner}
+      style={[styles.frame, continuousCorners, { width: size, height: size, borderRadius: corner }]}
     >
       {children}
     </PressableScale>
@@ -49,5 +53,6 @@ const styles = StyleSheet.create({
   frame: {
     alignItems: 'center',
     justifyContent: 'center',
+    overflow: 'hidden',
   },
 });

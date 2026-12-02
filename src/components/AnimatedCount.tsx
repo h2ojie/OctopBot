@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type ComponentProps } from 'react';
 import { Text } from 'react-native';
 import {
-  Easing,
   cancelAnimation,
   useAnimatedReaction,
   useReducedMotion,
@@ -10,10 +9,7 @@ import {
 } from 'react-native-reanimated';
 import { scheduleOnRN } from 'react-native-worklets';
 
-import { motion } from '@/theme';
-
-/** Strong ease-out — HIG brevity: the eye sees the settle, not the wind-up. */
-const EASE_OUT = Easing.bezier(0.23, 1, 0.32, 1);
+import { EASE_OUT, motion } from '@/theme';
 
 /**
  * Frames of progress sampled during the count-up. Caps RN bridge traffic so

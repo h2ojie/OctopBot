@@ -1,9 +1,9 @@
 import { useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
-import Animated, { cubicBezier } from 'react-native-reanimated';
+import Animated from 'react-native-reanimated';
 
 import { haptics } from '@/platform/haptics';
-import { continuousCorners, layout, motion, typeScale, useTokens } from '@/theme';
+import { CSS_EASE_IN_OUT, continuousCorners, layout, motion, typeScale, useTokens } from '@/theme';
 
 interface SegmentedControlProps<T extends string> {
   options: readonly { id: T; label: string }[];
@@ -22,7 +22,7 @@ const SEGMENT_HEIGHT = 32;
 const thumbTransition = {
   transitionProperty: 'transform',
   transitionDuration: motion.state,
-  transitionTimingFunction: cubicBezier(0.77, 0, 0.175, 1),
+  transitionTimingFunction: CSS_EASE_IN_OUT,
 } as const;
 const VERTICAL_SLOP = (layout.hitTarget - SEGMENT_HEIGHT) / 2;
 

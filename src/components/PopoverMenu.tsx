@@ -8,10 +8,10 @@ import {
   View,
   type LayoutRectangle,
 } from 'react-native';
-import Animated, { FadeIn, FadeOut, useReducedMotion } from 'react-native-reanimated';
+import Animated, { FadeIn, FadeOut, ZoomIn, useReducedMotion } from 'react-native-reanimated';
 
 import { PressableScale } from '@/components/PressableScale';
-import { continuousCorners, layout, motion, radius, typeScale, useTokens } from '@/theme';
+import { EASE_OUT, continuousCorners, layout, motion, radius, typeScale, useTokens } from '@/theme';
 
 export interface PopoverMenuItem {
   label: string;
@@ -34,6 +34,12 @@ export interface PopoverMenuProps {
 const MENU_MIN_WIDTH = 200;
 const GAP = 6;
 const EDGE = 8;
+
+const MENU_ENTER_REDUCED = FadeIn.duration(motion.press).easing(EASE_OUT);
+const MENU_ENTER = ZoomIn.duration(motion.state)
+  .easing(EASE_OUT)
+  .withInitialValues({ transform: [{ scale: 0.94 }] });
+const MENU_EXIT = FadeOut.duration(motion.press).easing(EASE_OUT);
 
 /**
  * HIG pull-down menu for disambiguation (e.g. attach → library / camera).
@@ -74,8 +80,8 @@ export function PopoverMenu({
   // Align to the trigger's leading edge; clamp so the menu stays on-screen.
   const left = Math.min(Math.max(EDGE, anchor.x), Math.max(EDGE, windowWidth - menuWidth - EDGE));
 
-  const enter = reduceMotion ? undefined : FadeIn.duration(motion.state);
-  const exit = reduceMotion ? undefined : FadeOut.duration(motion.state);
+  const enter = reduceMotion ? MENU_ENTER_REDUCED : MENU_ENTER;
+  const exit = MENU_EXIT;
 
   return (
     <Modal visible transparent animationType="none" onRequestClose={onClose} statusBarTranslucent>

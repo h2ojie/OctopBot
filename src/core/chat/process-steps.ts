@@ -11,6 +11,12 @@ import type { HistoryMessage } from '../api/types';
 export type ProcessStep =
   { kind: 'thinking'; text: string } | { kind: 'tool'; name: string; index: number };
 
+export interface TurnProcess {
+  tools: number;
+  thinking: number;
+  steps: ProcessStep[];
+}
+
 /** Append a reasoning delta to the trailing thinking step, or open a new one. */
 export function appendReasoning(steps: ProcessStep[], delta: string): ProcessStep[] {
   if (!delta) {
@@ -81,6 +87,61 @@ export function stepsFromHistory(messages: HistoryMessage[]): ProcessStep[] {
  */
 export function reasoningText(text: string): string {
   return text.replace(/\n{3,}/g, '\n\n').trim();
+}
+
+/**
+ * Group thinking / tool_use blocks across a history page by exchange and
+ * attach each exchange's summary to the assistant message index that renders
+ * the answer. Accumulators reset on each user message or once attached to a
+ * visible text reply.
+ */
+export function exchangeProcessesFromHistory(messages: HistoryMessage[]): Map<number, TurnProcess> {
+  const result = new Map<number, TurnProcess>();
+  let steps: ProcessStep[] = [];
+  let tools = 0;
+  let thinking = 0;
+  let toolIndex = 0;
+
+  const reset = () => {
+    steps = [];
+    tools = 0;
+    thinking = 0;
+    toolIndex = 0;
+  };
+
+  for (let i = 0; i < messages.length; i += 1) {
+    const message = messages[i];
+    if (message.role === 'user') {
+      reset();
+      continue;
+    }
+    if (message.role !== 'assistant') {
+      continue;
+    }
+    let hasText = false;
+    for (const block of message.content) {
+      if (block.type === 'thinking') {
+        thinking += 1;
+        if (block.thinking.trim()) {
+          steps = appendReasoning(steps, block.thinking);
+        }
+      } else if (block.type === 'tool_use') {
+        tools += 1;
+        steps = appendToolCall(steps, {
+          index: toolIndex,
+          name: block.name,
+        });
+        toolIndex += 1;
+      } else if (block.type === 'text' && block.text) {
+        hasText = true;
+      }
+    }
+    if (hasText && message.status !== 'error' && tools + thinking > 0) {
+      result.set(i, { tools, thinking, steps });
+      reset();
+    }
+  }
+  return result;
 }
 
 /** True when a step has something to draw in the expanded card. */

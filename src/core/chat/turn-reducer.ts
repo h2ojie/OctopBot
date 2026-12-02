@@ -10,7 +10,14 @@ import {
   type CountableFrame,
   type ProcessCountState,
 } from './process-counts';
-import { appendReasoning, appendToolCall, type ProcessStep } from './process-steps';
+import {
+  appendReasoning,
+  appendToolCall,
+  type ProcessStep,
+  type TurnProcess,
+} from './process-steps';
+
+export type { TurnProcess };
 
 /** Decisions the resume endpoint accepts (`_DECISION_TYPES` on the server). */
 export type HitlDecisionType = 'approve' | 'reject' | 'respond' | 'edit';
@@ -43,7 +50,7 @@ export interface HitlActionSpec {
 
 export type ChatTurn =
   | { kind: 'user'; id: string; text: string; attachments?: TurnAttachment[] }
-  | { kind: 'assistant'; id: string; text: string }
+  | { kind: 'assistant'; id: string; text: string; process?: TurnProcess }
   | {
       kind: 'error';
       id: string;
@@ -61,6 +68,7 @@ export type ChatTurn =
       questions?: HitlCardQuestion[];
       allowedDecisions?: HitlDecisionType[];
       actions?: HitlActionSpec[];
+      process?: TurnProcess;
     };
 
 export interface HitlPending {
@@ -74,6 +82,7 @@ export interface HitlPending {
   allowedDecisions?: HitlDecisionType[];
   /** One entry per action request — one decision each is sent on resume. */
   actions?: HitlActionSpec[];
+  process?: TurnProcess;
 }
 
 export interface ChatTurnState {
@@ -92,6 +101,8 @@ export interface ChatTurnState {
   idSeq: number;
   /** Id of the optimistic user turn added by `hitlDecide`, if any. */
   optimisticUserId?: string | null;
+  /** Id of the error turn added by a recoverable `hitlFailed`, cleared on retry. */
+  hitlErrorId?: string | null;
 }
 
 export type ChatTurnAction =
@@ -149,6 +160,7 @@ export function initialChatTurnState(): ChatTurnState {
     stopRequested: false,
     idSeq: 0,
     optimisticUserId: null,
+    hitlErrorId: null,
   };
 }
 
@@ -204,10 +216,45 @@ function isCountable(frame: ServerFrame): CountableFrame | null {
   }
 }
 
+function buildTurnProcess(
+  trace: ProcessStep[],
+  counts: ProcessCountState,
+): TurnProcess | undefined {
+  const tools =
+    trace.length > 0
+      ? trace.reduce((total, step) => total + (step.kind === 'tool' ? 1 : 0), 0)
+      : counts.tools;
+  const thinking =
+    trace.length > 0
+      ? trace.reduce((total, step) => total + (step.kind === 'thinking' ? 1 : 0), 0)
+      : counts.thinking;
+  if (tools + thinking === 0) {
+    return undefined;
+  }
+  return { tools, thinking, steps: trace };
+}
+
+function attachProcessToLastAssistant(
+  turns: ChatTurn[],
+  process: TurnProcess | undefined,
+): ChatTurn[] {
+  if (!process || turns.length === 0) {
+    return turns;
+  }
+  const last = turns[turns.length - 1];
+  if (last.kind !== 'assistant') {
+    return turns;
+  }
+  const copy = turns.slice();
+  copy[copy.length - 1] = { ...last, process };
+  return copy;
+}
+
 function appendAssistant(
   turns: ChatTurn[],
   idSeq: number,
   delta: string,
+  process?: TurnProcess,
 ): {
   turns: ChatTurn[];
   idSeq: number;
@@ -215,7 +262,7 @@ function appendAssistant(
   if (turns.length === 0 || turns[turns.length - 1].kind !== 'assistant') {
     const next = nextId({ idSeq } as ChatTurnState, 'a');
     return {
-      turns: [...turns, { kind: 'assistant', id: next.id, text: delta }],
+      turns: [...turns, { kind: 'assistant', id: next.id, text: delta, process }],
       idSeq: next.idSeq,
     };
   }
@@ -224,11 +271,11 @@ function appendAssistant(
   if (last.kind !== 'assistant') {
     const next = nextId({ idSeq } as ChatTurnState, 'a');
     return {
-      turns: [...turns, { kind: 'assistant', id: next.id, text: delta }],
+      turns: [...turns, { kind: 'assistant', id: next.id, text: delta, process }],
       idSeq: next.idSeq,
     };
   }
-  copy[copy.length - 1] = { ...last, text: last.text + delta };
+  copy[copy.length - 1] = { ...last, text: last.text + delta, process: process ?? last.process };
   return { turns: copy, idSeq };
 }
 
@@ -238,6 +285,7 @@ function clearBusy(state: ChatTurnState): ChatTurnState {
     streaming: false,
     busy: state.hitl !== null,
     stopRequested: false,
+    optimisticUserId: null,
   };
 }
 
@@ -426,7 +474,9 @@ export function parseHitlRequest(
   }
   const { summary, detail } = hitlSummary(request, fallbackTitle);
   const allowedDecisions =
-    actions.length > 0 ? actions[0].allowedDecisions : (['approve', 'reject'] as HitlDecisionType[]);
+    actions.length > 0
+      ? actions[0].allowedDecisions
+      : (['approve', 'reject'] as HitlDecisionType[]);
   return { summary, detail, actionType: 'approval', allowedDecisions, actions };
 }
 
@@ -513,7 +563,10 @@ export function reduceChatTurn(state: ChatTurnState, action: ChatTurnAction): Ch
         streaming: true,
         busy: true,
         hitl: null,
-        // Each send starts a fresh trace; the card explains the turn in flight.
+        optimisticUserId: null,
+        hitlErrorId: null,
+        // Each send starts a fresh trace and process count; prior turns keep theirs.
+        process: emptyProcessCounts(),
         trace: [],
         stopRequested: false,
       };
@@ -559,7 +612,12 @@ export function reduceChatTurn(state: ChatTurnState, action: ChatTurnAction): Ch
       if (!action.delta) {
         return state;
       }
-      const appended = appendAssistant(state.turns, state.idSeq, action.delta);
+      const appended = appendAssistant(
+        state.turns,
+        state.idSeq,
+        action.delta,
+        buildTurnProcess(state.trace, state.process),
+      );
       return {
         ...state,
         turns: appended.turns,
@@ -598,7 +656,9 @@ export function reduceChatTurn(state: ChatTurnState, action: ChatTurnAction): Ch
     }
 
     case 'hitlDecide': {
-      const turnsWithoutHitl = state.turns.filter(t => t.kind !== 'hitl');
+      const turnsWithoutHitl = state.turns.filter(
+        t => t.kind !== 'hitl' && t.id !== state.hitlErrorId,
+      );
       let turns = turnsWithoutHitl;
       let idSeq = state.idSeq;
       let optimisticUserId: string | null = null;
@@ -616,23 +676,44 @@ export function reduceChatTurn(state: ChatTurnState, action: ChatTurnAction): Ch
         streaming: true,
         busy: true,
         optimisticUserId,
+        hitlErrorId: null,
       };
     }
 
     case 'hitlFailed': {
-      const { id, idSeq } = nextId(state, 'e');
-      // A failed resume must not swallow the answer: the optimistic turn goes
-      // away and the pending comes back so the same pause can be retried.
+      // A failed resume must not swallow the answer or strand the composer:
+      // drop the optimistic answer, show the error, and restore the HITL turn
+      // so the same pause can be retried.
       const restore = action.restore ?? null;
-      const turns: ChatTurn[] = restore
-        ? state.turns.filter(t => t.id !== state.optimisticUserId)
-        : [...state.turns, { kind: 'error', id, text: action.message }];
+      const baseTurns = state.turns.filter(
+        t => t.id !== state.optimisticUserId && t.id !== state.hitlErrorId && t.kind !== 'hitl',
+      );
+      const err = nextId(state, 'e');
+      let finalIdSeq = err.idSeq;
+      const turns: ChatTurn[] = [...baseTurns, { kind: 'error', id: err.id, text: action.message }];
+      if (restore) {
+        const restoredHitl = nextId({ idSeq: err.idSeq } as ChatTurnState, 'h');
+        finalIdSeq = restoredHitl.idSeq;
+        turns.push({
+          kind: 'hitl',
+          id: restoredHitl.id,
+          pendingId: restore.pendingId,
+          summary: restore.summary,
+          detail: restore.detail,
+          actionType: restore.actionType,
+          questions: restore.questions,
+          allowedDecisions: restore.allowedDecisions,
+          actions: restore.actions,
+          process: restore.process,
+        });
+      }
       return {
         ...state,
-        idSeq,
+        idSeq: finalIdSeq,
         turns,
         hitl: restore,
         optimisticUserId: null,
+        hitlErrorId: restore ? err.id : null,
         streaming: false,
         busy: restore !== null,
         stopRequested: false,
@@ -666,9 +747,15 @@ export function reduceChatTurn(state: ChatTurnState, action: ChatTurnAction): Ch
           if (typeof delta !== 'string' || !delta) {
             return { ...next, streaming: true, busy: true };
           }
+          const trace = appendReasoning(next.trace, delta);
+          const turns = attachProcessToLastAssistant(
+            next.turns,
+            buildTurnProcess(trace, next.process),
+          );
           return {
             ...next,
-            trace: appendReasoning(next.trace, delta),
+            trace,
+            turns,
             streaming: true,
             busy: true,
           };
@@ -678,13 +765,19 @@ export function reduceChatTurn(state: ChatTurnState, action: ChatTurnAction): Ch
           if (typeof frame.name !== 'string') {
             return next;
           }
+          const trace = appendToolCall(next.trace, {
+            index: typeof frame.index === 'number' ? frame.index : next.trace.length,
+            name: frame.name,
+            displayName: typeof frame.display_name === 'string' ? frame.display_name : undefined,
+          });
+          const turns = attachProcessToLastAssistant(
+            next.turns,
+            buildTurnProcess(trace, next.process),
+          );
           return {
             ...next,
-            trace: appendToolCall(next.trace, {
-              index: typeof frame.index === 'number' ? frame.index : next.trace.length,
-              name: frame.name,
-              displayName: typeof frame.display_name === 'string' ? frame.display_name : undefined,
-            }),
+            trace,
+            turns,
           };
         }
         case 'turn.started':
@@ -694,7 +787,9 @@ export function reduceChatTurn(state: ChatTurnState, action: ChatTurnAction): Ch
             streaming: true,
             busy: true,
             hitl: null,
-            turns: next.turns.filter(t => t.kind !== 'hitl'),
+            optimisticUserId: null,
+            hitlErrorId: null,
+            turns: next.turns.filter(t => t.kind !== 'hitl' && t.id !== next.hitlErrorId),
             stopRequested: false,
           };
         case 'turn_status': {
@@ -716,6 +811,7 @@ export function reduceChatTurn(state: ChatTurnState, action: ChatTurnAction): Ch
             ...next,
             idSeq,
             hitl: null,
+            hitlErrorId: null,
             turns: [
               ...next.turns.filter(t => t.kind !== 'hitl'),
               {
@@ -727,9 +823,7 @@ export function reduceChatTurn(state: ChatTurnState, action: ChatTurnAction): Ch
           });
         }
         case 'hitl_required': {
-          const request = (
-            action.frame as { request?: HitlRequest }
-          ).request;
+          const request = (action.frame as { request?: HitlRequest }).request;
           const pendingId =
             request && typeof request.pending_id === 'string' ? request.pending_id : null;
           if (!pendingId || !request) {
@@ -742,6 +836,10 @@ export function reduceChatTurn(state: ChatTurnState, action: ChatTurnAction): Ch
             action.defaults.hitlQuestionTitle ?? action.defaults.hitlTitle,
           );
           const { id, idSeq } = nextId(next, 'h');
+          const baseTurns = next.turns.filter(t => t.kind !== 'hitl' && t.id !== next.hitlErrorId);
+          const tail = baseTurns[baseTurns.length - 1];
+          const hitlProcess =
+            tail?.kind !== 'assistant' ? buildTurnProcess(next.trace, next.process) : undefined;
           const hitl: HitlPending = {
             pendingId,
             summary: parsed.summary,
@@ -750,6 +848,7 @@ export function reduceChatTurn(state: ChatTurnState, action: ChatTurnAction): Ch
             questions: parsed.questions,
             allowedDecisions: parsed.allowedDecisions,
             actions: parsed.actions,
+            process: hitlProcess,
           };
           return {
             ...next,
@@ -758,8 +857,10 @@ export function reduceChatTurn(state: ChatTurnState, action: ChatTurnAction): Ch
             busy: true,
             stopRequested: false,
             hitl,
+            optimisticUserId: null,
+            hitlErrorId: null,
             turns: [
-              ...next.turns.filter(t => t.kind !== 'hitl'),
+              ...baseTurns,
               {
                 kind: 'hitl',
                 id,
@@ -770,6 +871,7 @@ export function reduceChatTurn(state: ChatTurnState, action: ChatTurnAction): Ch
                 questions: parsed.questions,
                 allowedDecisions: parsed.allowedDecisions,
                 actions: parsed.actions,
+                process: hitlProcess,
               },
             ],
           };

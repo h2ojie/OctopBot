@@ -1,6 +1,6 @@
 import { ActivityIndicator, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { useRef, useState } from 'react';
-import Animated, { FadeIn } from 'react-native-reanimated';
+import Animated, { FadeIn, useReducedMotion } from 'react-native-reanimated';
 import { Svg, Path, Rect } from 'react-native-svg';
 import { File, X } from 'lucide-react-native';
 
@@ -14,7 +14,7 @@ import { useI18n } from '@/i18n/I18nProvider';
 import { INPUT_TEXT_METRICS } from '@/platform/font-metrics';
 import { haptics } from '@/platform/haptics';
 import { RemoteImage } from '@/platform/remote-image';
-import { continuousCorners, radius, typeScale, useTokens } from '@/theme';
+import { EASE_OUT, continuousCorners, motion, radius, typeScale, useTokens } from '@/theme';
 import { SYSTEM_CHROME } from '@/platform/system-chrome';
 
 interface ChatInputProps {
@@ -40,7 +40,7 @@ interface ChatInputProps {
 
 // Module scope: layout-animation builders are not rebuilt per render. Only
 // an entrance — an exiting glyph would hold its slot and shove the field.
-const SWAP_IN = FadeIn.duration(150);
+const SWAP_IN = FadeIn.duration(motion.press).easing(EASE_OUT);
 
 /** Visual frame of the trailing glyph button; hitSlop makes it 44pt. */
 const GLYPH_FRAME = 28;
@@ -71,6 +71,7 @@ export function ChatInput({
 }: ChatInputProps) {
   const t = useTokens();
   const { t: strings } = useI18n();
+  const reduceMotion = useReducedMotion();
   const [text, setText] = useState(initialText ?? '');
   const baseBeforeVoice = useRef('');
   const pending = pendingAttachments ?? [];
@@ -124,10 +125,12 @@ export function ChatInput({
     voice.toggle();
   };
 
+  const swapEntering = reduceMotion ? undefined : SWAP_IN;
+
   const trailing = (() => {
     if (streaming) {
       return (
-        <Animated.View key="stop" entering={SWAP_IN}>
+        <Animated.View key="stop" entering={swapEntering}>
           <IconButton
             label={strings.a11y.stop}
             testID="composer-stop"
@@ -143,7 +146,7 @@ export function ChatInput({
     }
     if (voice.busy) {
       return (
-        <Animated.View key="mic-active" entering={SWAP_IN}>
+        <Animated.View key="mic-active" entering={swapEntering}>
           <IconButton
             label={strings.a11y.voice}
             testID="composer-voice"
@@ -159,7 +162,7 @@ export function ChatInput({
     }
     if (composing) {
       return (
-        <Animated.View key="send" entering={SWAP_IN}>
+        <Animated.View key="send" entering={swapEntering}>
           <IconButton
             label={strings.a11y.send}
             testID="composer-send"
@@ -179,8 +182,11 @@ export function ChatInput({
         </Animated.View>
       );
     }
+    if (!voice.supported) {
+      return null;
+    }
     return (
-      <Animated.View key="mic" entering={SWAP_IN}>
+      <Animated.View key="mic" entering={swapEntering}>
         <IconButton
           label={strings.a11y.voice}
           testID="composer-voice"
@@ -259,13 +265,15 @@ export function ChatInput({
             value={text}
             onChangeText={setText}
             multiline
+            returnKeyType="send"
+            submitBehavior="submit"
             autoFocus={!!initialText}
             editable={!streaming && !voice.busy}
             onSubmitEditing={submit}
             testID="composer-input"
           />
         </View>
-        <View style={styles.trailingSlot}>{trailing}</View>
+        {trailing ? <View style={styles.trailingSlot}>{trailing}</View> : null}
       </View>
     </View>
   );

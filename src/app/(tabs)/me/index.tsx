@@ -38,7 +38,7 @@ export default function MeScreen() {
   return (
     <View style={[styles.screen, { backgroundColor: tokens.bg }]}>
       <SafeAreaView edges={TOP_EDGES} style={styles.safe}>
-        <ScreenHeader brand largeTitle={strings.me.title} onMenu={openDrawer} />
+        <ScreenHeader title={strings.me.title} onMenu={openDrawer} />
         <ScrollView
           contentInsetAdjustmentBehavior="automatic"
           contentContainerStyle={[styles.content, { paddingBottom: tabBarFootprint }]}
@@ -107,7 +107,7 @@ const styles = StyleSheet.create({
   safe: { flex: 1 },
   content: {
     paddingHorizontal: layout.screenMargin,
-    paddingTop: 4,
+    paddingTop: 8,
     gap: 24,
   },
   profile: {

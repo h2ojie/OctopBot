@@ -1,11 +1,12 @@
 import { useCallback, useRef, useState } from 'react';
-import { Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useNavigation, useRouter } from 'expo-router';
 import { BookOpen, CloudOff } from 'lucide-react-native';
 
 import { ScreenHeader, TOP_EDGES } from '@/platform/screen-header';
 import { EmptyState, SkeletonList } from '@/components/ListStates';
+import { PressableHighlight } from '@/components/PressableHighlight';
 import type { KnowledgeBase } from '@/core/api/types';
 import { KnowledgeApi } from '@/core/api/knowledge';
 import { useAuth } from '@/features/auth';
@@ -117,12 +118,14 @@ export function KnowledgeListScreen() {
               ]}
             >
               {bases.map((base, index) => (
-                <Pressable
+                <PressableHighlight
                   key={base.knowledge_base_id}
                   accessibilityRole="button"
                   accessibilityLabel={base.name}
                   testID={`knowledge-base-${base.knowledge_base_id}`}
-                  style={({ pressed }) => [
+                  highlightInset="inset"
+                  highlightRadius={radius.field}
+                  style={[
                     styles.row,
                     index < bases.length - 1
                       ? {
@@ -130,7 +133,6 @@ export function KnowledgeListScreen() {
                           borderBottomColor: tokens.separator,
                         }
                       : null,
-                    pressed ? { backgroundColor: tokens.overlayPressed } : null,
                   ]}
                   onPress={() => {
                     haptics.selection();
@@ -158,7 +160,7 @@ export function KnowledgeListScreen() {
                       {strings.knowledge.shared}
                     </Text>
                   ) : null}
-                </Pressable>
+                </PressableHighlight>
               ))}
             </View>
           )}

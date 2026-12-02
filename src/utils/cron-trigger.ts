@@ -74,3 +74,45 @@ export function isValidCronExpression(expr: string): boolean {
 export function cronTrigger(expr: string): string {
   return `cron:${expr.trim()}`;
 }
+
+export type DescribedCronTrigger =
+  | { kind: 'preset'; preset: CronPresetId }
+  | { kind: 'interval'; seconds: number }
+  | { kind: 'cron'; expr: string }
+  | { kind: 'date'; value: string }
+  | { kind: 'raw'; value: string };
+
+const PRESET_ENTRIES: readonly (readonly [CronPresetId, string])[] = [
+  ['daily', CRON_PRESETS.daily],
+  ['weekdays', CRON_PRESETS.weekdays],
+  ['weekly', CRON_PRESETS.weekly],
+  ['hourly', CRON_PRESETS.hourly],
+];
+
+/** Classify a wire `trigger` string so detail UI can localize known presets. */
+export function describeCronTrigger(trigger: string): DescribedCronTrigger {
+  const trimmed = trigger.trim();
+  const presetMatch = PRESET_ENTRIES.find(([, wire]) => wire === trimmed);
+  if (presetMatch) {
+    return { kind: 'preset', preset: presetMatch[0] };
+  }
+  if (trimmed.startsWith('interval:')) {
+    const seconds = Number(trimmed.slice('interval:'.length).trim());
+    if (Number.isFinite(seconds) && seconds > 0) {
+      return { kind: 'interval', seconds };
+    }
+  }
+  if (trimmed.startsWith('cron:')) {
+    const expr = trimmed.slice('cron:'.length).trim();
+    if (expr.length > 0) {
+      return { kind: 'cron', expr };
+    }
+  }
+  if (trimmed.startsWith('date:')) {
+    const value = trimmed.slice('date:'.length).trim();
+    if (value.length > 0) {
+      return { kind: 'date', value };
+    }
+  }
+  return { kind: 'raw', value: trigger };
+}

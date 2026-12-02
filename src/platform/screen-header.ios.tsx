@@ -58,6 +58,7 @@ export function ScreenHeader({
       headerTransparent: false,
       headerShadowVisible: false,
       headerTitleAlign: 'center',
+      headerBackVisible: !hasMenu,
       headerBackButtonDisplayMode: 'minimal',
       headerLargeTitleEnabled: Boolean(largeTitle),
       title: largeTitle ?? title ?? '',

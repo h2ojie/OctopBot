@@ -1,13 +1,4 @@
-import {
-  Alert,
-  Pressable,
-  RefreshControl,
-  ScrollView,
-  StyleSheet,
-  Switch,
-  Text,
-  View,
-} from 'react-native';
+import { Alert, RefreshControl, ScrollView, StyleSheet, Switch, Text, View } from 'react-native';
 import { useCallback, useState } from 'react';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRouter, useFocusEffect } from 'expo-router';
@@ -19,12 +10,14 @@ import { ActionSheet } from '@/platform/action-sheet';
 import { AgentAvatar } from '@/components/AgentAvatar';
 import { ListGroup, ListRow } from '@/components/List';
 import { EmptyState, SkeletonList } from '@/components/ListStates';
+import { PressableHighlight } from '@/components/PressableHighlight';
 import { AgentsApi } from '@/core/api/agents';
 import { CronApi } from '@/core/api/knowledge';
 import type { AgentSummary, CronJob } from '@/core/api/types';
 import { useAuth } from '@/features/auth';
 import { useAppShell } from '@/features/app-shell';
 import { putChatHandoff } from '@/features/chat-handoff';
+import { seedCronDetail } from '@/features/cron-handoff';
 import { RoutineBuilderSheet } from '@/features/RoutineBuilderSheet';
 import { useI18n } from '@/i18n/I18nProvider';
 import { haptics } from '@/platform/haptics';
@@ -203,8 +196,7 @@ export default function AutomationScreen() {
     <View style={[styles.screen, { backgroundColor: tokens.bg }]}>
       <SafeAreaView edges={TOP_EDGES} style={styles.safe}>
         <ScreenHeader
-          brand
-          largeTitle={strings.automation.title}
+          title={strings.automation.title}
           onMenu={openDrawer}
           onCompose={() => setBuilderOpen(true)}
           composeLabel={strings.automation.newRoutine}
@@ -265,11 +257,20 @@ export default function AutomationScreen() {
                         index === jobs.length - 1 ? styles.jobRowLast : null,
                       ]}
                     >
-                      <Pressable
+                      <PressableHighlight
                         accessibilityRole="button"
                         accessibilityHint={strings.automation.jobActionsHint}
+                        highlightInset="flush"
+                        highlightRadius={radius.field}
                         style={styles.jobMeta}
-                        onPress={() => setJobActions({ agent, job })}
+                        onPress={() => {
+                          haptics.selection();
+                          seedCronDetail(agent, job);
+                          router.push({
+                            pathname: '/automation/[cronId]',
+                            params: { cronId: job.id, agentId: agent.agent_id },
+                          });
+                        }}
                         onLongPress={() => {
                           haptics.impact('medium');
                           setJobActions({ agent, job });
@@ -287,7 +288,7 @@ export default function AutomationScreen() {
                         >
                           {nextRunLabel(job)}
                         </Text>
-                      </Pressable>
+                      </PressableHighlight>
                       <Switch
                         accessibilityLabel={name}
                         value={job.enabled}
@@ -403,7 +404,7 @@ const styles = StyleSheet.create({
   safe: { flex: 1 },
   content: {
     paddingHorizontal: layout.screenMargin,
-    paddingTop: 2,
+    paddingTop: 8,
     gap: 24,
   },
   section: {
@@ -444,6 +445,11 @@ const styles = StyleSheet.create({
     gap: 2,
     justifyContent: 'center',
     minHeight: 44,
+    borderRadius: radius.field,
+    ...continuousCorners,
+    paddingHorizontal: 8,
+    marginLeft: -8,
+    paddingVertical: 4,
   },
   jobName: {
     ...typeScale.body,

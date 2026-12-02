@@ -67,8 +67,6 @@ const zh = {
     hitlQuestionTitle: '需要你的回答',
     hitlApprove: '批准',
     hitlReject: '拒绝',
-    hitlSendResponse: '发送',
-    hitlCustomResponsePlaceholder: '输入你的回答…',
     hitlSubmit: '提交回答',
     hitlMultiSelect: '可多选',
     hitlAnswerPlaceholder: '输入你的回答…',
@@ -292,7 +290,30 @@ const zh = {
     retry: '重试',
     suggestedTitle: '建议的定时任务',
     suggestedHint: '点一下，在对话里让专家创建',
-    jobActionsHint: '点按或长按可立即运行或删除',
+    jobActionsHint: '点按查看详情，长按可立即运行或删除',
+    detailTitle: '定时任务详情',
+    enabledLabel: '已启用',
+    modeLabel: '执行方式',
+    modeAgent: '专家对话执行',
+    modeText: '纯文本提醒',
+    triggerLabel: '触发规则',
+    expressionLabel: '表达式',
+    nextRunLabel: '下次执行',
+    lastRunLabel: '上次执行',
+    timezoneLabel: '时区',
+    notScheduled: '未安排',
+    detailPromptTitle: '任务内容',
+    intervalEvery: (seconds: number) => {
+      if (seconds % 3600 === 0 && seconds >= 3600) {
+        return `每 ${seconds / 3600} 小时`;
+      }
+      if (seconds % 60 === 0 && seconds >= 60) {
+        return `每 ${seconds / 60} 分钟`;
+      }
+      return `每 ${seconds} 秒`;
+    },
+    detailLoadFailed: '无法加载定时任务详情',
+    detailNotFound: '该定时任务不存在或已删除',
     newRoutine: '新建定时任务',
     builderTitle: '新建定时任务',
     expertLabel: '专家',
@@ -480,8 +501,6 @@ const en: Dict = {
     hitlQuestionTitle: 'Response needed',
     hitlApprove: 'Approve',
     hitlReject: 'Reject',
-    hitlSendResponse: 'Send',
-    hitlCustomResponsePlaceholder: 'Type your response…',
     hitlSubmit: 'Submit answer',
     hitlMultiSelect: 'Multiple choices',
     hitlAnswerPlaceholder: 'Type your answer…',
@@ -712,7 +731,32 @@ const en: Dict = {
     retry: 'Try again',
     suggestedTitle: 'Suggested routines',
     suggestedHint: 'Tap to create it in a chat with the expert',
-    jobActionsHint: 'Tap or long press to run now or delete',
+    jobActionsHint: 'Tap for details, or long press to run now or delete',
+    detailTitle: 'Routine details',
+    enabledLabel: 'Enabled',
+    modeLabel: 'Mode',
+    modeAgent: 'Expert turn',
+    modeText: 'Plain reminder',
+    triggerLabel: 'Trigger',
+    expressionLabel: 'Expression',
+    nextRunLabel: 'Next run',
+    lastRunLabel: 'Last run',
+    timezoneLabel: 'Timezone',
+    notScheduled: 'Not scheduled',
+    detailPromptTitle: 'Prompt',
+    intervalEvery: (seconds: number) => {
+      if (seconds % 3600 === 0 && seconds >= 3600) {
+        const hours = seconds / 3600;
+        return hours === 1 ? 'Every hour' : `Every ${hours} hours`;
+      }
+      if (seconds % 60 === 0 && seconds >= 60) {
+        const mins = seconds / 60;
+        return mins === 1 ? 'Every minute' : `Every ${mins} min`;
+      }
+      return `Every ${seconds} s`;
+    },
+    detailLoadFailed: 'Could not load routine details',
+    detailNotFound: 'This routine no longer exists',
     newRoutine: 'New routine',
     builderTitle: 'New routine',
     expertLabel: 'Expert',

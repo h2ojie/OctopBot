@@ -2,6 +2,7 @@ import type { HistoryMessage } from '../../api/types';
 import {
   appendReasoning,
   appendToolCall,
+  exchangeProcessesFromHistory,
   reasoningText,
   stepIsVisible,
   stepsFromHistory,
@@ -106,5 +107,43 @@ describe('stepIsVisible', () => {
   it('keeps and drops tool calls by name', () => {
     expect(stepIsVisible({ kind: 'tool', name: '读取文件', index: 0 })).toBe(true);
     expect(stepIsVisible({ kind: 'tool', name: '  ', index: 0 })).toBe(false);
+  });
+});
+
+describe('exchangeProcessesFromHistory', () => {
+  it('attaches accumulated thinking and tools per exchange onto the visible reply index', () => {
+    const messages: HistoryMessage[] = [
+      { role: 'user', content: [{ type: 'text', text: 'q1' }] },
+      {
+        role: 'assistant',
+        content: [
+          { type: 'thinking', thinking: 'inspect files' },
+          { type: 'tool_use', name: 'read_file', id: 't1', input: {} },
+        ],
+      },
+      {
+        role: 'tool',
+        content: [{ type: 'tool_result', id: 't1', name: 'read_file', output: 'ok' }],
+      },
+      {
+        role: 'assistant',
+        content: [{ type: 'text', text: 'answer 1' }],
+      },
+      { role: 'user', content: [{ type: 'text', text: 'q2' }] },
+      {
+        role: 'assistant',
+        content: [{ type: 'text', text: 'answer 2' }],
+      },
+    ];
+    const map = exchangeProcessesFromHistory(messages);
+    expect(map.get(3)).toEqual({
+      tools: 1,
+      thinking: 1,
+      steps: [
+        { kind: 'thinking', text: 'inspect files' },
+        { kind: 'tool', name: 'read_file', index: 0 },
+      ],
+    });
+    expect(map.get(5)).toBeUndefined();
   });
 });

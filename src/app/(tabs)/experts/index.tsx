@@ -13,7 +13,10 @@ import { SearchField } from '@/components/SearchField';
 import type { AgentSummary } from '@/core/api/types';
 import { fetchAgents, useAuth } from '@/features/auth';
 import { useAppShell } from '@/features/app-shell';
+import { requestChatHomeAgent } from '@/features/chat-entry';
+import { writeLastAgentId } from '@/features/last-agent-store';
 import { useI18n } from '@/i18n/I18nProvider';
+import { haptics } from '@/platform/haptics';
 import { layout, useTokens } from '@/theme';
 import { filterAgents } from '@/utils/filter-agents';
 
@@ -63,11 +66,8 @@ export default function ExpertsScreen() {
     <View style={[styles.screen, { backgroundColor: tokens.bg }]} testID="experts-list">
       <SafeAreaView edges={TOP_EDGES} style={styles.safe}>
         <ScreenHeader
-          brand
-          largeTitle={strings.experts.title}
-          largeSubtitle={
-            loaded && agents.length > 0 ? strings.experts.count(agents.length) : undefined
-          }
+          title={strings.experts.title}
+          subtitle={loaded && agents.length > 0 ? strings.experts.count(agents.length) : undefined}
           onMenu={openDrawer}
         />
         <View style={styles.searchWrap}>
@@ -121,12 +121,12 @@ export default function ExpertsScreen() {
                     last={index === filtered.length - 1}
                     testID={`expert-${agent.agent_id}`}
                     accessibilityHint={agent.description ?? undefined}
-                    onPress={() =>
-                      router.push({
-                        pathname: '/chat/[threadId]',
-                        params: { threadId: 'new', agent: agent.agent_id, title: agent.name },
-                      })
-                    }
+                    onPress={() => {
+                      haptics.selection();
+                      void writeLastAgentId(agent.agent_id);
+                      requestChatHomeAgent(agent);
+                      router.navigate('/chat');
+                    }}
                   />
                 );
               })}
@@ -159,6 +159,7 @@ const styles = StyleSheet.create({
   safe: { flex: 1 },
   searchWrap: {
     paddingHorizontal: layout.screenMargin,
+    paddingTop: 6,
     paddingBottom: 10,
   },
   content: {

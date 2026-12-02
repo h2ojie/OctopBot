@@ -1,9 +1,10 @@
 import { useState } from 'react';
-import { Alert, Pressable, StyleSheet, Text } from 'react-native';
+import { Alert, StyleSheet, Text } from 'react-native';
 import { Pin } from 'lucide-react-native';
 
 import { ActionSheet } from '@/platform/action-sheet';
 import type { DrawerThread } from '@/components/AppDrawer';
+import { PressableHighlight } from '@/components/PressableHighlight';
 import { UnreadBadge } from '@/components/UnreadBadge';
 import { useI18n } from '@/i18n/I18nProvider';
 import { haptics } from '@/platform/haptics';
@@ -45,15 +46,14 @@ export function DrawerThreadRow({ thread, title, onOpen, onPin, onDelete }: Draw
 
   return (
     <>
-      <Pressable
+      <PressableHighlight
         accessibilityRole="button"
         accessibilityLabel={title}
         accessibilityHint={strings.a11y.threadActions}
         testID={`drawer-thread-${thread.threadId}`}
-        style={({ pressed }) => [
-          styles.childRow,
-          { backgroundColor: pressed ? t.overlayPressed : t.bg },
-        ]}
+        highlightInset="flush"
+        highlightRadius={radius.card}
+        style={[styles.childRow, { backgroundColor: t.bg }]}
         onPress={onOpen}
         onLongPress={() => {
           haptics.selection();
@@ -70,7 +70,7 @@ export function DrawerThreadRow({ thread, title, onOpen, onPin, onDelete }: Draw
           {title}
         </Text>
         {thread.unreadCount > 0 ? <UnreadBadge count={thread.unreadCount} /> : null}
-      </Pressable>
+      </PressableHighlight>
 
       <ActionSheet
         visible={actionsOpen}
@@ -113,7 +113,7 @@ const styles = StyleSheet.create({
     justifyContent: 'flex-start',
     // The long press highlights the whole row; rounded like the group rows
     // above it, otherwise the fill reads as a hard-cut band.
-    borderRadius: radius.pill,
+    borderRadius: radius.card,
     ...continuousCorners,
   },
   childName: {

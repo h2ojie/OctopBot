@@ -21,11 +21,14 @@ import { type SecureStorage } from '@/platform/secure-storage';
 import { LoginFlowError, useAuth } from '@/features/auth';
 import { useI18n } from '@/i18n/I18nProvider';
 import { haptics } from '@/platform/haptics';
+import { INPUT_TEXT_METRICS } from '@/platform/font-metrics';
 import { classifyFetchFailure } from '@/platform/network-failure';
 import { KeyboardAwareScrollView } from '@/platform/keyboard';
-import { continuousCorners, layout, radius, typeScale, useTheme } from '@/theme';
+import { EASE_OUT, continuousCorners, layout, motion, radius, typeScale, useTheme } from '@/theme';
 
 type Step = 'server' | 'credentials';
+
+const STEP_ENTER = FadeIn.duration(motion.state).easing(EASE_OUT);
 
 /** Health probe client: no session, no token, no renewal. */
 function probeClient(baseUrl: string): HttpClient {
@@ -208,7 +211,7 @@ export function LoginScreen({ storage }: { storage?: SecureStorage }) {
   };
 
   const displayError = error ?? (sessionExpired ? strings.login.errors.session_expired : null);
-  const stepEntering = reduceMotion ? undefined : FadeIn.duration(160);
+  const stepEntering = reduceMotion ? undefined : STEP_ENTER;
 
   return (
     <SafeAreaView edges={['top']} style={{ flex: 1, backgroundColor: tokens.bg }}>
@@ -243,6 +246,7 @@ export function LoginScreen({ storage }: { storage?: SecureStorage }) {
             </Text>
 
             <TextInput
+              {...INPUT_TEXT_METRICS}
               value={url}
               onChangeText={text => {
                 setUrl(text);
@@ -387,6 +391,7 @@ export function LoginScreen({ storage }: { storage?: SecureStorage }) {
               {strings.login.username}
             </Text>
             <TextInput
+              {...INPUT_TEXT_METRICS}
               value={username}
               onChangeText={setUsername}
               testID="login-username"
@@ -415,6 +420,7 @@ export function LoginScreen({ storage }: { storage?: SecureStorage }) {
             </Text>
             <View style={styles.fieldWrap}>
               <TextInput
+                {...INPUT_TEXT_METRICS}
                 ref={passwordRef}
                 value={password}
                 onChangeText={setPassword}
@@ -498,7 +504,8 @@ export function LoginScreen({ storage }: { storage?: SecureStorage }) {
   );
 }
 
-const FIELD_HEIGHT = 52;
+const FIELD_HEIGHT = layout.hitTarget;
+const PRIMARY_HEIGHT = 46;
 
 const styles = StyleSheet.create({
   content: {
@@ -553,8 +560,8 @@ const styles = StyleSheet.create({
     borderRadius: radius.input,
     ...continuousCorners,
     borderWidth: 1,
-    paddingHorizontal: 16,
-    paddingVertical: 12,
+    paddingHorizontal: 14,
+    paddingVertical: 8,
     ...typeScale.body,
     // A set lineHeight clips the caret in single-line iOS fields.
     lineHeight: undefined,
@@ -563,11 +570,11 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   fieldWithIcon: {
-    paddingRight: 52,
+    paddingRight: 46,
   },
   fieldIcon: {
     position: 'absolute',
-    right: 4,
+    right: 2,
     top: 0,
     bottom: 0,
     justifyContent: 'center',
@@ -575,7 +582,7 @@ const styles = StyleSheet.create({
   primary: {
     flexDirection: 'row',
     gap: 8,
-    minHeight: FIELD_HEIGHT,
+    minHeight: PRIMARY_HEIGHT,
     borderRadius: radius.input,
     ...continuousCorners,
     alignItems: 'center',

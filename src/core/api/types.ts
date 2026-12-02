@@ -397,6 +397,7 @@ export interface CronJob {
   prompt: string;
   enabled: boolean;
   next_run?: string | null;
+  last_run?: string | null;
   task_type?: CronTaskType;
 }
 

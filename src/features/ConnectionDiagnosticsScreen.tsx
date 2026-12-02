@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
 import { Copy, Trash2, Zap } from 'lucide-react-native';
 
+import { PressableHighlight } from '@/components/PressableHighlight';
 import { PressableScale } from '@/components/PressableScale';
 import { ScreenHeader, TOP_EDGES } from '@/platform/screen-header';
 import { copyText } from '@/platform/clipboard';
@@ -161,18 +162,19 @@ export function ConnectionDiagnosticsScreen() {
                 {copied ? strings.settings.diagnosticsCopied : strings.settings.copyDiagnostics}
               </Text>
             </PressableScale>
-            <Pressable
+            <PressableHighlight
               accessibilityRole="button"
               accessibilityLabel={strings.settings.clearDiagnostics}
               disabled={lines.length === 0}
+              highlightInset="flush"
+              highlightRadius={radius.input}
               onPress={() => {
                 clearConnectionEvents();
                 setEvents(recentConnectionEvents());
               }}
-              style={({ pressed }) => [
+              style={[
                 styles.action,
                 { backgroundColor: tokens.surface, borderColor: tokens.borderSubtle },
-                pressed ? { backgroundColor: tokens.overlayPressed } : null,
               ]}
               testID="diagnostics-clear"
             >
@@ -180,7 +182,7 @@ export function ConnectionDiagnosticsScreen() {
               <Text style={[styles.actionLabel, { color: tokens.textSecondary }]}>
                 {strings.settings.clearDiagnostics}
               </Text>
-            </Pressable>
+            </PressableHighlight>
           </View>
           {lines.length === 0 ? (
             <Text style={[styles.empty, { color: tokens.textPlaceholder }]}>

@@ -2,6 +2,29 @@ import type { HttpClient } from './http';
 import type { ActiveVoice, VoiceProvider, VoiceTranscribeResult } from './types';
 
 /**
+ * Whether voice dictation is usable for the current server + device.
+ * Returns false before the server answers `/api/voice/active`, when STT is
+ * disabled (`none` / `disabled`), or when `browser` is configured on a device
+ * with no speech recognizer.
+ */
+export function isVoiceSttSupported(
+  active: ActiveVoice | null | undefined,
+  deviceSpeechAvailable: boolean,
+): boolean {
+  if (!active) {
+    return false;
+  }
+  const stt = typeof active.stt === 'string' ? active.stt.trim() : '';
+  if (!stt || stt === 'none' || stt === 'disabled') {
+    return false;
+  }
+  if (stt === 'browser') {
+    return deviceSpeechAvailable;
+  }
+  return true;
+}
+
+/**
  * Voice STT/TTS configuration and transcription (docs/api-contract.md).
  * Provider admin CRUD stays out of scope; the mobile client only reads
  * providers, picks the active STT, and uploads audio for cloud STT.

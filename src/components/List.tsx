@@ -1,7 +1,8 @@
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { StyleSheet, Text, View } from 'react-native';
 import { Check, ChevronRight } from 'lucide-react-native';
 import type { ReactNode } from 'react';
 
+import { PressableHighlight } from '@/components/PressableHighlight';
 import { continuousCorners, layout, radius, typeScale, useTokens } from '@/theme';
 
 /** Leading glyph column width; separators indent to the text edge past it. */
@@ -93,15 +94,16 @@ export function ListRow({
   const isChoice = selected !== undefined;
 
   return (
-    <Pressable
+    <PressableHighlight
       accessibilityRole={isChoice ? 'radio' : onPress ? 'button' : 'text'}
       accessibilityState={isChoice ? { selected } : undefined}
       accessibilityLabel={value ? `${title}, ${value}` : title}
       accessibilityHint={accessibilityHint}
       disabled={!onPress}
+      highlightInset="inset"
+      highlightRadius={radius.field}
       testID={testID}
       onPress={onPress}
-      style={({ pressed }) => [pressed && onPress ? { backgroundColor: t.overlayPressed } : null]}
     >
       <View style={styles.rowBody}>
         {leading ? (
@@ -149,7 +151,7 @@ export function ListRow({
           ]}
         />
       )}
-    </Pressable>
+    </PressableHighlight>
   );
 }
 

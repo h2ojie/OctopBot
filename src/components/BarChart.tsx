@@ -2,7 +2,6 @@ import { memo, useCallback, useEffect, useMemo, useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { GestureDetector, usePanGesture } from 'react-native-gesture-handler';
 import Animated, {
-  Easing,
   cancelAnimation,
   useAnimatedProps,
   useReducedMotion,
@@ -14,7 +13,7 @@ import { Line, Path, Svg } from 'react-native-svg';
 import { scheduleOnRN } from 'react-native-worklets';
 
 import { haptics } from '@/platform/haptics';
-import { motion, typeScale, useTokens } from '@/theme';
+import { EASE_OUT, motion, typeScale, useTokens } from '@/theme';
 import {
   axisLabelIndices,
   barIndexAt,
@@ -48,9 +47,6 @@ const TOP_INSET = 8;
 const TICK_LINE = 13;
 const AXIS_LABEL_WIDTH = 44;
 const BAR_RADIUS = 3;
-
-/** Strong ease-out — matches AnimatedCount / HIG brevity. */
-const EASE_OUT = Easing.bezier(0.23, 1, 0.32, 1);
 
 const AnimatedPath = Animated.createAnimatedComponent(Path);
 

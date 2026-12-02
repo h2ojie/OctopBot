@@ -21,7 +21,13 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useFocusEffect, useLocalSearchParams, useNavigation, useRouter } from 'expo-router';
-import Animated, { FadeIn, FadeOut } from 'react-native-reanimated';
+import Animated, {
+  FadeIn,
+  FadeInDown,
+  FadeOut,
+  FadeOutDown,
+  useReducedMotion,
+} from 'react-native-reanimated';
 import { ArrowUp, Check, ChevronDown, Copy, RefreshCw } from 'lucide-react-native';
 import Markdown, { MarkdownIt } from 'react-native-markdown-display';
 
@@ -45,7 +51,11 @@ import {
 import type { ServerFrame, TurnAttachment } from '@/core/api/types';
 import { ChatSocket, type ChatConnectionStatus } from '@/core/chat/chat-socket';
 import { emptyProcessCounts } from '@/core/chat/process-counts';
-import { stepsFromHistory, type ProcessStep } from '@/core/chat/process-steps';
+import {
+  exchangeProcessesFromHistory,
+  stepsFromHistory,
+  type ProcessStep,
+} from '@/core/chat/process-steps';
 import {
   endsStopWait,
   initialChatTurnState,
@@ -59,6 +69,7 @@ import { useAppShell } from '@/features/app-shell';
 import { useAuth } from '@/features/auth';
 import { useNotifications } from '@/features/notifications-context';
 import { useDeviceTools } from '@/features/device-tools-context';
+import { markFreshChatRise } from '@/features/chat-entry';
 import { takeChatHandoff } from '@/features/chat-handoff';
 import { useImageAttachments } from '@/features/useImageAttachments';
 import { useTransitionGate, type TransitionAwareNavigation } from '@/features/use-transition-gate';
@@ -67,7 +78,7 @@ import { copyText } from '@/platform/clipboard';
 import { haptics } from '@/platform/haptics';
 import { KeyboardInsetView } from '@/platform/keyboard';
 import { confirmOpenAppActionUrl, confirmOpenHttpUrl } from '@/platform/linking';
-import { continuousCorners, layout, radius, typeScale, useTheme } from '@/theme';
+import { EASE_OUT, continuousCorners, layout, motion, radius, typeScale, useTheme } from '@/theme';
 import { balanceStreamingMarkdown } from '@/utils/streaming-markdown';
 
 /** Minimal node shape used by custom fence / inline-code rules. */
@@ -96,7 +107,7 @@ const HITL_MESSAGE_MAX = 8000;
 /** Tool name of the interactive-question action request. */
 const ASK_USER_TOOL_NAME = 'ask_user_question';
 /** Choice key for a pause that carries no action request (plain approval). */
-const HITL_PLAIN_CHOICE_KEY = '';
+const HITL_PLAIN_CHOICE_KEY = 'plain';
 
 /** Approve or reject for one action request of the pause. */
 type HitlChoice = 'approve' | 'reject';
@@ -105,7 +116,7 @@ type HitlChoice = 'approve' | 'reject';
 interface HitlAnswer {
   /** Free-text answer for the question set (already formatted for the wire). */
   message?: string;
-  /** Keyed by action name; `HITL_PLAIN_CHOICE_KEY` for a plain approval. */
+  /** Keyed by `String(actionIndex)`; `HITL_PLAIN_CHOICE_KEY` for a plain approval. */
   choices: Record<string, HitlChoice>;
 }
 
@@ -120,6 +131,11 @@ const TOKEN_FLUSH_MS = 120;
 /** Bare URLs in replies must read as links (accent, tappable), not prose. */
 const mdParser = MarkdownIt({ typographer: true, linkify: true });
 
+const JUMP_ENTER = FadeInDown.duration(motion.state).easing(EASE_OUT);
+const JUMP_EXIT = FadeOutDown.duration(motion.press).easing(EASE_OUT);
+const JUMP_ENTER_REDUCED = FadeIn.duration(motion.press).easing(EASE_OUT);
+const JUMP_EXIT_REDUCED = FadeOut.duration(motion.press).easing(EASE_OUT);
+
 /**
  * 主聊天 — a real chat turn over the WebSocket contract: create thread,
  * subscribe, stream tokens/reasoning/tool frames into bubbles, send
@@ -128,7 +144,8 @@ const mdParser = MarkdownIt({ typographer: true, linkify: true });
 export default function ThreadScreen() {
   const { tokens } = useTheme();
   const { t: strings } = useI18n();
-  const { setActiveChat, clearActiveChatIf, markThreadRead } = useAppShell();
+  const reduceMotion = useReducedMotion();
+  const { setActiveChat, clearActiveChatIf, markThreadRead, openDrawer } = useAppShell();
   const { clearLiveUnread, notifyReply, askPermissionInContext } = useNotifications();
   const deviceTools = useDeviceTools();
   const router = useRouter();
@@ -205,6 +222,9 @@ export default function ThreadScreen() {
   const scrollRef = useRef<FlatList<ChatTurn>>(null);
   const ensureThreadRef = useRef<(() => Promise<string | null>) | null>(null);
   const nearBottomRef = useRef(true);
+  const contentHeightRef = useRef(0);
+  const scrollEndTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const hitlScrollTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   // Stack transition tracking — the history replay defers until the opening
   // push finishes (see loadThread). The gate is shared with the other pushed
   // screens so every screen defers mount work the same way.
@@ -420,6 +440,14 @@ export default function ThreadScreen() {
         clearTimeout(stopTimerRef.current);
         stopTimerRef.current = null;
       }
+      if (scrollEndTimerRef.current !== null) {
+        clearTimeout(scrollEndTimerRef.current);
+        scrollEndTimerRef.current = null;
+      }
+      if (hitlScrollTimerRef.current !== null) {
+        clearTimeout(hitlScrollTimerRef.current);
+        hitlScrollTimerRef.current = null;
+      }
       hitlAbortRef.current?.abort();
     },
     [],
@@ -589,8 +617,10 @@ export default function ThreadScreen() {
         if (disposed) {
           return null;
         }
+        const exchangeProcesses = exchangeProcessesFromHistory(page.messages);
         const replay: ChatTurn[] = [];
-        for (const m of page.messages) {
+        for (let i = 0; i < page.messages.length; i += 1) {
+          const m = page.messages[i];
           if (m.role !== 'user' && m.role !== 'assistant') {
             continue;
           }
@@ -605,7 +635,7 @@ export default function ThreadScreen() {
           } else if (m.role === 'user') {
             replay.push({ kind: 'user', id, text, attachments });
           } else {
-            replay.push({ kind: 'assistant', id, text });
+            replay.push({ kind: 'assistant', id, text, process: exchangeProcesses.get(i) });
           }
         }
         const counts = processCountsFromHistory(page.messages);
@@ -801,7 +831,26 @@ export default function ThreadScreen() {
     return () => subscription.remove();
   }, [ackThreadRead, navigation]);
 
+  const scrollToBottom = useCallback((animated = true, knownHeight?: number) => {
+    nearBottomRef.current = true;
+    setAtBottom(true);
+    if (scrollEndTimerRef.current !== null) {
+      clearTimeout(scrollEndTimerRef.current);
+    }
+    scrollEndTimerRef.current = setTimeout(() => {
+      scrollEndTimerRef.current = null;
+    }, 450);
+    const target = knownHeight ?? contentHeightRef.current;
+    if (target > 0) {
+      scrollRef.current?.scrollToOffset({ offset: target, animated });
+    } else {
+      scrollRef.current?.scrollToEnd({ animated });
+    }
+  }, []);
+
   const send = (text: string, attachments?: TurnAttachment[]) => {
+    nearBottomRef.current = true;
+    setAtBottom(true);
     dispatch({ type: 'userSend', text, attachments });
     // The user now has a reason to want notifications (an answer is coming)
     // — the one-shot permission ask belongs here, not at launch.
@@ -887,16 +936,18 @@ export default function ThreadScreen() {
       return;
     }
     decidingRef.current = true;
+    nearBottomRef.current = true;
+    setAtBottom(true);
     // One decision per action request — the server checks
     // `len(decisions) == len(action_requests)`.
     const actions = pending?.actions ?? [];
     const decisions: HitlDecision[] =
       actions.length > 0
-        ? actions.map(action => {
+        ? actions.map((action, index) => {
+            const explicit = answer.choices[String(index)];
             if (action.name === ASK_USER_TOOL_NAME) {
               // The user may decline the question outright when the server
               // allows approve / reject for it.
-              const explicit = answer.choices[action.name];
               if (explicit === 'approve') {
                 return { type: 'approve' };
               }
@@ -905,9 +956,7 @@ export default function ThreadScreen() {
               }
               return { type: 'respond', message: answer.message ?? '' };
             }
-            return answer.choices[action.name] === 'approve'
-              ? { type: 'approve' }
-              : { type: 'reject' };
+            return explicit === 'approve' ? { type: 'approve' } : { type: 'reject' };
           })
         : answer.message
           ? [{ type: 'respond', message: answer.message }]
@@ -976,10 +1025,22 @@ export default function ThreadScreen() {
   const onScroll = (event: NativeSyntheticEvent<NativeScrollEvent>) => {
     const { contentOffset, contentSize, layoutMeasurement } = event.nativeEvent;
     const near = contentOffset.y + layoutMeasurement.height >= contentSize.height - 96;
+    if (!near && scrollEndTimerRef.current !== null) {
+      // Mid-flight layout/animation frames while scrolling to the bottom must
+      // not unpin autoscroll before the list finishes landing.
+      return;
+    }
     nearBottomRef.current = near;
     // Only crossing the threshold re-renders; scrolling itself does not.
     if (near !== atBottom) {
       setAtBottom(near);
+    }
+  };
+
+  const onScrollBeginDrag = () => {
+    if (scrollEndTimerRef.current !== null) {
+      clearTimeout(scrollEndTimerRef.current);
+      scrollEndTimerRef.current = null;
     }
   };
 
@@ -994,12 +1055,42 @@ export default function ThreadScreen() {
 
   const jumpToLatest = () => {
     haptics.impact('light');
-    nearBottomRef.current = true;
-    setAtBottom(true);
-    scrollRef.current?.scrollToEnd({ animated: true });
+    scrollToBottom(true);
   };
 
   const lastTurn = chat.turns.length > 0 ? chat.turns[chat.turns.length - 1] : null;
+  const lastHitlTurnId = lastTurn?.kind === 'hitl' ? lastTurn.id : null;
+
+  // Whenever an ask/approval card lands, scroll all the way to its bottom
+  // (including Submit) after Android finishes measuring the multi-row layout.
+  useEffect(() => {
+    if (!lastHitlTurnId) {
+      return undefined;
+    }
+    nearBottomRef.current = true;
+    const rafId = requestAnimationFrame(() => scrollToBottom(true));
+    if (hitlScrollTimerRef.current !== null) {
+      clearTimeout(hitlScrollTimerRef.current);
+    }
+    hitlScrollTimerRef.current = setTimeout(() => {
+      hitlScrollTimerRef.current = null;
+      scrollToBottom(true);
+    }, 150);
+    return () => {
+      cancelAnimationFrame(rafId);
+      if (hitlScrollTimerRef.current !== null) {
+        clearTimeout(hitlScrollTimerRef.current);
+        hitlScrollTimerRef.current = null;
+      }
+    };
+  }, [lastHitlTurnId, scrollToBottom]);
+
+  const onHitlLayout = useCallback(() => {
+    if (nearBottomRef.current) {
+      scrollToBottom(true);
+    }
+  }, [scrollToBottom]);
+
   // The row sits above the latest answer, so its numbers must describe that
   // answer. The trace is per turn; the counters are cumulative for the thread,
   // and are the fallback when a turn left no trace.
@@ -1013,20 +1104,12 @@ export default function ThreadScreen() {
       ? { tools: traceTools, thinking: traceThinking }
       : { tools: chat.process.tools, thinking: chat.process.thinking };
   const processVisible = processCounts.tools + processCounts.thinking > 0;
-  // Stable identity so a memoized answer does not re-parse its markdown on
-  // every scroll tick.
-  const lastProcess = useMemo(
-    () =>
-      processVisible
-        ? { tools: processCounts.tools, thinking: processCounts.thinking, steps: chat.trace }
-        : undefined,
-    [processVisible, processCounts.tools, processCounts.thinking, chat.trace],
-  );
   const showTyping =
     chat.streaming && (lastTurn === null || lastTurn.kind === 'user' || lastTurn.kind === 'hitl');
-  // Once an answer exists the process row belongs above it; until then the
-  // footer is the only place to show that the turn is thinking.
-  const processInFooter = processVisible && lastTurn?.kind !== 'assistant';
+  // Once an answer or HITL card exists, the process row belongs at the start
+  // of that turn; while still streaming before text arrives, the footer shows it.
+  const processInFooter =
+    chat.streaming && processVisible && lastTurn?.kind !== 'assistant' && lastTurn?.kind !== 'hitl';
   // Honest labeling of the answer that is currently the last row — not of
   // an error notice that happens to follow an earlier answer.
   const showAiCaption = lastTurn?.kind === 'assistant' && !chat.streaming;
@@ -1076,8 +1159,8 @@ export default function ThreadScreen() {
           />
         );
       }
-      case 'hitl':
-        return (
+      case 'hitl': {
+        const card = (
           <HitlCard
             summary={item.summary}
             detail={item.detail}
@@ -1091,8 +1174,24 @@ export default function ThreadScreen() {
             multiSelectHint={strings.chat.hitlMultiSelect}
             answerPlaceholder={strings.chat.hitlAnswerPlaceholder}
             onDecide={decideHitl}
+            onCardLayout={onHitlLayout}
           />
         );
+        if (!item.process) {
+          return card;
+        }
+        return (
+          <View style={styles.assistantBlock}>
+            <ProcessCard
+              tools={item.process.tools}
+              thinking={item.process.thinking}
+              steps={item.process.steps}
+              onToggle={onProcessToggle}
+            />
+            {card}
+          </View>
+        );
+      }
       case 'assistant': {
         const isLast = index === chat.turns.length - 1;
         // Only the newest answer can be re-asked: the server appends a turn
@@ -1105,7 +1204,7 @@ export default function ThreadScreen() {
             mdStyles={mdStyles}
             mdRules={mdRules}
             onLinkPress={onMarkdownLink}
-            process={isLast ? lastProcess : undefined}
+            process={item.process}
             onProcessToggle={onProcessToggle}
             onRegenerate={prompt ? () => retrySend(prompt.text, prompt.attachments) : undefined}
           />
@@ -1147,12 +1246,13 @@ export default function ThreadScreen() {
           <ScreenHeader
             title={params.title ?? internalPrompt ?? strings.chat.agentName}
             subtitle={headerSubtitle}
-            // A pushed screen leads with Back, not the drawer (toolbars.md:
-            // "Use the standard Back and Close buttons"). A deep link with
-            // no history behind it falls back to the chat list.
-            onBack={() => {
+            onMenu={openDrawer}
+            onCompose={() => {
+              haptics.selection();
+              markFreshChatRise();
+              navigation.setOptions?.({ animation: 'none' });
               if (router.canGoBack()) {
-                router.back();
+                router.dismissTo('/chat');
               } else {
                 router.replace('/chat');
               }
@@ -1168,10 +1268,12 @@ export default function ThreadScreen() {
               ItemSeparatorComponent={TurnSeparator}
               ListFooterComponent={footer ?? undefined}
               onScroll={onScroll}
+              onScrollBeginDrag={onScrollBeginDrag}
               scrollEventThrottle={16}
-              onContentSizeChange={() => {
+              onContentSizeChange={(_width, height) => {
+                contentHeightRef.current = height;
                 if (nearBottomRef.current) {
-                  scrollRef.current?.scrollToEnd({ animated: true });
+                  scrollToBottom(true, height);
                 }
               }}
               style={styles.scroll}
@@ -1184,8 +1286,8 @@ export default function ThreadScreen() {
             />
             {!atBottom && chat.turns.length > 0 ? (
               <Animated.View
-                entering={FadeIn.duration(150)}
-                exiting={FadeOut.duration(120)}
+                entering={reduceMotion ? JUMP_ENTER_REDUCED : JUMP_ENTER}
+                exiting={reduceMotion ? JUMP_EXIT_REDUCED : JUMP_EXIT}
                 style={styles.jumpWrap}
               >
                 <PressableScale
@@ -1374,26 +1476,26 @@ const AssistantTurnItem = memo(function AssistantTurnItem({
           <IconButton
             label={copied ? strings.chat.copied : strings.chat.copyReply}
             testID="reply-copy"
-            size={24}
+            size={36}
             onPress={copy}
           >
             {copied ? (
-              <Check size={15} color={t.textTertiary} />
+              <Check size={19} color={t.textTertiary} />
             ) : (
-              <Copy size={15} color={t.textTertiary} />
+              <Copy size={19} color={t.textTertiary} />
             )}
           </IconButton>
           {onRegenerate ? (
             <IconButton
               label={strings.chat.regenerate}
               testID="reply-regenerate"
-              size={24}
+              size={36}
               onPress={() => {
                 haptics.impact('light');
                 onRegenerate();
               }}
             >
-              <RefreshCw size={16} color={t.textTertiary} />
+              <RefreshCw size={19} color={t.textTertiary} />
             </IconButton>
           ) : null}
         </View>
@@ -1447,6 +1549,7 @@ const HitlCard = memo(function HitlCard({
   multiSelectHint,
   answerPlaceholder,
   onDecide,
+  onCardLayout,
 }: {
   summary: string;
   detail?: string;
@@ -1460,6 +1563,7 @@ const HitlCard = memo(function HitlCard({
   multiSelectHint: string;
   answerPlaceholder: string;
   onDecide: (answer: HitlAnswer) => void;
+  onCardLayout?: () => void;
 }) {
   const { tokens } = useTheme();
   const list = questions ?? [];
@@ -1473,25 +1577,34 @@ const HitlCard = memo(function HitlCard({
   const firstHasOptions = (list[0]?.options?.length ?? 0) > 0;
 
   // Every action request needs a decision of its own — the server checks
-  // `len(decisions) == len(action_requests)`. The question action answers
-  // itself through the question flow; only the others need a button.
-  const decisionRows = (actions ?? []).filter(
-    action =>
+  // `len(decisions) == len(action_requests)`. Keep each action's original
+  // index so duplicate tool names never share a choice slot.
+  const indexedActions = (actions ?? []).map((action, index) => ({ action, index }));
+  const decisionRows = indexedActions.filter(
+    ({ action }) =>
       action.name !== ASK_USER_TOOL_NAME ||
       action.allowedDecisions.includes('approve') ||
       action.allowedDecisions.includes('reject'),
   );
-  const askChoice = choices[ASK_USER_TOOL_NAME];
-  const questionsRequired = askChoice === undefined;
+  const nameCounts = new Map<string, number>();
+  for (const { action } of decisionRows) {
+    nameCounts.set(action.name, (nameCounts.get(action.name) ?? 0) + 1);
+  }
+  const requiredDecisionRows = decisionRows.filter(
+    ({ action }) => action.name !== ASK_USER_TOOL_NAME,
+  );
+  const askRows = decisionRows.filter(({ action }) => action.name === ASK_USER_TOOL_NAME);
+  const askOverridden = askRows.some(({ index }) => choices[String(index)] !== undefined);
+  const questionsRequired = !askOverridden;
 
-  // One question, one single-select choice → the tap is the answer. Typing a
-  // custom answer takes over: then the tap only picks, the send button sends.
+  // One single-select question with no sibling decision rows → tapping an option
+  // submits immediately; typing a custom answer reveals an inline send button.
   const fastPath =
     showQuestionFlow &&
     singleQuestion &&
     firstHasOptions &&
     !list[0]?.multiSelect &&
-    customText.trim().length === 0;
+    decisionRows.length === 0;
 
   // A pause with one plain action request is decided in a single tap, as
   // before. Several action requests need one choice each, then a send.
@@ -1505,8 +1618,19 @@ const HitlCard = memo(function HitlCard({
     const hasOptions = (question.options?.length ?? 0) > 0;
     if (hasOptions) {
       const chosen = picks[index] ?? [];
-      if (singleQuestion && customText.trim().length > 0) {
-        answers.push(customText.trim());
+      const customTrimmed = singleQuestion ? customText.trim() : '';
+      if (question.multiSelect) {
+        const combined = customTrimmed.length > 0 ? [...chosen, customTrimmed] : chosen;
+        if (combined.length === 0) {
+          questionsComplete = false;
+          answers.push('');
+          return;
+        }
+        answers.push(combined.join(', '));
+        return;
+      }
+      if (customTrimmed.length > 0) {
+        answers.push(customTrimmed);
         return;
       }
       if (chosen.length === 0) {
@@ -1514,7 +1638,7 @@ const HitlCard = memo(function HitlCard({
         answers.push('');
         return;
       }
-      answers.push(chosen.join(', '));
+      answers.push(chosen[0]);
       return;
     }
     const text = (texts[index] ?? '').trim();
@@ -1526,8 +1650,28 @@ const HitlCard = memo(function HitlCard({
     answers.push(text);
   });
 
-  const rowsComplete = decisionRows.every(action => choices[action.name] !== undefined);
+  const rowsComplete = requiredDecisionRows.every(
+    ({ index }) => choices[String(index)] !== undefined,
+  );
   const canSubmit = rowsComplete && (!questionsRequired || questionsComplete);
+
+  const clearAskChoices = () => {
+    if (askRows.length === 0) {
+      return;
+    }
+    setChoices(prev => {
+      let changed = false;
+      const next = { ...prev };
+      for (const { index } of askRows) {
+        const key = String(index);
+        if (key in next) {
+          delete next[key];
+          changed = true;
+        }
+      }
+      return changed ? next : prev;
+    });
+  };
 
   const submit = () => {
     if (!canSubmit) {
@@ -1535,13 +1679,14 @@ const HitlCard = memo(function HitlCard({
     }
     haptics.impact('light');
     onDecide({
-      message: answers.length > 0 ? formatHitlAnswers(answers) : undefined,
+      message: !askOverridden && answers.length > 0 ? formatHitlAnswers(answers) : undefined,
       choices,
     });
   };
 
   const pickOption = (questionIndex: number, label: string, multi: boolean) => {
     haptics.impact('light');
+    clearAskChoices();
     if (multi) {
       setPicks(prev => {
         const next = [...prev];
@@ -1553,9 +1698,12 @@ const HitlCard = memo(function HitlCard({
       });
       return;
     }
-    if (fastPath && rowsComplete) {
+    if (singleQuestion) {
+      setCustomText('');
+    }
+    if (fastPath) {
       // One question, one choice — the tap is the answer.
-      onDecide({ message: label, choices });
+      onDecide({ message: label, choices: {} });
       return;
     }
     setPicks(prev => {
@@ -1565,14 +1713,23 @@ const HitlCard = memo(function HitlCard({
     });
   };
 
-  const setChoice = (name: string, choice: HitlChoice) => {
+  const setChoice = (index: number, isAskAction: boolean, choice: HitlChoice) => {
     haptics.impact('light');
     if (immediateDecision) {
       // One action request — the tap is the decision.
-      onDecide({ choices: { [name]: choice } });
+      onDecide({ choices: { [String(index)]: choice } });
       return;
     }
-    setChoices(prev => ({ ...prev, [name]: choice }));
+    setChoices(prev => {
+      const key = String(index);
+      const next = { ...prev };
+      if (isAskAction && next[key] === choice) {
+        delete next[key];
+      } else {
+        next[key] = choice;
+      }
+      return next;
+    });
   };
 
   const showApprove = !allowedDecisions || allowedDecisions.includes('approve');
@@ -1581,14 +1738,19 @@ const HitlCard = memo(function HitlCard({
 
   return (
     <View
+      onLayout={onCardLayout}
       style={[
         styles.hitlCard,
         { backgroundColor: tokens.surface, borderColor: tokens.borderSubtle },
       ]}
     >
-      <Text style={[styles.hitlSummary, { color: tokens.textPrimary }]}>{summary}</Text>
-      {detail ? (
-        <Text style={[styles.hitlDetail, { color: tokens.textSecondary }]}>{detail}</Text>
+      {!showQuestionFlow ? (
+        <>
+          <Text style={[styles.hitlSummary, { color: tokens.textPrimary }]}>{summary}</Text>
+          {detail ? (
+            <Text style={[styles.hitlDetail, { color: tokens.textSecondary }]}>{detail}</Text>
+          ) : null}
+        </>
       ) : null}
 
       {showQuestionFlow ? (
@@ -1606,12 +1768,9 @@ const HitlCard = memo(function HitlCard({
                     {question.header}
                   </Text>
                 ) : null}
-                {/* The first question is already the card summary. */}
-                {questionIndex > 0 ? (
-                  <Text style={[styles.hitlQuestionText, { color: tokens.textPrimary }]}>
-                    {question.question}
-                  </Text>
-                ) : null}
+                <Text style={[styles.hitlQuestionText, { color: tokens.textPrimary }]}>
+                  {question.question}
+                </Text>
                 {question.multiSelect ? (
                   <Text style={[styles.hitlQuestionHint, { color: tokens.textTertiary }]}>
                     {multiSelectHint}
@@ -1625,6 +1784,7 @@ const HitlCard = memo(function HitlCard({
                         <PressableScale
                           key={`opt-${questionIndex}-${optionIndex}`}
                           accessibilityRole="button"
+                          accessibilityState={{ selected: active }}
                           testID={`hitl-option-${questionIndex}-${optionIndex}`}
                           scaleTo={0.98}
                           onPress={() =>
@@ -1638,24 +1798,29 @@ const HitlCard = memo(function HitlCard({
                             },
                           ]}
                         >
-                          <Text
-                            style={[
-                              styles.hitlOptionLabel,
-                              { color: active ? tokens.textInverse : tokens.textPrimary },
-                            ]}
-                          >
-                            {option.label}
-                          </Text>
-                          {option.description ? (
-                            <Text
-                              style={[
-                                styles.hitlOptionDesc,
-                                { color: active ? tokens.textInverse : tokens.textSecondary },
-                              ]}
-                            >
-                              {option.description}
-                            </Text>
-                          ) : null}
+                          <View style={styles.hitlOptionRow}>
+                            <View style={styles.hitlOptionCopy}>
+                              <Text
+                                style={[
+                                  styles.hitlOptionLabel,
+                                  { color: active ? tokens.textInverse : tokens.textPrimary },
+                                ]}
+                              >
+                                {option.label}
+                              </Text>
+                              {option.description ? (
+                                <Text
+                                  style={[
+                                    styles.hitlOptionDesc,
+                                    { color: active ? tokens.textInverse : tokens.textSecondary },
+                                  ]}
+                                >
+                                  {option.description}
+                                </Text>
+                              ) : null}
+                            </View>
+                            {active ? <Check size={16} color={tokens.textInverse} /> : null}
+                          </View>
                         </PressableScale>
                       );
                     })}
@@ -1673,17 +1838,22 @@ const HitlCard = memo(function HitlCard({
                     <TextInput
                       style={[styles.hitlTextInput, { color: tokens.textPrimary }]}
                       value={texts[questionIndex] ?? ''}
-                      onChangeText={value =>
+                      onChangeText={value => {
+                        clearAskChoices();
                         setTexts(prev => {
                           const next = [...prev];
                           next[questionIndex] = value.slice(0, HITL_MESSAGE_MAX);
                           return next;
-                        })
-                      }
+                        });
+                      }}
                       placeholder={answerPlaceholder}
                       placeholderTextColor={tokens.textTertiary}
                       selectionColor={tokens.accent}
+                      returnKeyType={singleQuestion && decisionRows.length === 0 ? 'send' : 'done'}
                       maxLength={HITL_MESSAGE_MAX}
+                      onSubmitEditing={
+                        singleQuestion && decisionRows.length === 0 ? submit : undefined
+                      }
                     />
                   </View>
                 )}
@@ -1705,15 +1875,29 @@ const HitlCard = memo(function HitlCard({
               <TextInput
                 style={[styles.hitlTextInput, { color: tokens.textPrimary }]}
                 value={customText}
-                onChangeText={value => setCustomText(value.slice(0, HITL_MESSAGE_MAX))}
+                onChangeText={value => {
+                  const clipped = value.slice(0, HITL_MESSAGE_MAX);
+                  clearAskChoices();
+                  setCustomText(clipped);
+                  if (!list[0]?.multiSelect && clipped.trim().length > 0) {
+                    setPicks(prev => {
+                      if (!prev[0]) {
+                        return prev;
+                      }
+                      const next = [...prev];
+                      next[0] = null;
+                      return next;
+                    });
+                  }
+                }}
                 placeholder={answerPlaceholder}
                 placeholderTextColor={tokens.textTertiary}
                 selectionColor={tokens.accent}
-                returnKeyType="send"
+                returnKeyType={decisionRows.length === 0 ? 'send' : 'done'}
                 maxLength={HITL_MESSAGE_MAX}
-                onSubmitEditing={submit}
+                onSubmitEditing={decisionRows.length === 0 ? submit : undefined}
               />
-              {customText.trim().length > 0 ? (
+              {fastPath && customText.trim().length > 0 && canSubmit ? (
                 <PressableScale
                   accessibilityRole="button"
                   accessibilityLabel={submitLabel}
@@ -1732,39 +1916,77 @@ const HitlCard = memo(function HitlCard({
 
       {decisionRows.length > 0 ? (
         <View style={styles.hitlDecisionRows}>
-          {decisionRows.map(action => (
-            <View key={action.name} style={styles.hitlDecisionRow}>
-              <Text style={[styles.hitlDecisionName, { color: tokens.textSecondary }]}>
-                {action.name}
-              </Text>
-              <View style={styles.hitlActions}>
-                {action.allowedDecisions.includes('reject') ? (
-                  <PressableScale
-                    accessibilityRole="button"
-                    testID={`hitl-action-${action.name}-reject`}
-                    onPress={() => setChoice(action.name, 'reject')}
-                    style={[styles.hitlButton, { backgroundColor: tokens.overlaySubtle }]}
-                  >
-                    <Text style={[styles.hitlButtonLabel, { color: tokens.textPrimary }]}>
-                      {rejectLabel}
-                    </Text>
-                  </PressableScale>
-                ) : null}
-                {action.allowedDecisions.includes('approve') ? (
-                  <PressableScale
-                    accessibilityRole="button"
-                    testID={`hitl-action-${action.name}-approve`}
-                    onPress={() => setChoice(action.name, 'approve')}
-                    style={[styles.hitlButton, { backgroundColor: tokens.accent }]}
-                  >
-                    <Text style={[styles.hitlButtonLabel, { color: tokens.textInverse }]}>
-                      {approveLabel}
-                    </Text>
-                  </PressableScale>
-                ) : null}
+          {decisionRows.map(({ action, index }) => {
+            const selected = choices[String(index)];
+            const isAskAction = action.name === ASK_USER_TOOL_NAME;
+            const duplicateName = (nameCounts.get(action.name) ?? 0) > 1;
+            const idPrefix = duplicateName
+              ? `hitl-action-${action.name}-${index}`
+              : `hitl-action-${action.name}`;
+            const rejectSelected = !immediateDecision && selected === 'reject';
+            const approveSelected = immediateDecision || selected === 'approve';
+            return (
+              <View key={`action-${index}`} style={styles.hitlDecisionRow}>
+                <Text style={[styles.hitlDecisionName, { color: tokens.textSecondary }]}>
+                  {action.name}
+                </Text>
+                <View style={styles.hitlActions}>
+                  {action.allowedDecisions.includes('reject') ? (
+                    <PressableScale
+                      accessibilityRole="button"
+                      accessibilityState={
+                        immediateDecision ? undefined : { selected: rejectSelected }
+                      }
+                      testID={`${idPrefix}-reject`}
+                      onPress={() => setChoice(index, isAskAction, 'reject')}
+                      style={[
+                        styles.hitlButton,
+                        {
+                          backgroundColor: rejectSelected ? tokens.danger : tokens.overlaySubtle,
+                          borderColor: rejectSelected ? tokens.danger : tokens.borderSubtle,
+                        },
+                      ]}
+                    >
+                      <Text
+                        style={[
+                          styles.hitlButtonLabel,
+                          { color: rejectSelected ? tokens.textInverse : tokens.textPrimary },
+                        ]}
+                      >
+                        {rejectLabel}
+                      </Text>
+                    </PressableScale>
+                  ) : null}
+                  {action.allowedDecisions.includes('approve') ? (
+                    <PressableScale
+                      accessibilityRole="button"
+                      accessibilityState={
+                        immediateDecision ? undefined : { selected: approveSelected }
+                      }
+                      testID={`${idPrefix}-approve`}
+                      onPress={() => setChoice(index, isAskAction, 'approve')}
+                      style={[
+                        styles.hitlButton,
+                        {
+                          backgroundColor: approveSelected ? tokens.accent : tokens.overlaySubtle,
+                          borderColor: approveSelected ? tokens.accent : tokens.borderSubtle,
+                        },
+                      ]}
+                    >
+                      <Text
+                        style={[
+                          styles.hitlButtonLabel,
+                          { color: approveSelected ? tokens.textInverse : tokens.textPrimary },
+                        ]}
+                      >
+                        {approveLabel}
+                      </Text>
+                    </PressableScale>
+                  ) : null}
+                </View>
               </View>
-            </View>
-          ))}
+            );
+          })}
         </View>
       ) : null}
 
@@ -1801,7 +2023,10 @@ const HitlCard = memo(function HitlCard({
                 haptics.impact('light');
                 onDecide({ choices: { [HITL_PLAIN_CHOICE_KEY]: 'reject' } });
               }}
-              style={[styles.hitlButton, { backgroundColor: tokens.overlaySubtle }]}
+              style={[
+                styles.hitlButton,
+                { backgroundColor: tokens.overlaySubtle, borderColor: tokens.borderSubtle },
+              ]}
             >
               <Text style={[styles.hitlButtonLabel, { color: tokens.textPrimary }]}>
                 {rejectLabel}
@@ -1816,7 +2041,10 @@ const HitlCard = memo(function HitlCard({
                 haptics.impact('light');
                 onDecide({ choices: { [HITL_PLAIN_CHOICE_KEY]: 'approve' } });
               }}
-              style={[styles.hitlButton, { backgroundColor: tokens.accent }]}
+              style={[
+                styles.hitlButton,
+                { backgroundColor: tokens.accent, borderColor: tokens.accent },
+              ]}
             >
               <Text style={[styles.hitlButtonLabel, { color: tokens.textInverse }]}>
                 {approveLabel}
@@ -1880,9 +2108,9 @@ const styles = StyleSheet.create({
   replyActions: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 2,
-    marginTop: 2,
-    marginLeft: -10,
+    gap: 4,
+    marginTop: 4,
+    marginLeft: -8,
   },
   inputWrap: { paddingHorizontal: layout.screenMargin },
   errorCard: {
@@ -1913,10 +2141,10 @@ const styles = StyleSheet.create({
   },
   hitlSummary: { ...typeScale.reading },
   hitlDetail: { ...typeScale.footnote },
-  hitlQuestionSection: { gap: 10 },
+  hitlQuestionSection: { gap: 14 },
   hitlQuestionItem: { gap: 8 },
   hitlQuestionHeader: { ...typeScale.caption1 },
-  hitlQuestionText: { ...typeScale.subheadline },
+  hitlQuestionText: { ...typeScale.reading },
   hitlQuestionHint: { ...typeScale.caption2 },
   hitlOptionsList: { gap: 8 },
   hitlOptionButton: {
@@ -1927,6 +2155,14 @@ const styles = StyleSheet.create({
     ...continuousCorners,
     borderWidth: StyleSheet.hairlineWidth,
     justifyContent: 'center',
+  },
+  hitlOptionRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+  },
+  hitlOptionCopy: {
+    flex: 1,
   },
   hitlOptionLabel: { ...typeScale.headline },
   hitlOptionDesc: { ...typeScale.caption1, marginTop: 2 },
@@ -1972,6 +2208,8 @@ const styles = StyleSheet.create({
     minHeight: layout.hitTarget,
     paddingHorizontal: 16,
     borderRadius: radius.pill,
+    ...continuousCorners,
+    borderWidth: StyleSheet.hairlineWidth,
     alignItems: 'center',
     justifyContent: 'center',
   },

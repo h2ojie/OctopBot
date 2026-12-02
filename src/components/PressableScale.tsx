@@ -7,9 +7,10 @@ import {
   type StyleProp,
   type ViewStyle,
 } from 'react-native';
-import Animated, { cubicBezier, useReducedMotion } from 'react-native-reanimated';
+import Animated, { useReducedMotion } from 'react-native-reanimated';
 
-import { layout, motion } from '@/theme';
+import { PRESSABLE_PLATFORM_PROPS } from '@/platform/pressable-props';
+import { CSS_EASE_OUT, continuousCorners, layout, motion } from '@/theme';
 
 const AnimatedPressable = Animated.createAnimatedComponent(Pressable);
 
@@ -20,6 +21,10 @@ export interface PressableScaleProps extends Omit<PressableProps, 'style' | 'chi
   scaleTo?: number;
   /** Opacity while pressed. Glyph buttons dim; surfaces usually do not. */
   dimTo?: number;
+  /** Optional pressed fill color rendered on the UI thread beneath children. */
+  highlightColor?: string;
+  /** Corner radius for the pressed highlight fill. */
+  highlightRadius?: number;
 }
 
 /**
@@ -33,6 +38,8 @@ export function PressableScale({
   style,
   scaleTo = 0.97,
   dimTo,
+  highlightColor,
+  highlightRadius,
   disabled,
   onPressIn,
   onPressOut,
@@ -47,6 +54,7 @@ export function PressableScale({
 
   return (
     <AnimatedPressable
+      {...PRESSABLE_PLATFORM_PROPS}
       {...rest}
       disabled={disabled}
       // A finger drifting a few points must not cancel an intended press.
@@ -61,6 +69,21 @@ export function PressableScale({
       }}
       style={[styles.base, pressTransition, style, pressed && !disabled ? pressedStyle : null]}
     >
+      {highlightColor ? (
+        <Animated.View
+          pointerEvents="none"
+          style={[
+            StyleSheet.absoluteFill,
+            continuousCorners,
+            reduceMotion ? null : highlightTransition,
+            {
+              backgroundColor: highlightColor,
+              borderRadius: highlightRadius ?? 0,
+              opacity: pressed && !disabled ? 1 : 0,
+            },
+          ]}
+        />
+      ) : null}
       {children}
     </AnimatedPressable>
   );
@@ -71,7 +94,13 @@ export function PressableScale({
 const pressTransition = {
   transitionProperty: ['transform', 'opacity'],
   transitionDuration: motion.press,
-  transitionTimingFunction: cubicBezier(0.23, 1, 0.32, 1),
+  transitionTimingFunction: CSS_EASE_OUT,
+} as const;
+
+const highlightTransition = {
+  transitionProperty: 'opacity',
+  transitionDuration: motion.press,
+  transitionTimingFunction: CSS_EASE_OUT,
 } as const;
 
 const styles = StyleSheet.create({

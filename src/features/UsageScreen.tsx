@@ -22,7 +22,7 @@ import {
   type TransitionAwareNavigation,
 } from '@/features/use-transition-gate';
 import { useI18n } from '@/i18n/I18nProvider';
-import { layout, motion, typeScale, useTokens } from '@/theme';
+import { EASE_OUT, layout, motion, typeScale, useTokens } from '@/theme';
 import {
   formatCompactCount,
   formatDayLabel,
@@ -319,6 +319,8 @@ function SummaryCard({ summary }: { summary: UsageSummary }) {
   );
 }
 
+const CAPTION_ENTER = FadeIn.duration(motion.state).easing(EASE_OUT);
+
 /** Daily trend: a headline that states the takeaway, then the bars. */
 function DailyChartCard({
   summary,
@@ -369,7 +371,7 @@ function DailyChartCard({
         <Animated.Text
           key={headline}
           testID="usage-chart-headline"
-          entering={reduceMotion ? undefined : FadeIn.duration(motion.state)}
+          entering={reduceMotion ? undefined : CAPTION_ENTER}
           style={[styles.chartHeadline, { color: tokens.textPrimary }]}
           numberOfLines={1}
           adjustsFontSizeToFit

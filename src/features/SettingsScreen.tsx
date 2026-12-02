@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Alert, Pressable, ScrollView, StyleSheet, View } from 'react-native';
+import { Alert, ScrollView, StyleSheet, View } from 'react-native';
 import { Check } from 'lucide-react-native';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useNavigation, useRouter } from 'expo-router';
 
 import { ScreenHeader, TOP_EDGES } from '@/platform/screen-header';
+import { PressableScale } from '@/components/PressableScale';
 import { SegmentedControl } from '@/components/SegmentedControl';
 import { SettingsRow, SettingsSection, SettingsSwitchRow } from '@/components/Settings';
 import { VoiceApi } from '@/core/api/voice';
@@ -169,17 +170,16 @@ export function SettingsScreen() {
               {palettes.map(p => {
                 const active = paletteId === p.id;
                 return (
-                  <Pressable
+                  <PressableScale
                     key={p.id}
                     accessibilityRole="radio"
                     accessibilityState={{ selected: active }}
                     accessibilityLabel={strings.settings.paletteNames[p.id] ?? p.name}
                     testID={`palette-${p.id}`}
                     hitSlop={(layout.hitTarget - SWATCH_RING) / 2}
-                    style={({ pressed }) => [
-                      styles.swatchRing,
-                      pressed ? styles.swatchPressed : null,
-                    ]}
+                    scaleTo={0.92}
+                    dimTo={0.75}
+                    style={styles.swatchRing}
                     onPress={() => {
                       if (!active) {
                         haptics.selection();
@@ -211,7 +211,7 @@ export function SettingsScreen() {
                         />
                       ) : null}
                     </View>
-                  </Pressable>
+                  </PressableScale>
                 );
               })}
             </View>
@@ -360,9 +360,6 @@ const styles = StyleSheet.create({
     borderRadius: SWATCH_RING / 2,
     alignItems: 'center',
     justifyContent: 'center',
-  },
-  swatchPressed: {
-    opacity: 0.6,
   },
   swatch: {
     width: SWATCH,

@@ -1,4 +1,9 @@
-import { CRON_PRESETS, cronTrigger, isValidCronExpression } from '../cron-trigger';
+import {
+  CRON_PRESETS,
+  cronTrigger,
+  describeCronTrigger,
+  isValidCronExpression,
+} from '../cron-trigger';
 
 describe('isValidCronExpression', () => {
   it('accepts the builder presets', () => {
@@ -39,5 +44,33 @@ describe('cronTrigger', () => {
   it('wraps the expression as the server trigger', () => {
     expect(cronTrigger('0 9 * * *')).toBe('cron:0 9 * * *');
     expect(CRON_PRESETS.hourly).toBe('interval:3600');
+  });
+});
+
+describe('describeCronTrigger', () => {
+  it('recognizes built-in presets', () => {
+    expect(describeCronTrigger('cron:0 9 * * *')).toEqual({ kind: 'preset', preset: 'daily' });
+    expect(describeCronTrigger('cron:0 18 * * 1-5')).toEqual({
+      kind: 'preset',
+      preset: 'weekdays',
+    });
+    expect(describeCronTrigger('cron:0 10 * * 1')).toEqual({ kind: 'preset', preset: 'weekly' });
+    expect(describeCronTrigger('interval:3600')).toEqual({ kind: 'preset', preset: 'hourly' });
+  });
+
+  it('classifies custom intervals, cron expressions, dates, and raw triggers', () => {
+    expect(describeCronTrigger('interval:1800')).toEqual({ kind: 'interval', seconds: 1800 });
+    expect(describeCronTrigger('cron:*/15 * * * *')).toEqual({
+      kind: 'cron',
+      expr: '*/15 * * * *',
+    });
+    expect(describeCronTrigger('date:2026-12-03T09:00:00Z')).toEqual({
+      kind: 'date',
+      value: '2026-12-03T09:00:00Z',
+    });
+    expect(describeCronTrigger('agently:custom')).toEqual({
+      kind: 'raw',
+      value: 'agently:custom',
+    });
   });
 });

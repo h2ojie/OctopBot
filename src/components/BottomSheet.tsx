@@ -14,7 +14,6 @@ import {
   usePanGesture,
 } from 'react-native-gesture-handler';
 import Animated, {
-  Easing,
   useAnimatedStyle,
   useReducedMotion,
   useSharedValue,
@@ -25,10 +24,7 @@ import { scheduleOnRN } from 'react-native-worklets';
 
 import { haptics } from '@/platform/haptics';
 import { useKeyboardHeight, useKeyboardState } from '@/platform/keyboard';
-import { continuousCorners, motion, radius, typeScale, useTokens } from '@/theme';
-
-/** iOS sheet curve — the same easing the drawer and the chrome use. */
-const EASE_SHEET = Easing.bezier(0.32, 0.72, 0, 1);
+import { EASE_SHEET, continuousCorners, motion, radius, typeScale, useTokens } from '@/theme';
 
 /** Drag distance (pt) past which a release dismisses instead of settling back. */
 const DISMISS_DISTANCE = 96;
