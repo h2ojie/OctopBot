@@ -171,6 +171,60 @@ export interface HistoryPage {
 // Chat WebSocket frames (docs/api-contract.md → Chat WebSocket)
 // ---------------------------------------------------------------------------
 
+/** One selectable answer of an `ask_user_question` question.
+ *
+ * Server schema (`AskOption`) is `label` + `description` only — there is no
+ * `value`, so the label doubles as the answer payload. */
+export interface HitlOption {
+  label: string;
+  description?: string;
+}
+
+/** One question of an `ask_user_question` call.
+ *
+ * Field names mirror the server (`AskQuestion`): `multi_select`, not
+ * `is_multi_select`. `options` may be empty — that question is open-ended and
+ * expects free text. */
+export interface HitlQuestion {
+  question: string;
+  header?: string;
+  options?: HitlOption[];
+  multi_select?: boolean;
+}
+
+export interface HitlActionRequest {
+  name: string;
+  /** `ask_user_question` carries `questions`; other tools carry their own args. */
+  args?:
+    | {
+        questions?: HitlQuestion[] | string;
+        [key: string]: unknown;
+      }
+    | Record<string, unknown>
+    | null;
+  [key: string]: unknown;
+}
+
+export interface HitlReviewConfig {
+  action_name?: string;
+  allowed_decisions?: ('approve' | 'reject' | 'respond' | 'edit' | string)[];
+  [key: string]: unknown;
+}
+
+export interface HitlRequest {
+  pending_id: string;
+  action_requests?: HitlActionRequest[];
+  review_configs?: HitlReviewConfig[];
+  message?: string;
+  description?: string;
+  tool?: string;
+  name?: string;
+  action?: string;
+  arguments?: unknown;
+  args?: unknown;
+  [key: string]: unknown;
+}
+
 export interface TurnAttachment {
   type: 'image' | 'file';
   workspace_path: string;
@@ -267,7 +321,7 @@ export type ServerFrame =
   | { type: 'state_update'; node: string; thread_id?: string }
   | {
       type: 'hitl_required';
-      request: { pending_id: string; [key: string]: unknown };
+      request: HitlRequest;
       thread_id?: string;
     }
   | {

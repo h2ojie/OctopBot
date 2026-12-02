@@ -16,12 +16,13 @@ import {
   NativeSyntheticEvent,
   StyleSheet,
   Text,
+  TextInput,
   View,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useFocusEffect, useLocalSearchParams, useNavigation, useRouter } from 'expo-router';
 import Animated, { FadeIn, FadeOut } from 'react-native-reanimated';
-import { Check, ChevronDown, Copy, RefreshCw } from 'lucide-react-native';
+import { ArrowUp, Check, ChevronDown, Copy, RefreshCw } from 'lucide-react-native';
 import Markdown, { MarkdownIt } from 'react-native-markdown-display';
 
 import { ScreenHeader, TOP_EDGES } from '@/platform/screen-header';
@@ -34,7 +35,7 @@ import { IconButton } from '@/components/IconButton';
 import { PressableScale } from '@/components/PressableScale';
 import { TypingDots } from '@/components/TypingDots';
 import { mediaPreviewPath } from '@/core/api/attachments';
-import { ChatApi } from '@/core/api/chat';
+import { ChatApi, type HitlDecision } from '@/core/api/chat';
 import {
   historyAttachments,
   processCountsFromHistory,
@@ -50,6 +51,9 @@ import {
   initialChatTurnState,
   reduceChatTurn,
   type ChatTurn,
+  type HitlActionSpec,
+  type HitlCardQuestion,
+  type HitlDecisionType,
 } from '@/core/chat/turn-reducer';
 import { useAppShell } from '@/features/app-shell';
 import { useAuth } from '@/features/auth';
@@ -87,6 +91,31 @@ type MdRules = Record<string, MdRule>;
 const STOP_TIMEOUT_MS = 45_000;
 /** A HITL resume request is abandoned after this long. */
 const HITL_TIMEOUT_MS = 120_000;
+/** The server rejects a resume message longer than this. */
+const HITL_MESSAGE_MAX = 8000;
+/** Tool name of the interactive-question action request. */
+const ASK_USER_TOOL_NAME = 'ask_user_question';
+/** Choice key for a pause that carries no action request (plain approval). */
+const HITL_PLAIN_CHOICE_KEY = '';
+
+/** Approve or reject for one action request of the pause. */
+type HitlChoice = 'approve' | 'reject';
+
+/** The whole answer of a pause: the question text plus a choice per action. */
+interface HitlAnswer {
+  /** Free-text answer for the question set (already formatted for the wire). */
+  message?: string;
+  /** Keyed by action name; `HITL_PLAIN_CHOICE_KEY` for a plain approval. */
+  choices: Record<string, HitlChoice>;
+}
+
+/** Join per-question answers the way the IM channel does: `Answered: a; b`. */
+function formatHitlAnswers(answers: string[]): string {
+  if (answers.length === 1) {
+    return answers[0];
+  }
+  return `Answered: ${answers.join('; ')}`;
+}
 const TOKEN_FLUSH_MS = 120;
 /** Bare URLs in replies must read as links (accent, tappable), not prose. */
 const mdParser = MarkdownIt({ typographer: true, linkify: true });
@@ -449,6 +478,7 @@ export default function ThreadScreen() {
               frame,
               defaults: {
                 hitlTitle: stringsRef.current.chat.hitlTitle,
+                hitlQuestionTitle: stringsRef.current.chat.hitlQuestionTitle,
                 sendFailed: stringsRef.current.chat.sendFailed,
               },
             });
@@ -475,6 +505,7 @@ export default function ThreadScreen() {
         frame,
         defaults: {
           hitlTitle: stringsRef.current.chat.hitlTitle,
+          hitlQuestionTitle: stringsRef.current.chat.hitlQuestionTitle,
           sendFailed: stringsRef.current.chat.sendFailed,
         },
       });
@@ -836,26 +867,56 @@ export default function ThreadScreen() {
     send(text, attachments);
   };
 
-  const decideHitl = (decision: 'approve' | 'reject') => {
+  const decideHitl = (answer: HitlAnswer) => {
     // Device-tool approvals execute on the phone, not via server HITL resume.
-    const deviceCall = chatRef.current.hitl?.deviceCall;
+    const pending = chatRef.current.hitl;
+    const deviceCall = pending?.deviceCall;
     if (deviceCall) {
       dispatch({ type: 'hitlDecide' });
-      if (decision === 'approve') {
-        deviceTools.approve();
-      } else {
+      if (answer.choices[HITL_PLAIN_CHOICE_KEY] === 'reject') {
         deviceTools.cancel();
+      } else {
+        deviceTools.approve();
       }
       return;
     }
-    const pendingId = chatRef.current.hitl?.pendingId;
+    const pendingId = pending?.pendingId;
     const threadId = threadRef.current;
     // No real pending id → nothing actionable (fail closed).
     if (!pendingId || !threadId || decidingRef.current) {
       return;
     }
     decidingRef.current = true;
-    dispatch({ type: 'hitlDecide' });
+    // One decision per action request — the server checks
+    // `len(decisions) == len(action_requests)`.
+    const actions = pending?.actions ?? [];
+    const decisions: HitlDecision[] =
+      actions.length > 0
+        ? actions.map(action => {
+            if (action.name === ASK_USER_TOOL_NAME) {
+              // The user may decline the question outright when the server
+              // allows approve / reject for it.
+              const explicit = answer.choices[action.name];
+              if (explicit === 'approve') {
+                return { type: 'approve' };
+              }
+              if (explicit === 'reject') {
+                return { type: 'reject' };
+              }
+              return { type: 'respond', message: answer.message ?? '' };
+            }
+            return answer.choices[action.name] === 'approve'
+              ? { type: 'approve' }
+              : { type: 'reject' };
+          })
+        : answer.message
+          ? [{ type: 'respond', message: answer.message }]
+          : [
+              answer.choices[HITL_PLAIN_CHOICE_KEY] === 'reject'
+                ? { type: 'reject' }
+                : { type: 'approve' },
+            ];
+    dispatch({ type: 'hitlDecide', userMessage: answer.message });
     const controller = new AbortController();
     hitlAbortRef.current = controller;
     const run = { timedOut: false, sawTerminal: false };
@@ -867,7 +928,7 @@ export default function ThreadScreen() {
       try {
         await new ChatApi(httpClientRef.current).resumeHitl(
           agentId,
-          { thread_id: threadId, pending_id: pendingId, decisions: [{ type: decision }] },
+          { thread_id: threadId, pending_id: pendingId, decisions },
           frame => {
             // Late frames after abort / unmount are ignored.
             if (controller.signal.aborted) {
@@ -894,7 +955,13 @@ export default function ThreadScreen() {
       } catch {
         // Unmount aborts silently; a timeout or network error surfaces.
         if (!controller.signal.aborted || run.timedOut) {
-          dispatch({ type: 'hitlFailed', message: stringsRef.current.chat.hitlFailed });
+          // Restore the pending so the same pause can be retried — the answer
+          // is not lost with the failed request.
+          dispatch({
+            type: 'hitlFailed',
+            message: stringsRef.current.chat.hitlFailed,
+            restore: pending ?? null,
+          });
         }
       } finally {
         clearTimeout(timeout);
@@ -1014,10 +1081,16 @@ export default function ThreadScreen() {
           <HitlCard
             summary={item.summary}
             detail={item.detail}
+            actionType={item.actionType}
+            questions={item.questions}
+            allowedDecisions={item.allowedDecisions}
+            actions={item.actions}
             approveLabel={strings.chat.hitlApprove}
             rejectLabel={strings.chat.hitlReject}
-            onApprove={() => decideHitl('approve')}
-            onReject={() => decideHitl('reject')}
+            submitLabel={strings.chat.hitlSubmit}
+            multiSelectHint={strings.chat.hitlMultiSelect}
+            answerPlaceholder={strings.chat.hitlAnswerPlaceholder}
+            onDecide={decideHitl}
           />
         );
       case 'assistant': {
@@ -1364,19 +1437,148 @@ const ErrorTurnItem = memo(function ErrorTurnItem({
 const HitlCard = memo(function HitlCard({
   summary,
   detail,
+  actionType,
+  questions,
+  allowedDecisions,
+  actions,
   approveLabel,
   rejectLabel,
-  onApprove,
-  onReject,
+  submitLabel,
+  multiSelectHint,
+  answerPlaceholder,
+  onDecide,
 }: {
   summary: string;
   detail?: string;
+  actionType?: 'question' | 'approval';
+  questions?: HitlCardQuestion[];
+  allowedDecisions?: HitlDecisionType[];
+  actions?: HitlActionSpec[];
   approveLabel: string;
   rejectLabel: string;
-  onApprove: () => void;
-  onReject: () => void;
+  submitLabel: string;
+  multiSelectHint: string;
+  answerPlaceholder: string;
+  onDecide: (answer: HitlAnswer) => void;
 }) {
   const { tokens } = useTheme();
+  const list = questions ?? [];
+  const [picks, setPicks] = useState<(string[] | null)[]>(() => list.map(() => null));
+  const [texts, setTexts] = useState<string[]>(() => list.map(() => ''));
+  const [customText, setCustomText] = useState('');
+  const [choices, setChoices] = useState<Record<string, HitlChoice>>({});
+
+  const showQuestionFlow = actionType === 'question' && list.length > 0;
+  const singleQuestion = list.length === 1;
+  const firstHasOptions = (list[0]?.options?.length ?? 0) > 0;
+
+  // Every action request needs a decision of its own — the server checks
+  // `len(decisions) == len(action_requests)`. The question action answers
+  // itself through the question flow; only the others need a button.
+  const decisionRows = (actions ?? []).filter(
+    action =>
+      action.name !== ASK_USER_TOOL_NAME ||
+      action.allowedDecisions.includes('approve') ||
+      action.allowedDecisions.includes('reject'),
+  );
+  const askChoice = choices[ASK_USER_TOOL_NAME];
+  const questionsRequired = askChoice === undefined;
+
+  // One question, one single-select choice → the tap is the answer. Typing a
+  // custom answer takes over: then the tap only picks, the send button sends.
+  const fastPath =
+    showQuestionFlow &&
+    singleQuestion &&
+    firstHasOptions &&
+    !list[0]?.multiSelect &&
+    customText.trim().length === 0;
+
+  // A pause with one plain action request is decided in a single tap, as
+  // before. Several action requests need one choice each, then a send.
+  const immediateDecision = !showQuestionFlow && decisionRows.length === 1;
+  const needsSubmitButton =
+    (showQuestionFlow && !fastPath) || (!showQuestionFlow && decisionRows.length > 1);
+
+  const answers: string[] = [];
+  let questionsComplete = true;
+  list.forEach((question, index) => {
+    const hasOptions = (question.options?.length ?? 0) > 0;
+    if (hasOptions) {
+      const chosen = picks[index] ?? [];
+      if (singleQuestion && customText.trim().length > 0) {
+        answers.push(customText.trim());
+        return;
+      }
+      if (chosen.length === 0) {
+        questionsComplete = false;
+        answers.push('');
+        return;
+      }
+      answers.push(chosen.join(', '));
+      return;
+    }
+    const text = (texts[index] ?? '').trim();
+    if (text.length === 0) {
+      questionsComplete = false;
+      answers.push('');
+      return;
+    }
+    answers.push(text);
+  });
+
+  const rowsComplete = decisionRows.every(action => choices[action.name] !== undefined);
+  const canSubmit = rowsComplete && (!questionsRequired || questionsComplete);
+
+  const submit = () => {
+    if (!canSubmit) {
+      return;
+    }
+    haptics.impact('light');
+    onDecide({
+      message: answers.length > 0 ? formatHitlAnswers(answers) : undefined,
+      choices,
+    });
+  };
+
+  const pickOption = (questionIndex: number, label: string, multi: boolean) => {
+    haptics.impact('light');
+    if (multi) {
+      setPicks(prev => {
+        const next = [...prev];
+        const current = next[questionIndex] ?? [];
+        next[questionIndex] = current.includes(label)
+          ? current.filter(item => item !== label)
+          : [...current, label];
+        return next;
+      });
+      return;
+    }
+    if (fastPath && rowsComplete) {
+      // One question, one choice — the tap is the answer.
+      onDecide({ message: label, choices });
+      return;
+    }
+    setPicks(prev => {
+      const next = [...prev];
+      next[questionIndex] = [label];
+      return next;
+    });
+  };
+
+  const setChoice = (name: string, choice: HitlChoice) => {
+    haptics.impact('light');
+    if (immediateDecision) {
+      // One action request — the tap is the decision.
+      onDecide({ choices: { [name]: choice } });
+      return;
+    }
+    setChoices(prev => ({ ...prev, [name]: choice }));
+  };
+
+  const showApprove = !allowedDecisions || allowedDecisions.includes('approve');
+  const showReject = !allowedDecisions || allowedDecisions.includes('reject');
+  const plainApproval = !showQuestionFlow && decisionRows.length === 0;
+
   return (
     <View
       style={[
@@ -1388,26 +1590,241 @@ const HitlCard = memo(function HitlCard({
       {detail ? (
         <Text style={[styles.hitlDetail, { color: tokens.textSecondary }]}>{detail}</Text>
       ) : null}
-      <View style={styles.hitlActions}>
+
+      {showQuestionFlow ? (
+        <View style={styles.hitlQuestionSection}>
+          {list.map((question, questionIndex) => {
+            const hasOptions = (question.options?.length ?? 0) > 0;
+            const chosen = picks[questionIndex] ?? [];
+            return (
+              <View key={`q-${questionIndex}`} style={styles.hitlQuestionItem}>
+                {question.header ? (
+                  <Text
+                    style={[styles.hitlQuestionHeader, { color: tokens.textTertiary }]}
+                    numberOfLines={1}
+                  >
+                    {question.header}
+                  </Text>
+                ) : null}
+                {/* The first question is already the card summary. */}
+                {questionIndex > 0 ? (
+                  <Text style={[styles.hitlQuestionText, { color: tokens.textPrimary }]}>
+                    {question.question}
+                  </Text>
+                ) : null}
+                {question.multiSelect ? (
+                  <Text style={[styles.hitlQuestionHint, { color: tokens.textTertiary }]}>
+                    {multiSelectHint}
+                  </Text>
+                ) : null}
+                {hasOptions ? (
+                  <View style={styles.hitlOptionsList}>
+                    {question.options?.map((option, optionIndex) => {
+                      const active = chosen.includes(option.label);
+                      return (
+                        <PressableScale
+                          key={`opt-${questionIndex}-${optionIndex}`}
+                          accessibilityRole="button"
+                          testID={`hitl-option-${questionIndex}-${optionIndex}`}
+                          scaleTo={0.98}
+                          onPress={() =>
+                            pickOption(questionIndex, option.label, !!question.multiSelect)
+                          }
+                          style={[
+                            styles.hitlOptionButton,
+                            {
+                              backgroundColor: active ? tokens.accent : tokens.overlaySubtle,
+                              borderColor: active ? tokens.accent : tokens.borderSubtle,
+                            },
+                          ]}
+                        >
+                          <Text
+                            style={[
+                              styles.hitlOptionLabel,
+                              { color: active ? tokens.textInverse : tokens.textPrimary },
+                            ]}
+                          >
+                            {option.label}
+                          </Text>
+                          {option.description ? (
+                            <Text
+                              style={[
+                                styles.hitlOptionDesc,
+                                { color: active ? tokens.textInverse : tokens.textSecondary },
+                              ]}
+                            >
+                              {option.description}
+                            </Text>
+                          ) : null}
+                        </PressableScale>
+                      );
+                    })}
+                  </View>
+                ) : (
+                  <View
+                    style={[
+                      styles.hitlInputRow,
+                      {
+                        backgroundColor: tokens.overlaySubtle,
+                        borderColor: tokens.borderSubtle,
+                      },
+                    ]}
+                  >
+                    <TextInput
+                      style={[styles.hitlTextInput, { color: tokens.textPrimary }]}
+                      value={texts[questionIndex] ?? ''}
+                      onChangeText={value =>
+                        setTexts(prev => {
+                          const next = [...prev];
+                          next[questionIndex] = value.slice(0, HITL_MESSAGE_MAX);
+                          return next;
+                        })
+                      }
+                      placeholder={answerPlaceholder}
+                      placeholderTextColor={tokens.textTertiary}
+                      selectionColor={tokens.accent}
+                      maxLength={HITL_MESSAGE_MAX}
+                    />
+                  </View>
+                )}
+              </View>
+            );
+          })}
+
+          {/* A single question with options also accepts a typed answer. */}
+          {singleQuestion && firstHasOptions ? (
+            <View
+              style={[
+                styles.hitlInputRow,
+                {
+                  backgroundColor: tokens.overlaySubtle,
+                  borderColor: tokens.borderSubtle,
+                },
+              ]}
+            >
+              <TextInput
+                style={[styles.hitlTextInput, { color: tokens.textPrimary }]}
+                value={customText}
+                onChangeText={value => setCustomText(value.slice(0, HITL_MESSAGE_MAX))}
+                placeholder={answerPlaceholder}
+                placeholderTextColor={tokens.textTertiary}
+                selectionColor={tokens.accent}
+                returnKeyType="send"
+                maxLength={HITL_MESSAGE_MAX}
+                onSubmitEditing={submit}
+              />
+              {customText.trim().length > 0 ? (
+                <PressableScale
+                  accessibilityRole="button"
+                  accessibilityLabel={submitLabel}
+                  testID="hitl-custom-send"
+                  hitSlop={6}
+                  onPress={submit}
+                  style={[styles.hitlSendButton, { backgroundColor: tokens.accent }]}
+                >
+                  <ArrowUp size={16} color={tokens.textInverse} />
+                </PressableScale>
+              ) : null}
+            </View>
+          ) : null}
+        </View>
+      ) : null}
+
+      {decisionRows.length > 0 ? (
+        <View style={styles.hitlDecisionRows}>
+          {decisionRows.map(action => (
+            <View key={action.name} style={styles.hitlDecisionRow}>
+              <Text style={[styles.hitlDecisionName, { color: tokens.textSecondary }]}>
+                {action.name}
+              </Text>
+              <View style={styles.hitlActions}>
+                {action.allowedDecisions.includes('reject') ? (
+                  <PressableScale
+                    accessibilityRole="button"
+                    testID={`hitl-action-${action.name}-reject`}
+                    onPress={() => setChoice(action.name, 'reject')}
+                    style={[styles.hitlButton, { backgroundColor: tokens.overlaySubtle }]}
+                  >
+                    <Text style={[styles.hitlButtonLabel, { color: tokens.textPrimary }]}>
+                      {rejectLabel}
+                    </Text>
+                  </PressableScale>
+                ) : null}
+                {action.allowedDecisions.includes('approve') ? (
+                  <PressableScale
+                    accessibilityRole="button"
+                    testID={`hitl-action-${action.name}-approve`}
+                    onPress={() => setChoice(action.name, 'approve')}
+                    style={[styles.hitlButton, { backgroundColor: tokens.accent }]}
+                  >
+                    <Text style={[styles.hitlButtonLabel, { color: tokens.textInverse }]}>
+                      {approveLabel}
+                    </Text>
+                  </PressableScale>
+                ) : null}
+              </View>
+            </View>
+          ))}
+        </View>
+      ) : null}
+
+      {needsSubmitButton ? (
         <PressableScale
           accessibilityRole="button"
-          testID="hitl-reject"
-          onPress={onReject}
-          style={[styles.hitlButton, { backgroundColor: tokens.overlaySubtle }]}
+          accessibilityState={{ disabled: !canSubmit }}
+          testID="hitl-submit"
+          disabled={!canSubmit}
+          onPress={submit}
+          style={[
+            styles.hitlSubmitButton,
+            { backgroundColor: canSubmit ? tokens.accent : tokens.overlaySubtle },
+          ]}
         >
-          <Text style={[styles.hitlButtonLabel, { color: tokens.textPrimary }]}>{rejectLabel}</Text>
-        </PressableScale>
-        <PressableScale
-          accessibilityRole="button"
-          testID="hitl-approve"
-          onPress={onApprove}
-          style={[styles.hitlButton, { backgroundColor: tokens.accent }]}
-        >
-          <Text style={[styles.hitlButtonLabel, { color: tokens.textInverse }]}>
-            {approveLabel}
+          <Text
+            style={[
+              styles.hitlSubmitLabel,
+              { color: canSubmit ? tokens.textInverse : tokens.textTertiary },
+            ]}
+          >
+            {submitLabel}
           </Text>
         </PressableScale>
-      </View>
+      ) : null}
+
+      {plainApproval ? (
+        <View style={styles.hitlActions}>
+          {showReject ? (
+            <PressableScale
+              accessibilityRole="button"
+              testID="hitl-reject"
+              onPress={() => {
+                haptics.impact('light');
+                onDecide({ choices: { [HITL_PLAIN_CHOICE_KEY]: 'reject' } });
+              }}
+              style={[styles.hitlButton, { backgroundColor: tokens.overlaySubtle }]}
+            >
+              <Text style={[styles.hitlButtonLabel, { color: tokens.textPrimary }]}>
+                {rejectLabel}
+              </Text>
+            </PressableScale>
+          ) : null}
+          {showApprove ? (
+            <PressableScale
+              accessibilityRole="button"
+              testID="hitl-approve"
+              onPress={() => {
+                haptics.impact('light');
+                onDecide({ choices: { [HITL_PLAIN_CHOICE_KEY]: 'approve' } });
+              }}
+              style={[styles.hitlButton, { backgroundColor: tokens.accent }]}
+            >
+              <Text style={[styles.hitlButtonLabel, { color: tokens.textInverse }]}>
+                {approveLabel}
+              </Text>
+            </PressableScale>
+          ) : null}
+        </View>
+      ) : null}
     </View>
   );
 });
@@ -1490,12 +1907,66 @@ const styles = StyleSheet.create({
     alignSelf: 'stretch',
     gap: 12,
     padding: 14,
-    borderRadius: radius.pill,
+    borderRadius: radius.card,
     ...continuousCorners,
     borderWidth: StyleSheet.hairlineWidth,
   },
   hitlSummary: { ...typeScale.reading },
   hitlDetail: { ...typeScale.footnote },
+  hitlQuestionSection: { gap: 10 },
+  hitlQuestionItem: { gap: 8 },
+  hitlQuestionHeader: { ...typeScale.caption1 },
+  hitlQuestionText: { ...typeScale.subheadline },
+  hitlQuestionHint: { ...typeScale.caption2 },
+  hitlOptionsList: { gap: 8 },
+  hitlOptionButton: {
+    minHeight: layout.hitTarget,
+    paddingVertical: 10,
+    paddingHorizontal: 14,
+    borderRadius: radius.input,
+    ...continuousCorners,
+    borderWidth: StyleSheet.hairlineWidth,
+    justifyContent: 'center',
+  },
+  hitlOptionLabel: { ...typeScale.headline },
+  hitlOptionDesc: { ...typeScale.caption1, marginTop: 2 },
+  hitlInputRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    minHeight: layout.hitTarget,
+    borderRadius: radius.input,
+    ...continuousCorners,
+    borderWidth: StyleSheet.hairlineWidth,
+    paddingLeft: 12,
+    paddingRight: 6,
+  },
+  hitlTextInput: {
+    flex: 1,
+    minHeight: layout.hitTarget,
+    ...typeScale.body,
+    paddingVertical: 0,
+  },
+  hitlSendButton: {
+    width: 32,
+    height: 32,
+    borderRadius: 16,
+    ...continuousCorners,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  hitlSubmitButton: {
+    alignSelf: 'flex-end',
+    minHeight: layout.hitTarget,
+    paddingHorizontal: 20,
+    borderRadius: radius.pill,
+    ...continuousCorners,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  hitlSubmitLabel: { ...typeScale.headline },
+  hitlDecisionRows: { gap: 10 },
+  hitlDecisionRow: { gap: 8 },
+  hitlDecisionName: { ...typeScale.footnote },
   hitlActions: { flexDirection: 'row', gap: 10, justifyContent: 'flex-end' },
   hitlButton: {
     minHeight: layout.hitTarget,

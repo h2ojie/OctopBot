@@ -3,7 +3,7 @@
  * The screen owns timers, sockets, and HTTP; this module owns transcript truth.
  */
 
-import type { ServerFrame, TurnAttachment } from '../api/types';
+import type { HitlRequest, ServerFrame, TurnAttachment } from '../api/types';
 import {
   applyProcessFrame,
   emptyProcessCounts,
@@ -11,6 +11,35 @@ import {
   type ProcessCountState,
 } from './process-counts';
 import { appendReasoning, appendToolCall, type ProcessStep } from './process-steps';
+
+/** Decisions the resume endpoint accepts (`_DECISION_TYPES` on the server). */
+export type HitlDecisionType = 'approve' | 'reject' | 'respond' | 'edit';
+
+export interface HitlCardOption {
+  label: string;
+  description?: string;
+}
+
+/** One question of the interactive card.
+ *
+ * `multiSelect` mirrors the server field `multi_select`; `options` is empty
+ * for an open-ended question that expects free text. */
+export interface HitlCardQuestion {
+  question: string;
+  header?: string;
+  options?: HitlCardOption[];
+  multiSelect: boolean;
+}
+
+/** One action request of the pause.
+ *
+ * The server requires exactly one decision per action request
+ * (`len(decisions) == len(action_requests)`), so the card has to know every
+ * action it must answer — not just the question. */
+export interface HitlActionSpec {
+  name: string;
+  allowedDecisions: HitlDecisionType[];
+}
 
 export type ChatTurn =
   | { kind: 'user'; id: string; text: string; attachments?: TurnAttachment[] }
@@ -22,7 +51,17 @@ export type ChatTurn =
       retryText?: string;
       retryAttachments?: TurnAttachment[];
     }
-  | { kind: 'hitl'; id: string; pendingId: string; summary: string; detail?: string };
+  | {
+      kind: 'hitl';
+      id: string;
+      pendingId: string;
+      summary: string;
+      detail?: string;
+      actionType?: 'question' | 'approval';
+      questions?: HitlCardQuestion[];
+      allowedDecisions?: HitlDecisionType[];
+      actions?: HitlActionSpec[];
+    };
 
 export interface HitlPending {
   pendingId: string;
@@ -30,6 +69,11 @@ export interface HitlPending {
   detail?: string;
   /** Set when the pause is a device-tool approval, not server HITL. */
   deviceCall?: { callId: string; name: string; input: unknown };
+  actionType?: 'question' | 'approval';
+  questions?: HitlCardQuestion[];
+  allowedDecisions?: HitlDecisionType[];
+  /** One entry per action request — one decision each is sent on resume. */
+  actions?: HitlActionSpec[];
 }
 
 export interface ChatTurnState {
@@ -46,6 +90,8 @@ export interface ChatTurnState {
   stopRequested: boolean;
   /** Monotonic id seed for local turn keys. */
   idSeq: number;
+  /** Id of the optimistic user turn added by `hitlDecide`, if any. */
+  optimisticUserId?: string | null;
 }
 
 export type ChatTurnAction =
@@ -78,10 +124,10 @@ export type ChatTurnAction =
   | {
       type: 'frame';
       frame: ServerFrame;
-      defaults: { hitlTitle: string; sendFailed: string };
+      defaults: { hitlTitle: string; sendFailed: string; hitlQuestionTitle?: string };
     }
-  | { type: 'hitlDecide' }
-  | { type: 'hitlFailed'; message: string }
+  | { type: 'hitlDecide'; userMessage?: string }
+  | { type: 'hitlFailed'; message: string; restore?: HitlPending | null }
   | {
       type: 'deviceToolCall';
       callId: string;
@@ -102,6 +148,7 @@ export function initialChatTurnState(): ChatTurnState {
     trace: [],
     stopRequested: false,
     idSeq: 0,
+    optimisticUserId: null,
   };
 }
 
@@ -226,6 +273,161 @@ function hitlSummary(
   }
   const detail = detailParts.length > 0 ? detailParts.join('\n') : undefined;
   return { summary, detail };
+}
+
+const ASK_USER_TOOL_NAME = 'ask_user_question';
+
+/** Decision types the resume endpoint accepts (`_DECISION_TYPES` server-side). */
+const KNOWN_DECISIONS: readonly string[] = ['approve', 'reject', 'respond', 'edit'];
+
+/**
+ * Parse the `questions` payload of an `ask_user_question` action request.
+ *
+ * The model sometimes emits `questions` as a JSON string instead of an array;
+ * the server tolerates that (`extract_questions` re-parses it), so the client
+ * does too instead of degrading to an option-less card.
+ */
+function parseQuestionsPayload(raw: unknown): HitlCardQuestion[] {
+  let list: unknown = raw;
+  if (typeof list === 'string') {
+    try {
+      list = JSON.parse(list);
+    } catch {
+      return [];
+    }
+  }
+  if (!Array.isArray(list)) {
+    return [];
+  }
+  const questions: HitlCardQuestion[] = [];
+  for (const entry of list) {
+    if (typeof entry !== 'object' || entry === null) {
+      continue;
+    }
+    const obj = entry as Record<string, unknown>;
+    const question = typeof obj.question === 'string' ? obj.question.trim() : '';
+    if (!question) {
+      continue;
+    }
+    const header =
+      typeof obj.header === 'string' && obj.header.trim() ? obj.header.trim() : undefined;
+    const options: HitlCardOption[] = [];
+    if (Array.isArray(obj.options)) {
+      for (const opt of obj.options) {
+        if (typeof opt === 'string') {
+          const label = opt.trim();
+          if (label) {
+            options.push({ label });
+          }
+          continue;
+        }
+        if (typeof opt !== 'object' || opt === null) {
+          continue;
+        }
+        const optObj = opt as Record<string, unknown>;
+        const label = typeof optObj.label === 'string' ? optObj.label.trim() : '';
+        if (!label) {
+          continue;
+        }
+        const description =
+          typeof optObj.description === 'string' && optObj.description.trim()
+            ? optObj.description
+            : undefined;
+        options.push({ label, description });
+      }
+    }
+    questions.push({
+      question,
+      header,
+      options: options.length > 0 ? options : undefined,
+      multiSelect: obj.multi_select === true,
+    });
+  }
+  return questions;
+}
+
+/**
+ * Turn a HITL request into what the card needs to render and answer it.
+ *
+ * `actions` keeps one entry per action request: the server checks
+ * `len(decisions) == len(action_requests)`, so a pause that carries both a
+ * tool call and a question needs one decision for each.
+ */
+export function parseHitlRequest(
+  request: HitlRequest,
+  fallbackTitle: string,
+  questionFallbackTitle: string = fallbackTitle,
+): {
+  summary: string;
+  detail?: string;
+  actionType: 'question' | 'approval';
+  questions?: HitlCardQuestion[];
+  allowedDecisions: HitlDecisionType[];
+  actions: HitlActionSpec[];
+} {
+  const actionRequests = Array.isArray(request.action_requests) ? request.action_requests : [];
+  const reviewConfigs = Array.isArray(request.review_configs) ? request.review_configs : [];
+
+  const findAllowed = (actionName: string): HitlDecisionType[] => {
+    const config = reviewConfigs.find(c => c && c.action_name === actionName);
+    const raw = config?.allowed_decisions;
+    if (Array.isArray(raw)) {
+      const filtered = raw.filter(
+        (d): d is HitlDecisionType => typeof d === 'string' && KNOWN_DECISIONS.includes(d),
+      );
+      if (filtered.length > 0) {
+        return filtered;
+      }
+    }
+    return [];
+  };
+
+  const actions: HitlActionSpec[] = actionRequests.map(req => {
+    const name = typeof req?.name === 'string' ? req.name : '';
+    const allowed = findAllowed(name);
+    const fallback: HitlDecisionType[] =
+      name === ASK_USER_TOOL_NAME ? ['respond'] : ['approve', 'reject'];
+    return { name, allowedDecisions: allowed.length > 0 ? allowed : fallback };
+  });
+
+  // Questions may ride on any number of ask actions — merge them in order.
+  const questions: HitlCardQuestion[] = [];
+  for (const req of actionRequests) {
+    if (req?.name !== ASK_USER_TOOL_NAME) {
+      continue;
+    }
+    const args = req.args as { questions?: unknown } | null | undefined;
+    questions.push(...parseQuestionsPayload(args?.questions));
+  }
+
+  if (questions.length > 0) {
+    const askDecisions = actions
+      .filter(a => a.name === ASK_USER_TOOL_NAME)
+      .flatMap(a => a.allowedDecisions);
+    const allowedDecisions = Array.from(
+      new Set<HitlDecisionType>(askDecisions.length > 0 ? askDecisions : ['respond']),
+    );
+    return {
+      summary: questions[0].question || questionFallbackTitle,
+      actionType: 'question',
+      questions,
+      allowedDecisions,
+      actions,
+    };
+  }
+
+  // No parseable question — fall back to a plain approval card. An ask action
+  // without a readable question cannot be answered with `respond`, so it gets
+  // the ordinary approve/reject pair instead of an unusable `respond` button.
+  for (const action of actions) {
+    if (action.name === ASK_USER_TOOL_NAME && action.allowedDecisions.includes('respond')) {
+      action.allowedDecisions = ['approve', 'reject'];
+    }
+  }
+  const { summary, detail } = hitlSummary(request, fallbackTitle);
+  const allowedDecisions =
+    actions.length > 0 ? actions[0].allowedDecisions : (['approve', 'reject'] as HitlDecisionType[]);
+  return { summary, detail, actionType: 'approval', allowedDecisions, actions };
 }
 
 function turnDedupeKey(turn: ChatTurn): string {
@@ -395,22 +597,46 @@ export function reduceChatTurn(state: ChatTurnState, action: ChatTurnAction): Ch
       };
     }
 
-    case 'hitlDecide':
+    case 'hitlDecide': {
+      const turnsWithoutHitl = state.turns.filter(t => t.kind !== 'hitl');
+      let turns = turnsWithoutHitl;
+      let idSeq = state.idSeq;
+      let optimisticUserId: string | null = null;
+      if (action.userMessage) {
+        const next = nextId({ idSeq } as ChatTurnState, 'u');
+        turns = [...turnsWithoutHitl, { kind: 'user', id: next.id, text: action.userMessage }];
+        idSeq = next.idSeq;
+        optimisticUserId = next.id;
+      }
       return {
         ...state,
+        idSeq,
         hitl: null,
-        turns: state.turns.filter(t => t.kind !== 'hitl'),
+        turns,
         streaming: true,
         busy: true,
+        optimisticUserId,
       };
+    }
 
     case 'hitlFailed': {
       const { id, idSeq } = nextId(state, 'e');
-      return clearBusy({
+      // A failed resume must not swallow the answer: the optimistic turn goes
+      // away and the pending comes back so the same pause can be retried.
+      const restore = action.restore ?? null;
+      const turns: ChatTurn[] = restore
+        ? state.turns.filter(t => t.id !== state.optimisticUserId)
+        : [...state.turns, { kind: 'error', id, text: action.message }];
+      return {
         ...state,
         idSeq,
-        turns: [...state.turns, { kind: 'error', id, text: action.message }],
-      });
+        turns,
+        hitl: restore,
+        optimisticUserId: null,
+        streaming: false,
+        busy: restore !== null,
+        stopRequested: false,
+      };
     }
 
     case 'frame': {
@@ -502,7 +728,7 @@ export function reduceChatTurn(state: ChatTurnState, action: ChatTurnAction): Ch
         }
         case 'hitl_required': {
           const request = (
-            action.frame as { request?: { pending_id?: unknown; [key: string]: unknown } }
+            action.frame as { request?: HitlRequest }
           ).request;
           const pendingId =
             request && typeof request.pending_id === 'string' ? request.pending_id : null;
@@ -510,12 +736,21 @@ export function reduceChatTurn(state: ChatTurnState, action: ChatTurnAction): Ch
             // Fail closed — no actionable pending id.
             return clearBusy(next);
           }
-          const { summary, detail } = hitlSummary(
-            request as { pending_id: string; [key: string]: unknown },
+          const parsed = parseHitlRequest(
+            request,
             action.defaults.hitlTitle,
+            action.defaults.hitlQuestionTitle ?? action.defaults.hitlTitle,
           );
           const { id, idSeq } = nextId(next, 'h');
-          const hitl: HitlPending = { pendingId, summary, detail };
+          const hitl: HitlPending = {
+            pendingId,
+            summary: parsed.summary,
+            detail: parsed.detail,
+            actionType: parsed.actionType,
+            questions: parsed.questions,
+            allowedDecisions: parsed.allowedDecisions,
+            actions: parsed.actions,
+          };
           return {
             ...next,
             idSeq,
@@ -525,7 +760,17 @@ export function reduceChatTurn(state: ChatTurnState, action: ChatTurnAction): Ch
             hitl,
             turns: [
               ...next.turns.filter(t => t.kind !== 'hitl'),
-              { kind: 'hitl', id, pendingId, summary, detail },
+              {
+                kind: 'hitl',
+                id,
+                pendingId,
+                summary: parsed.summary,
+                detail: parsed.detail,
+                actionType: parsed.actionType,
+                questions: parsed.questions,
+                allowedDecisions: parsed.allowedDecisions,
+                actions: parsed.actions,
+              },
             ],
           };
         }

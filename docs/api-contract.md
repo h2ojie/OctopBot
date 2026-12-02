@@ -80,7 +80,7 @@ Server → client (broadcast frames carry `thread_id`):
 - Lifecycle: `turn.started {turn_id, seq, phase}`, `turn.resumed`, `turn.ended {turn_id, failed, hitl_paused?}`.
 - `user {content, message_id?, author, attachments?}` (echo).
 - Streaming: `token {content}` (text delta), `reasoning {content}` (thinking delta), `tool_call_chunk {name, args, index, display_name}`, `tool_result {name, id, output, artifact?, display_name}`, `state_update {node}`.
-- `hitl_required {request:{…, pending_id}}` — turn pauses; resume via SSE below.
+- `hitl_required {request:{pending_id, action_requests?, review_configs?, …}}` — turn pauses; resume via SSE below. Action requests include tool confirmation and `ask_user_question` (questions with options); review configs specify `allowed_decisions` (`approve`, `reject`, `respond`, `edit`).
 - `done {duration_ms?, conversation_mode?, pending_plan_path?, hitl_paused?, team_member_continuing?}` — errors are always followed by `done`.
 - `error {message, error_code?}`, `thread_title {title}`, `attachment {kind, mime_type, data(base64), filename?}`.
 - Steering: `steer.ack/queued/drained/discarded/removed/queue_snapshot` (mid-turn steering, 1.0.2b8+).
@@ -90,6 +90,10 @@ Server → client (broadcast frames carry `thread_id`):
 ## HITL resume — SSE (`src/octop/api/routers/chat/routes.py`, `sse.py`)
 
 `POST /api/agents/{agent_id}/chat/hitl/resume` with `{thread_id, decisions[], pending_id?}`; decision = `{"type":"approve"}` | `{"type":"reject","message"?}` | `{"type":"edit","edited_action":{…}}` | `{"type":"respond","message"}`. Response is `text/event-stream`, single event name `chunk`, data = same JSON frames as WS, ending in `done` (or `done {hitl_paused:true}` when another card appears). Legacy `chat/stream` SSE endpoint is gone.
+
+**Decision count**: the server checks `len(decisions) == len(action_requests)` — a resume must carry exactly one decision per action request of the pause. A pause with a single action request (the common case) therefore takes a single decision.
+
+**Question answers**: `ask_user_question` carries 1–4 questions in `action_requests[].args.questions` (`question`, optional `header`, optional `options[{label, description}]`, `multi_select`). `review_configs` for that action allows `respond`; ordinary tools allow `approve` / `reject` (the server also accepts `edit`). A `respond` decision carries the answer in `message` (max 8000 characters) — one answer per question, several answers joined as `Answered: a; b`.
 
 ## Uploads & text assist
 

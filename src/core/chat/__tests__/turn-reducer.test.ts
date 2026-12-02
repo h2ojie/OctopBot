@@ -2,6 +2,7 @@ import {
   endsStopWait,
   initialChatTurnState,
   mergeHistoryTurns,
+  parseHitlRequest,
   reduceChatTurn,
   type ChatTurn,
 } from '../turn-reducer';
@@ -233,5 +234,179 @@ describe('device tool approval turns', () => {
     state = reduceChatTurn(state, { type: 'hitlDecide' });
     expect(state.hitl).toBeNull();
     expect(state.turns.filter(t => t.kind === 'hitl')).toHaveLength(0);
+  });
+});
+
+/** A pause that only asks a question — the `ask_user_question` action. */
+const askPause = (questions: unknown, extra: Record<string, unknown> = {}) =>
+  ({
+    pending_id: 'p-1',
+    action_requests: [{ name: 'ask_user_question', args: { questions } }],
+    review_configs: [{ action_name: 'ask_user_question', allowed_decisions: ['respond'] }],
+    ...extra,
+  }) as never;
+
+const askFrame = (questions: unknown) =>
+  ({
+    type: 'hitl_required',
+    thread_id: 't-1',
+    request: {
+      pending_id: 'p-1',
+      action_requests: [{ name: 'ask_user_question', args: { questions } }],
+      review_configs: [{ action_name: 'ask_user_question', allowed_decisions: ['respond'] }],
+    },
+  }) as never;
+
+describe('interactive HITL question cards', () => {
+  it('parses an ask_user_question pause into a question card', () => {
+    const parsed = parseHitlRequest(
+      askPause([
+        {
+          question: 'Which database?',
+          header: 'Database',
+          options: [
+            { label: 'Postgres', description: 'Relational' },
+            { label: 'SQLite' },
+          ],
+        },
+      ]),
+      'Confirmation needed',
+      'Response needed',
+    );
+    expect(parsed.actionType).toBe('question');
+    expect(parsed.questions).toHaveLength(1);
+    expect(parsed.questions?.[0]).toMatchObject({
+      question: 'Which database?',
+      header: 'Database',
+      multiSelect: false,
+    });
+    expect(parsed.questions?.[0]?.options?.map(o => o.label)).toEqual(['Postgres', 'SQLite']);
+    expect(parsed.allowedDecisions).toEqual(['respond']);
+    expect(parsed.actions).toEqual([
+      { name: 'ask_user_question', allowedDecisions: ['respond'] },
+    ]);
+  });
+
+  it('parses questions the model emitted as a JSON string', () => {
+    const parsed = parseHitlRequest(
+      askPause(JSON.stringify([{ question: 'Ship it?', options: [{ label: 'Yes' }] }])),
+      'Confirmation needed',
+    );
+    expect(parsed.actionType).toBe('question');
+    expect(parsed.questions?.[0]?.question).toBe('Ship it?');
+    expect(parsed.questions?.[0]?.options).toEqual([{ label: 'Yes' }]);
+  });
+
+  it('keeps every question of a multi-question call', () => {
+    const parsed = parseHitlRequest(
+      askPause([
+        { question: 'First?', options: [{ label: 'a' }] },
+        { question: 'Second?', options: [{ label: 'b' }], multi_select: true },
+      ]),
+      'Confirmation needed',
+    );
+    expect(parsed.questions).toHaveLength(2);
+    expect(parsed.questions?.[0]?.multiSelect).toBe(false);
+    expect(parsed.questions?.[1]).toMatchObject({ question: 'Second?', multiSelect: true });
+  });
+
+  it('falls back to an approval card for an ordinary tool', () => {
+    const parsed = parseHitlRequest(
+      {
+        pending_id: 'p-2',
+        action_requests: [{ name: 'write_file', args: { path: '/tmp/x' } }],
+        review_configs: [{ action_name: 'write_file', allowed_decisions: ['approve', 'reject'] }],
+        message: 'Write the file?',
+      },
+      'Confirmation needed',
+    );
+    expect(parsed.actionType).toBe('approval');
+    expect(parsed.allowedDecisions).toEqual(['approve', 'reject']);
+    expect(parsed.actions).toHaveLength(1);
+    expect(parsed.summary).toBe('Write the file?');
+  });
+
+  it('keeps one action spec per action request so every one gets a decision', () => {
+    const parsed = parseHitlRequest(
+      {
+        pending_id: 'p-3',
+        action_requests: [
+          { name: 'execute', args: {} },
+          {
+            name: 'ask_user_question',
+            args: { questions: [{ question: 'Q?', options: [{ label: 'a' }] }] },
+          },
+        ],
+        review_configs: [
+          { action_name: 'execute', allowed_decisions: ['approve', 'reject'] },
+          { action_name: 'ask_user_question', allowed_decisions: ['respond'] },
+        ],
+      },
+      'Confirmation needed',
+    );
+    expect(parsed.actions.map(a => a.name)).toEqual(['execute', 'ask_user_question']);
+  });
+
+  it('records the question card on the pending pause', () => {
+    let state = reduceChatTurn(initialChatTurnState(), {
+      type: 'threadReady',
+      threadId: 't-1',
+    });
+    state = reduceChatTurn(state, {
+      type: 'frame',
+      frame: askFrame([{ question: 'Ship it?', options: [{ label: 'Yes' }] }]),
+      defaults: {
+        hitlTitle: 'Confirmation needed',
+        hitlQuestionTitle: 'Response needed',
+        sendFailed: 'failed',
+      },
+    });
+    expect(state.hitl?.actionType).toBe('question');
+    expect(state.hitl?.questions?.[0]?.question).toBe('Ship it?');
+    expect(state.turns.at(-1)).toMatchObject({ kind: 'hitl', pendingId: 'p-1' });
+  });
+
+  it('adds the optimistic answer turn on hitlDecide', () => {
+    let state = reduceChatTurn(initialChatTurnState(), {
+      type: 'threadReady',
+      threadId: 't-1',
+    });
+    state = reduceChatTurn(state, {
+      type: 'frame',
+      frame: askFrame([{ question: 'Ship it?', options: [{ label: 'Yes' }] }]),
+      defaults: {
+        hitlTitle: 'Confirmation needed',
+        hitlQuestionTitle: 'Response needed',
+        sendFailed: 'failed',
+      },
+    });
+    state = reduceChatTurn(state, { type: 'hitlDecide', userMessage: 'Yes' });
+    expect(state.hitl).toBeNull();
+    expect(state.turns.at(-1)).toMatchObject({ kind: 'user', text: 'Yes' });
+  });
+
+  it('restores the pending and drops the answer when the resume fails', () => {
+    let state = reduceChatTurn(initialChatTurnState(), {
+      type: 'threadReady',
+      threadId: 't-1',
+    });
+    state = reduceChatTurn(state, {
+      type: 'frame',
+      frame: askFrame([{ question: 'Ship it?', options: [{ label: 'Yes' }] }]),
+      defaults: {
+        hitlTitle: 'Confirmation needed',
+        hitlQuestionTitle: 'Response needed',
+        sendFailed: 'failed',
+      },
+    });
+    const pending = state.hitl;
+    state = reduceChatTurn(state, { type: 'hitlDecide', userMessage: 'Yes' });
+    state = reduceChatTurn(state, {
+      type: 'hitlFailed',
+      message: 'network down',
+      restore: pending,
+    });
+    expect(state.hitl?.pendingId).toBe('p-1');
+    expect(state.turns.some(t => t.kind === 'user' && t.text === 'Yes')).toBe(false);
   });
 });
