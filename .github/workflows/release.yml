@@ -1,15 +1,23 @@
 # Release: a `v*` tag is the publish button.
-# Tag push → gates → Android release APK built with Gradle → attached to the GitHub Release.
+# Tag push → gates → Android release APK built with Gradle → attached to the GitHub Release
+# → uploaded to COS at octopbot/release/<version>/ (same RELEASE_COS_* secrets as the
+# Octop server repo; the prefix is octopbot/ so the two products do not share a folder).
 #
 # Android is built on a GitHub runner with no Expo account involved. iOS is not built:
 # it needs an Apple Developer account ($99/yr) for any real-device or distribution
 # build, so that decision stays open until iOS actually ships.
 #
-# One-time setup before the first release — four repo secrets:
+# One-time setup before the first release — four signing secrets, plus the five
+# COS secrets (same names as the Octop server repo; values can match that bucket):
 #   ANDROID_KEYSTORE_BASE64    base64 of the release keystore
 #   ANDROID_KEYSTORE_PASSWORD  keystore password
 #   ANDROID_KEY_ALIAS          key alias
 #   ANDROID_KEY_PASSWORD       key password
+#   RELEASE_COS_SECRET_ID
+#   RELEASE_COS_SECRET_KEY
+#   RELEASE_COS_BUCKET
+#   RELEASE_COS_REGION
+#   RELEASE_COS_ENDPOINT
 #
 # The keystore is a container, not the identity: the signing key lives in the PEM
 # pair (`release-key.pem` + `release-cert.pem`, both plain text). Rebuild the
@@ -235,6 +243,7 @@ jobs:
             echo
             echo "- \`$(basename "$APK")\` — signed release APK, versionCode \`$VERSION_CODE\`"
             echo "- SHA-256: \`$(shasum -a 256 "$APK" | cut -d' ' -f1)\`"
+            echo "- COS: \`octopbot/release/${GITHUB_REF_NAME#v}/$(basename "$APK")\` (public-read; full URL is in the upload job log)"
             echo "- Install: \`adb install -r $(basename "$APK")\`"
             echo
             echo "iOS is not built for this release."
@@ -246,3 +255,17 @@ jobs:
             gh release create "$TAG" --title "$TAG" --notes-file "$RUNNER_TEMP/notes.md"
           fi
           gh release upload "$TAG" "$APK" --clobber
+
+  upload-cos:
+    name: Upload APK to COS
+    needs: build-android
+    uses: ./.github/workflows/upload-release-cos.yml
+    with:
+      tag: ${{ github.ref_name }}
+      patterns: 'octopbot-*-android.apk'
+    secrets:
+      RELEASE_COS_SECRET_ID: ${{ secrets.RELEASE_COS_SECRET_ID }}
+      RELEASE_COS_SECRET_KEY: ${{ secrets.RELEASE_COS_SECRET_KEY }}
+      RELEASE_COS_BUCKET: ${{ secrets.RELEASE_COS_BUCKET }}
+      RELEASE_COS_REGION: ${{ secrets.RELEASE_COS_REGION }}
+      RELEASE_COS_ENDPOINT: ${{ secrets.RELEASE_COS_ENDPOINT }}

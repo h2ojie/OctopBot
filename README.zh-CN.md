@@ -83,7 +83,7 @@ pnpm run ios        # 或：pnpm run android —— 首次运行会编译原生�
 
 ## 📦 发布构建
 
-推 `v*` tag 后由 [`.github/workflows/release.yml`](.github/workflows/release.yml) 构建：Gradle 编译出签名 APK 并挂到 GitHub Release，不需要 Expo 账号。签名凭证放 `ANDROID_KEYSTORE_*` 四个仓库 secret，切勿提交 keystore 或密码。iOS 暂不构建（需要 Apple Developer 账号）。上传 Play 前请确认制品**不是** debug 签名：
+推 `v*` tag 后由 [`.github/workflows/release.yml`](.github/workflows/release.yml) 构建：Gradle 编译出签名 APK，挂到 GitHub Release，再上传到 COS 的 `octopbot/release/<version>/`。不需要 Expo 账号。签名凭证放 `ANDROID_KEYSTORE_*` 四个仓库 secret，COS 用与 Octop 主仓同名的五个 `RELEASE_COS_*` secret。切勿提交 keystore、密码或 COS 密钥。iOS 暂不构建（需要 Apple Developer 账号）。上传 Play 前请确认制品**不是** debug 签名：
 
 ```bash
 apksigner verify --print-certs path/to/app.apk

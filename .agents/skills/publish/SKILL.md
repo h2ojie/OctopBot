@@ -3,7 +3,8 @@ name: publish
 description: >-
   发版 OctopBot 移动客户端（单分支 + chore PR + Actions 构建）：从 develop 切 chore/release-x.y.z，升级 app.json 与
   package.json 版本、过质量门，开一个 chore 的 PR 合回 develop，合入后在 develop tip 打 v* tag 并推送，
-  由 .github/workflows/release.yml 用 Gradle 构建签名 APK 并挂到 GitHub Release（iOS 暂不构建，提交商店仅在用户明确要求时）。
+  由 .github/workflows/release.yml 用 Gradle 构建签名 APK，挂到 GitHub Release，再上传到 COS
+  octopbot/release/<version>/（iOS 暂不构建，提交商店仅在用户明确要求时）。
   在用户说「发版」「发布」「release」「bump version」「切版本」「打个 tag」「上传构建」时使用。
 disable-model-invocation: true
 ---
@@ -14,7 +15,7 @@ disable-model-invocation: true
 版本改动走 **chore 分支 + PR 合回 develop**；合入后 tag 打在 `develop` tip，**Android 构建交给 GitHub Actions 的 Gradle**——不用 EAS，也不需要 Expo 账号。
 
 ```
-chore/release-A.B.C ──PR(squash)──▶ develop ──tag vA.B.C──▶ Release workflow ──▶ 签名 APK ▸ GitHub Release
+chore/release-A.B.C ──PR(squash)──▶ develop ──tag vA.B.C──▶ Release workflow ──▶ 签名 APK ▸ GitHub Release ──▶ COS octopbot/release/A.B.C/
 ```
 
 **开始时宣告：** "正在使用 publish 技能发布版本 {VERSION}。"
@@ -37,15 +38,21 @@ chore/release-A.B.C ──PR(squash)──▶ develop ──tag vA.B.C──▶ 
 | `WORKFLOW_NAME`          | `Release`                       | `gh run list --workflow Release` 用的名字                    |
 | `VERSION_CODE_BASE`      | `0`                             | versionCode = 基数 + `github.run_number`，定义在 release.yml |
 
-**一次性接入（首次发版前必须就位，否则 workflow 会在 build job 明确报错）：**
+**一次性接入（首次发版前必须就位，否则 workflow 会在对应 job 明确报错）：**
 
-四个仓库 secret，缺一不可——签名必须是真 keystore，debug 签名的包不能分发：
+签名四个仓库 secret，缺一不可——签名必须是真 keystore，debug 签名的包不能分发：
 
 - `ANDROID_KEYSTORE_BASE64` — release keystore 的 base64
 - `ANDROID_KEYSTORE_PASSWORD` / `ANDROID_KEY_ALIAS` / `ANDROID_KEY_PASSWORD`
 
+COS 五个仓库 secret，名称与 Octop 主仓相同（可以是同一个桶；对象键前缀是 `octopbot/release/<version>/`，不会写进 `octop/release/`）：
+
+- `RELEASE_COS_SECRET_ID` / `RELEASE_COS_SECRET_KEY`
+- `RELEASE_COS_BUCKET` / `RELEASE_COS_REGION` / `RELEASE_COS_ENDPOINT`
+
 ```bash
-for s in ANDROID_KEYSTORE_BASE64 ANDROID_KEYSTORE_PASSWORD ANDROID_KEY_ALIAS ANDROID_KEY_PASSWORD; do
+for s in ANDROID_KEYSTORE_BASE64 ANDROID_KEYSTORE_PASSWORD ANDROID_KEY_ALIAS ANDROID_KEY_PASSWORD \
+  RELEASE_COS_SECRET_ID RELEASE_COS_SECRET_KEY RELEASE_COS_BUCKET RELEASE_COS_REGION RELEASE_COS_ENDPOINT; do
   gh secret list --json name --jq '.[].name' | grep -qx "$s" && echo "$s ok" || echo "$s MISSING"
 done
 ```
@@ -95,16 +102,17 @@ done
    - ≤ 当前版本 → 中止："新版本必须大于 `{current}`。"
    - `{TAG_PREFIX}{目标版本}` 已存在 → 中止："这个号已经发过了，换一个。"（`v1.0.0-alpha.1` 已占用）
    - 远端已存在同名 `{WORK_BRANCH_PREFIX}{version}` → 中止，给删除指令
-8. 接入前置检查（缺了就中止，否则 tag 推上去也会在 build job 失败）：
+8. 接入前置检查（缺了就中止，否则 tag 推上去也会在 build 或 COS 上传 job 失败）：
 
    ```bash
-   for s in ANDROID_KEYSTORE_BASE64 ANDROID_KEYSTORE_PASSWORD ANDROID_KEY_ALIAS ANDROID_KEY_PASSWORD; do
+   for s in ANDROID_KEYSTORE_BASE64 ANDROID_KEYSTORE_PASSWORD ANDROID_KEY_ALIAS ANDROID_KEY_PASSWORD \
+     RELEASE_COS_SECRET_ID RELEASE_COS_SECRET_KEY RELEASE_COS_BUCKET RELEASE_COS_REGION RELEASE_COS_ENDPOINT; do
      gh secret list --json name --jq '.[].name' | grep -qx "$s" && echo "$s ok" || echo "$s MISSING"
    done
    gh workflow view {WORKFLOW_NAME} >/dev/null 2>&1 || echo "MISSING {WORKFLOW_FILE}"
    ```
 
-   任一 secret 缺失 → 中止，给出生成 keystore 与 `gh secret set` 的命令（只需做一次）。workflow 未注册 → 先把 `{WORKFLOW_FILE}` 合进 `develop`。
+   任一 secret 缺失 → 中止。签名 secret 用生成 keystore 的命令补上（只需做一次）；`RELEASE_COS_*` 与 Octop 主仓同名，把那五个值设到本仓库。workflow 未注册 → 先把 `{WORKFLOW_FILE}` 合进 `develop`。
 
 9. 展示确认块：
 
@@ -114,7 +122,7 @@ done
 上次发布 tag:                    vX.Y.Z (YYYY-MM-DD)
 发版分支:                        chore/release-A.B.C → PR → develop（squash）
 本地未推提交:                     N 条（会随本次一起推，逐条列出标题）
-构建:                            push tag → Release workflow（Gradle 签名 APK → GitHub Release；iOS 不构建）
+构建:                            push tag → Release workflow（Gradle 签名 APK → GitHub Release → COS octopbot/release/<version>/；iOS 不构建）
 开源许可清单:                     依赖有变更则需 pnpm run licenses
 
 确认发布 X.Y.Z → A.B.C？[y/N]
@@ -222,7 +230,7 @@ Maestro 需要模拟器 + 真实 Octop 实例（Android 是基线）。
 ## 合并后
 
 - [ ] 在 develop tip 打 `v{version}` tag
-- [ ] Release workflow 用 Gradle 构建签名 APK 并挂到 GitHub Release（iOS 暂不构建）
+- [ ] Release workflow 用 Gradle 构建签名 APK，挂到 GitHub Release，再上传到 COS `octopbot/release/{version}/`（iOS 暂不构建）
 - [ ] 装完在 Me → Settings → About 确认显示 `{version} (versionCode)`
       EOF
       )"
@@ -288,11 +296,11 @@ Maestro 需要模拟器 + 真实 Octop 实例（Android 是基线）。
    ```bash
    gh run list --workflow {WORKFLOW_NAME} --limit 3 \
      --json databaseId,headBranch,status,conclusion,displayTitle
-   gh run watch {id} --exit-status      # 两个 job 都必须 success
+   gh run watch {id} --exit-status      # 三个 job 都必须 success
    ```
-   期望顺序：`Tag matches version, gates pass` → `Android release APK`。首次构建要下 NDK 与依赖，20~40 分钟属正常（job 上限 60 分钟）。
+   期望顺序：`Tag matches version, gates pass` → `Android release APK` → `Upload APK to COS`（内层 job 名是 `Upload vA.B.C`）。首次构建要下 NDK 与依赖，20~40 分钟属正常（构建 job 上限 60 分钟，COS 上传上限 120 分钟）。
 2. 失败处理，按原因分两类：
-   - **环境 / 凭证类**（keystore secret 缺失或密码错、Gradle / NDK 下载失败、网络）→ 补齐后重跑同一次运行：
+   - **环境 / 凭证类**（keystore secret 缺失或密码错、`RELEASE_COS_*` 缺失、Gradle / NDK 下载失败、网络、coscli 上传失败）→ 补齐后重跑同一次运行。APK 已经挂上 GitHub Release 时，只重跑失败的上传即可：
      ```bash
      gh run rerun {id} --failed
      ```
@@ -301,12 +309,13 @@ Maestro 需要模拟器 + 真实 Octop 实例（Android 是基线）。
    ```bash
    gh run view {id} --log-failed | tail -50   # 先看失败原因再决定
    ```
-3. 取产物（workflow 已把 APK 挂到 Release，同时在 run artifact 里留 30 天）：
+3. 取产物（workflow 已把 APK 挂到 Release，同时在 run artifact 里留 30 天；COS 公开地址在上传 job 日志里，形如 `https://<bucket>.<endpoint>/octopbot/release/{version}/octopbot-{version}-android.apk`）：
    ```bash
    gh release view {TAG_PREFIX}{version} --json body -q .body   # 含 versionCode 与 SHA-256
    gh release download {TAG_PREFIX}{version} --pattern '*.apk'
    shasum -a 256 *.apk                                         # 必须与 notes 里的值一致
    ```
+   补传某一个已有 Release（不重打 tag）：Actions 里手动跑 `Upload release to COS`，`tag` 填 `{TAG_PREFIX}{version}`，`patterns` 留空则下载该 Release 的全部 asset。
 4. 分发前校验签名：
    ```bash
    apksigner verify --print-certs octopbot-{version}-android.apk
@@ -326,38 +335,40 @@ Maestro 需要模拟器 + 真实 Octop 实例（Android 是基线）。
    失败仅警告（非致命），给出手动命令。
 2. 留在 `{BRANCH}`（步骤 6 已切回），汇报：
 
-- 版本 `X.Y.Z → A.B.C`、PR 链接、squash 后的 commit、tag、GitHub Release 链接
-- Release workflow 的 run 链接、两个 job 的结论、APK 附件、`versionCode`、SHA-256
+- 版本 `X.Y.Z → A.B.C`、PR 链接、squash 后的 commit、tag、GitHub Release 链接、COS 公开地址
+- Release workflow 的 run 链接、三个 job 的结论、APK 附件、`versionCode`、SHA-256
 - "装完去 `Me → Settings → About` 确认显示 `{version} ({versionCode})`"
 - 未做的项（E2E / iOS / submit）明确列出，不要默认它们做过
 
 ## 错误处理参考
 
-| 场景                                           | 行为                                                              |
-| ---------------------------------------------- | ----------------------------------------------------------------- |
-| 当前不在 `develop`                             | 中止，提示切分支                                                  |
-| 本地落后                                       | `git pull --ff-only` 后重判                                       |
-| 本地与远端分叉（squash 造成的假分叉最常见）    | 中止：先解决分叉，不要在分叉点发版                                |
-| 本地领先（有未推提交）                         | 允许，但确认块里必须公示这些提交                                  |
-| 工作树不干净                                   | 中止：先提交或 stash                                              |
-| `app.json` 与 `package.json` 版本不一致        | 中止：先修 `check:version`                                        |
-| 目标版本 ≤ 当前版本，或 tag 已存在             | 中止：换一个更大的版本号                                          |
-| `app.json` 里 `"version"` 命中多于 1 行        | 中止并展示命中行                                                  |
-| 依赖有变更但许可清单未更新                     | 中止：`pnpm run licenses` 后一并提交                              |
-| `check:version` / lint / typecheck / test 失败 | 中止（尚未提交）                                                  |
-| Maestro 失败                                   | 中止（尚未提交）                                                  |
-| 推送 chore 分支失败                            | 中止并给出手动命令，禁止强推                                      |
-| PR 目标分支被错写成别的分支                    | 中止，重建 PR（必须 base `develop`）                              |
-| PR 的 CI 红                                    | 中止：不合入、不打 tag                                            |
-| 分支保护拦住 squash merge                      | 中止，让用户手动合，不绕过保护                                    |
-| 合入后 develop tip 版本号不是目标版本          | 中止：不打 tag，先排查 squash 前的基线                            |
-| tag 已存在                                     | 中止并给删除指令                                                  |
-| `ANDROID_KEYSTORE_*` secret 缺失或密码错       | 中止（步骤 1 的前置检查），补齐后重来                             |
-| tag 推了但 workflow 没跑                       | `gh workflow list` 检查 `{WORKFLOW_NAME}` 是否存在、tag 是否 `v*` |
-| workflow 的 verify job 失败（代码 / 版本门）   | 不重跑、不删 tag；修完换新版本号重走流程                          |
-| workflow 的 build job 失败（凭证 / Gradle 侧） | 环境类才 `gh run rerun {id} --failed`；编译错按代码类处理         |
-| APK 没挂到 Release                             | 看 build job 末尾的 `gh release upload` 步骤日志                  |
-| APK 是 debug 签名                              | 拒绝分发                                                          |
+| 场景                                           | 行为                                                                                                                                |
+| ---------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
+| 当前不在 `develop`                             | 中止，提示切分支                                                                                                                    |
+| 本地落后                                       | `git pull --ff-only` 后重判                                                                                                         |
+| 本地与远端分叉（squash 造成的假分叉最常见）    | 中止：先解决分叉，不要在分叉点发版                                                                                                  |
+| 本地领先（有未推提交）                         | 允许，但确认块里必须公示这些提交                                                                                                    |
+| 工作树不干净                                   | 中止：先提交或 stash                                                                                                                |
+| `app.json` 与 `package.json` 版本不一致        | 中止：先修 `check:version`                                                                                                          |
+| 目标版本 ≤ 当前版本，或 tag 已存在             | 中止：换一个更大的版本号                                                                                                            |
+| `app.json` 里 `"version"` 命中多于 1 行        | 中止并展示命中行                                                                                                                    |
+| 依赖有变更但许可清单未更新                     | 中止：`pnpm run licenses` 后一并提交                                                                                                |
+| `check:version` / lint / typecheck / test 失败 | 中止（尚未提交）                                                                                                                    |
+| Maestro 失败                                   | 中止（尚未提交）                                                                                                                    |
+| 推送 chore 分支失败                            | 中止并给出手动命令，禁止强推                                                                                                        |
+| PR 目标分支被错写成别的分支                    | 中止，重建 PR（必须 base `develop`）                                                                                                |
+| PR 的 CI 红                                    | 中止：不合入、不打 tag                                                                                                              |
+| 分支保护拦住 squash merge                      | 中止，让用户手动合，不绕过保护                                                                                                      |
+| 合入后 develop tip 版本号不是目标版本          | 中止：不打 tag，先排查 squash 前的基线                                                                                              |
+| tag 已存在                                     | 中止并给删除指令                                                                                                                    |
+| `ANDROID_KEYSTORE_*` secret 缺失或密码错       | 中止（步骤 1 的前置检查），补齐后重来                                                                                               |
+| `RELEASE_COS_*` secret 缺失或上传失败          | 中止（步骤 1 的前置检查）。tag 已发出且 APK 已挂上时，补齐 secret 后 `gh run rerun {id} --failed`，或手动跑 `Upload release to COS` |
+| tag 推了但 workflow 没跑                       | `gh workflow list` 检查 `{WORKFLOW_NAME}` 是否存在、tag 是否 `v*`                                                                   |
+| workflow 的 verify job 失败（代码 / 版本门）   | 不重跑、不删 tag；修完换新版本号重走流程                                                                                            |
+| workflow 的 build job 失败（凭证 / Gradle 侧） | 环境类才 `gh run rerun {id} --failed`；编译错按代码类处理                                                                           |
+| APK 没挂到 Release                             | 看 build job 末尾的 `gh release upload` 步骤日志                                                                                    |
+| APK 没传到 COS                                 | 看 `Upload APK to COS` 的日志；公开 URL 形如 `https://<bucket>.<endpoint>/octopbot/release/<version>/<file>`                        |
+| APK 是 debug 签名                              | 拒绝分发                                                                                                                            |
 
 ## 红线规则
 
@@ -366,7 +377,7 @@ Maestro 需要模拟器 + 真实 Octop 实例（Android 是基线）。
 - 直接 `git commit` 到 `develop` 改版本号——版本改动必须走 chore 分支 + PR
 - 在版本号未升到目标值的 commit 上打 tag
 - 手改 `versionCode`，或在 `app.json` 里写死它、引入 `runtimeVersion` / OTA channel
-- 把 keystore、密码或它的 base64 提交进仓库、写进 workflow 文件或日志
+- 把 keystore、密码、COS 密钥或它们的值提交进仓库、写进 workflow 文件或日志
 - 质量门或 PR checks 未过就合入、就打 tag
 - `--no-verify` 绕过钩子、`--force` 推分支、绕过分支保护
 - 未经用户明确要求就提交商店，或代为登录 / 操作凭证
@@ -384,7 +395,7 @@ Maestro 需要模拟器 + 真实 Octop 实例（Android 是基线）。
 - 依赖有变动就重建 `src/legal/licenses.json`
 - 合入后先复核 `develop` tip 的版本号，再打 tag，再等 workflow
 - `versionCode` 交给 workflow 注入；发完删掉 chore 分支
-- 汇报如实写明 run 结论、APK 位置与省略项（iOS / submit / E2E）
+- 汇报如实写明 run 结论、APK 位置、COS 公开地址与省略项（iOS / submit / E2E）
 
 ## 配置
 
