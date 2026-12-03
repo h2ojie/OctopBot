@@ -1,6 +1,11 @@
 import type { QuickPromptItem, QuickPrompts, TaskExamples } from '@/core/api/types';
 
-import { resolveLocalized, resolveQuickPrompts, resolveTaskExamples } from '../quick-prompts';
+import {
+  pickSuggestedRoutines,
+  resolveLocalized,
+  resolveQuickPrompts,
+  resolveTaskExamples,
+} from '../quick-prompts';
 
 function item(overrides: Partial<QuickPromptItem> = {}): QuickPromptItem {
   return {
@@ -103,5 +108,45 @@ describe('resolveTaskExamples', () => {
   it('falls back when the preferred branch is an empty list', () => {
     expect(resolveTaskExamples({ zh: [], en: ['A'] }, 'zh')).toEqual(['A']);
     expect(resolveTaskExamples({ en: [], zh: ['甲'] }, 'en')).toEqual(['甲']);
+  });
+});
+
+describe('pickSuggestedRoutines', () => {
+  it('returns [] for empty input or non-positive limit', () => {
+    expect(pickSuggestedRoutines([])).toEqual([]);
+    expect(pickSuggestedRoutines([{ agent: 'a', examples: ['one'] }], 0)).toEqual([]);
+    expect(pickSuggestedRoutines([{ agent: 'a', examples: ['one'] }], -2)).toEqual([]);
+  });
+
+  it('picks round-robin across multiple experts up to 3', () => {
+    const groups = [
+      { agent: 'a1', examples: ['a1-0', 'a1-1', 'a1-2'] },
+      { agent: 'a2', examples: ['a2-0', 'a2-1'] },
+      { agent: 'a3', examples: ['a3-0'] },
+      { agent: 'a4', examples: ['a4-0'] },
+    ];
+    expect(pickSuggestedRoutines(groups, 3)).toEqual([
+      { agent: 'a1', text: 'a1-0', exampleIndex: 0 },
+      { agent: 'a2', text: 'a2-0', exampleIndex: 0 },
+      { agent: 'a3', text: 'a3-0', exampleIndex: 0 },
+    ]);
+  });
+
+  it('fills remaining slots from subsequent examples when fewer than 3 experts match', () => {
+    const groups = [
+      { agent: 'a1', examples: ['a1-0', 'a1-1', 'a1-2'] },
+      { agent: 'a2', examples: ['a2-0', 'a2-1'] },
+    ];
+    expect(pickSuggestedRoutines(groups, 3)).toEqual([
+      { agent: 'a1', text: 'a1-0', exampleIndex: 0 },
+      { agent: 'a2', text: 'a2-0', exampleIndex: 0 },
+      { agent: 'a1', text: 'a1-1', exampleIndex: 1 },
+    ]);
+  });
+
+  it('never exceeds the specified limit', () => {
+    const groups = [{ agent: 'a1', examples: ['0', '1', '2', '3', '4'] }];
+    expect(pickSuggestedRoutines(groups, 3)).toHaveLength(3);
+    expect(pickSuggestedRoutines(groups, 2)).toHaveLength(2);
   });
 });

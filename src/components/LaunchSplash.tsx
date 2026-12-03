@@ -4,7 +4,7 @@ import Svg, { Defs, Ellipse, LinearGradient, RadialGradient, Rect, Stop } from '
 
 import { useBranchFade, useTheme } from '@/theme';
 
-const MASCOT = require('@/assets/images/splash-mascot.png');
+const MASCOT = require('@/assets/images/mascot-using-phone.png');
 const WORDMARK = {
   light: require('@/assets/images/octop-wordmark.png'),
   dark: require('@/assets/images/octop-wordmark-dark.png'),

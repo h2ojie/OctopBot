@@ -45,6 +45,22 @@ describe('appendToolCall', () => {
     steps = appendToolCall(steps, { index: 1, name: 'b' });
     expect(steps).toHaveLength(2);
   });
+
+  it('ignores empty-name chunks and preserves existing tool names', () => {
+    expect(appendToolCall([], { index: 0, name: '  ' })).toEqual([]);
+    const initial = appendToolCall([], { index: 0, name: 'read_file' });
+    expect(appendToolCall(initial, { index: 0, name: '' })).toBe(initial);
+  });
+
+  it('updates interleaved parallel tool calls by index without duplicating', () => {
+    let steps = appendToolCall([], { index: 0, name: 'read_file' });
+    steps = appendToolCall(steps, { index: 1, name: 'grep_search' });
+    steps = appendToolCall(steps, { index: 0, name: 'read_file', displayName: '读取文件' });
+    expect(steps).toEqual([
+      { kind: 'tool', name: '读取文件', index: 0 },
+      { kind: 'tool', name: 'grep_search', index: 1 },
+    ]);
+  });
 });
 
 describe('stepsFromHistory', () => {

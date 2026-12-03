@@ -762,13 +762,16 @@ export function reduceChatTurn(state: ChatTurnState, action: ChatTurnAction): Ch
         }
         case 'tool_call_chunk': {
           const frame = action.frame as { name?: unknown; index?: unknown; display_name?: unknown };
-          if (typeof frame.name !== 'string') {
+          const rawName = typeof frame.name === 'string' ? frame.name : '';
+          const displayName =
+            typeof frame.display_name === 'string' ? frame.display_name : undefined;
+          if (!rawName.trim() && !displayName?.trim()) {
             return next;
           }
           const trace = appendToolCall(next.trace, {
             index: typeof frame.index === 'number' ? frame.index : next.trace.length,
-            name: frame.name,
-            displayName: typeof frame.display_name === 'string' ? frame.display_name : undefined,
+            name: rawName,
+            displayName,
           });
           const turns = attachProcessToLastAssistant(
             next.turns,

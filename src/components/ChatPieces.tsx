@@ -143,12 +143,12 @@ export function ProcessCard({
   // its height is driven from what the content measured — that also keeps a
   // trace that grows while streaming from jumping.
   const [mounted, setMounted] = useState(false);
-  const [contentHeight, setContentHeight] = useState(0);
-  const height = useSharedValue(0);
+  const contentHeight = useSharedValue(0);
+  const progress = useSharedValue(0);
 
   useEffect(() => {
-    const target = expanded ? contentHeight : 0;
-    height.set(
+    const target = expanded ? 1 : 0;
+    progress.set(
       reduceMotion
         ? target
         : withTiming(target, {
@@ -156,19 +156,24 @@ export function ProcessCard({
             easing: EASE_OUT,
           }),
     );
-  }, [contentHeight, expanded, height, reduceMotion]);
+  }, [expanded, progress, reduceMotion]);
 
   const bodyStyle = useAnimatedStyle(() => ({
-    height: height.get(),
+    height: contentHeight.get() * progress.get(),
     // Fades with the growth so lines do not shear against the clipping edge.
-    opacity: contentHeight > 0 ? Math.min(1, height.get() / contentHeight) : 0,
+    opacity: progress.get(),
   }));
+
+  const summary = strings.chat.processSummary(tools, thinking);
+  if (!summary) {
+    return null;
+  }
 
   return (
     <View style={styles.processBlock}>
       <PressableHighlight
         accessibilityRole="button"
-        accessibilityLabel={strings.chat.processSummary(tools, thinking)}
+        accessibilityLabel={summary}
         accessibilityState={{ expanded, disabled: !expandable }}
         testID="process-toggle"
         disabled={!expandable}
@@ -187,9 +192,7 @@ export function ProcessCard({
           onToggle?.(next);
         }}
       >
-        <Text style={[styles.processText, { color: t.textSecondary }]}>
-          {strings.chat.processSummary(tools, thinking)}
-        </Text>
+        <Text style={[styles.processText, { color: t.textSecondary }]}>{summary}</Text>
         {expandable ? (
           <Animated.View
             style={[chevronFlip, { transform: [{ rotate: expanded ? '90deg' : '0deg' }] }]}
@@ -211,7 +214,9 @@ export function ProcessCard({
         >
           <View
             style={styles.processBody}
-            onLayout={event => setContentHeight(event.nativeEvent.layout.height)}
+            onLayout={event => {
+              contentHeight.set(event.nativeEvent.layout.height);
+            }}
           >
             {trace.map((step, index) => {
               if (step.kind === 'tool') {
@@ -355,9 +360,14 @@ const styles = StyleSheet.create({
     minHeight: layout.hitTarget,
   },
   processClip: {
+    width: '100%',
     overflow: 'hidden',
   },
   processBody: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    right: 0,
     gap: 10,
     paddingBottom: 12,
   },

@@ -5,14 +5,15 @@ import Animated, { FadeIn, useReducedMotion } from 'react-native-reanimated';
 import { ChevronLeft, Eye, EyeOff } from 'lucide-react-native';
 
 import { IconButton } from '@/components/IconButton';
+import { PressableHighlight } from '@/components/PressableHighlight';
 import { PressableScale } from '@/components/PressableScale';
-import { LogoHeader } from '@/components/icons';
 import { AuthApi } from '@/core/api/auth';
 import { OctopApiError } from '@/core/api/errors';
 import { HttpClient } from '@/core/api/http';
 import { cleartextAckStorageKey, isCleartext, normalizeBaseUrl } from '@/core/api/urls';
 import {
   parseServerList,
+  removeServer,
   serializeServerList,
   upsertServer,
   type ServerEntry,
@@ -20,6 +21,7 @@ import {
 import { type SecureStorage } from '@/platform/secure-storage';
 import { LoginFlowError, useAuth } from '@/features/auth';
 import { useI18n } from '@/i18n/I18nProvider';
+import { ActionSheet } from '@/platform/action-sheet';
 import { haptics } from '@/platform/haptics';
 import { INPUT_TEXT_METRICS } from '@/platform/font-metrics';
 import { classifyFetchFailure } from '@/platform/network-failure';
@@ -29,6 +31,14 @@ import { EASE_OUT, continuousCorners, layout, motion, radius, typeScale, useThem
 type Step = 'server' | 'credentials';
 
 const STEP_ENTER = FadeIn.duration(motion.state).easing(EASE_OUT);
+
+// Ink is baked per theme: dark ink on light backgrounds, white ink on dark.
+const BRAND_LOGO = {
+  light: require('@/assets/images/logo_horizontal_dark.png'),
+  dark: require('@/assets/images/logo_horizontal_white.png'),
+} as const;
+const BRAND_LOGO_WIDTH = 180;
+const BRAND_LOGO_HEIGHT = Math.round((BRAND_LOGO_WIDTH * 289) / 753);
 
 /** Health probe client: no session, no token, no renewal. */
 function probeClient(baseUrl: string): HttpClient {
@@ -52,7 +62,7 @@ function probeClient(baseUrl: string): HttpClient {
  * happening, and what went wrong.
  */
 export function LoginScreen({ storage }: { storage?: SecureStorage }) {
-  const { tokens } = useTheme();
+  const { tokens, resolvedMode } = useTheme();
   const { t: strings } = useI18n();
   const { login, baseUrl, sessionExpired, clearSessionExpired } = useAuth();
   const reduceMotion = useReducedMotion();
@@ -62,6 +72,7 @@ export function LoginScreen({ storage }: { storage?: SecureStorage }) {
   const [step, setStep] = useState<Step>(baseUrl ? 'credentials' : 'server');
   const [url, setUrl] = useState(baseUrl ?? '');
   const [history, setHistory] = useState<ServerEntry[]>([]);
+  const [recentActions, setRecentActions] = useState<ServerEntry | null>(null);
   const [checking, setChecking] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -96,6 +107,22 @@ export function LoginScreen({ storage }: { storage?: SecureStorage }) {
       .get('servers.history')
       .then(raw => {
         const list = upsertServer(parseServerList(raw), base);
+        setHistory(list);
+        return storage.set('servers.history', serializeServerList(list));
+      })
+      .catch(() => undefined);
+  };
+
+  const forgetServer = (targetUrl: string) => {
+    haptics.impact();
+    setHistory(prev => removeServer(prev, targetUrl));
+    if (!storage) {
+      return;
+    }
+    void storage
+      .get('servers.history')
+      .then(raw => {
+        const list = removeServer(parseServerList(raw), targetUrl);
         setHistory(list);
         return storage.set('servers.history', serializeServerList(list));
       })
@@ -223,17 +250,13 @@ export function LoginScreen({ storage }: { storage?: SecureStorage }) {
         showsVerticalScrollIndicator={false}
         showsHorizontalScrollIndicator={false}
       >
-        <View style={styles.brand}>
-          <Image
-            source={require('@/assets/images/mascot.png')}
-            style={styles.logo}
-            resizeMode="contain"
-          />
-          {/* The wordmark is the brand asset, not styled text: it keeps the
-              custom letterforms and the red dot over the "t". */}
-          <View accessible accessibilityRole="header" accessibilityLabel={strings.appName}>
-            <LogoHeader width={108} height={36} color={tokens.textPrimary} />
-          </View>
+        <View
+          accessible
+          accessibilityRole="header"
+          accessibilityLabel={strings.appName}
+          style={styles.brand}
+        >
+          <Image source={BRAND_LOGO[resolvedMode]} style={styles.brandLogo} resizeMode="contain" />
         </View>
 
         {step === 'server' ? (
@@ -326,16 +349,21 @@ export function LoginScreen({ storage }: { storage?: SecureStorage }) {
                   ]}
                 >
                   {history.slice(0, 3).map((entry, index, list) => (
-                    <PressableScale
+                    <PressableHighlight
                       key={entry.url}
                       accessibilityRole="button"
                       accessibilityLabel={entry.label ?? entry.url}
+                      accessibilityHint={strings.login.recentActionsHint}
                       testID={`login-recent-${index}`}
-                      scaleTo={0.99}
-                      dimTo={0.6}
+                      highlightInset="inset"
+                      highlightRadius={radius.field}
                       onPress={() => {
                         setUrl(entry.url);
                         setError(null);
+                      }}
+                      onLongPress={() => {
+                        haptics.impact('medium');
+                        setRecentActions(entry);
                       }}
                       style={[
                         styles.recentRow,
@@ -360,7 +388,7 @@ export function LoginScreen({ storage }: { storage?: SecureStorage }) {
                           {entry.url}
                         </Text>
                       ) : null}
-                    </PressableScale>
+                    </PressableHighlight>
                   ))}
                 </View>
               </View>
@@ -500,6 +528,26 @@ export function LoginScreen({ storage }: { storage?: SecureStorage }) {
           </Animated.View>
         )}
       </KeyboardAwareScrollView>
+
+      <ActionSheet
+        visible={recentActions !== null}
+        title={recentActions ? (recentActions.label ?? recentActions.url) : ''}
+        items={[
+          {
+            label: strings.login.removeRecent,
+            destructive: true,
+            onPress: () => {
+              if (recentActions) {
+                forgetServer(recentActions.url);
+              }
+            },
+          },
+        ]}
+        cancelLabel={strings.login.cancel}
+        dismissLabel={strings.a11y.closeSheet}
+        onClose={() => setRecentActions(null)}
+        testID="login-recent-actions"
+      />
     </SafeAreaView>
   );
 }
@@ -515,14 +563,12 @@ const styles = StyleSheet.create({
     paddingBottom: 24,
   },
   brand: {
-    flexDirection: 'row',
     alignItems: 'center',
     alignSelf: 'center',
-    gap: 12,
   },
-  logo: {
-    width: 56,
-    height: 53,
+  brandLogo: {
+    width: BRAND_LOGO_WIDTH,
+    height: BRAND_LOGO_HEIGHT,
   },
   form: {
     marginTop: 40,

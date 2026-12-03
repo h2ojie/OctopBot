@@ -1,4 +1,5 @@
 import { localeFromTag } from '../I18nProvider';
+import { dictFor } from '../strings';
 
 describe('localeFromTag', () => {
   it('maps English tags to en', () => {
@@ -13,5 +14,23 @@ describe('localeFromTag', () => {
     expect(localeFromTag('zh-Hans-CN')).toBe('zh');
     expect(localeFromTag('ja-JP')).toBe('zh');
     expect(localeFromTag('fr')).toBe('zh');
+  });
+});
+
+describe('processSummary', () => {
+  it('omits zero tool or thinking counts in Chinese', () => {
+    const zh = dictFor('zh').chat;
+    expect(zh.processSummary(0, 1)).toBe('1 次深度思考');
+    expect(zh.processSummary(2, 0)).toBe('已调用 2 次工具');
+    expect(zh.processSummary(1, 2)).toBe('已调用 1 次工具，2 次深度思考');
+    expect(zh.processSummary(0, 0)).toBe('');
+  });
+
+  it('omits zero counts and singularizes in English', () => {
+    const en = dictFor('en').chat;
+    expect(en.processSummary(0, 1)).toBe('1 thinking step');
+    expect(en.processSummary(2, 0)).toBe('2 tool calls');
+    expect(en.processSummary(1, 2)).toBe('1 tool call, 2 thinking steps');
+    expect(en.processSummary(0, 0)).toBe('');
   });
 });

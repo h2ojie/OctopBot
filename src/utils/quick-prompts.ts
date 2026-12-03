@@ -86,3 +86,36 @@ export function resolveQuickPrompts(payload: QuickPrompts, locale: string): Quic
 export function resolveTaskExamples(payload: TaskExamples, locale: string): string[] {
   return localizedList(payload, locale);
 }
+
+export interface SuggestedRoutineItem<T> {
+  agent: T;
+  text: string;
+  exampleIndex: number;
+}
+
+/**
+ * Pick up to `limit` suggested routines round-robin across experts so the
+ * Automation screen surfaces variety without flooding the list.
+ */
+export function pickSuggestedRoutines<T>(
+  groups: readonly { agent: T; examples: readonly string[] }[],
+  limit = 3,
+): SuggestedRoutineItem<T>[] {
+  if (limit <= 0) {
+    return [];
+  }
+  const picked: SuggestedRoutineItem<T>[] = [];
+  const maxLen = groups.reduce((m, g) => Math.max(m, g.examples.length), 0);
+  for (let exampleIndex = 0; exampleIndex < maxLen && picked.length < limit; exampleIndex += 1) {
+    for (const { agent, examples } of groups) {
+      if (picked.length >= limit) {
+        break;
+      }
+      const text = examples[exampleIndex];
+      if (text !== undefined) {
+        picked.push({ agent, text, exampleIndex });
+      }
+    }
+  }
+  return picked;
+}

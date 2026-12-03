@@ -48,8 +48,16 @@ const zh = {
   chat: {
     agentName: '通用助手',
     demoThreadTitle: '帮我打开腾讯云官网',
-    processSummary: (tools: number, thinking: number) =>
-      `已调用 ${tools} 次工具，${thinking} 次深度思考`,
+    processSummary: (tools: number, thinking: number) => {
+      const parts: string[] = [];
+      if (tools > 0) {
+        parts.push(`已调用 ${tools} 次工具`);
+      }
+      if (thinking > 0) {
+        parts.push(`${thinking} 次深度思考`);
+      }
+      return parts.join('，');
+    },
     viewBrowser: '查看浏览器',
     askMore: '请问还有什么需要帮忙的吗？',
     connecting: '正在连接服务器…',
@@ -262,6 +270,8 @@ const zh = {
     credentialsSubtitle: '凭据保存在本机的安全存储中，不会上传到其他地方。',
     changeServer: '修改服务器',
     recent: '最近使用',
+    recentActionsHint: '点按填入，长按删除',
+    removeRecent: '删除',
     cancel: '取消',
     username: '用户名',
     password: '密码',
@@ -482,8 +492,16 @@ const en: Dict = {
   chat: {
     agentName: 'General assistant',
     demoThreadTitle: 'Open the Tencent Cloud site',
-    processSummary: (tools: number, thinking: number) =>
-      `${tools} tool calls, ${thinking} thinking steps`,
+    processSummary: (tools: number, thinking: number) => {
+      const parts: string[] = [];
+      if (tools > 0) {
+        parts.push(`${tools} ${tools === 1 ? 'tool call' : 'tool calls'}`);
+      }
+      if (thinking > 0) {
+        parts.push(`${thinking} ${thinking === 1 ? 'thinking step' : 'thinking steps'}`);
+      }
+      return parts.join(', ');
+    },
     viewBrowser: 'View browser',
     askMore: 'Anything else I can help with?',
     connecting: 'Connecting to server…',
@@ -703,6 +721,8 @@ const en: Dict = {
     credentialsSubtitle: 'Credentials stay in secure storage on this device.',
     changeServer: 'Change server',
     recent: 'Recent',
+    recentActionsHint: 'Tap to fill, long-press to remove',
+    removeRecent: 'Remove',
     cancel: 'Cancel',
     username: 'Username',
     password: 'Password',

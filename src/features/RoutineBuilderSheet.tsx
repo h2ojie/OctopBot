@@ -9,6 +9,7 @@ import { CronApi } from '@/core/api/knowledge';
 import type { AgentSummary } from '@/core/api/types';
 import { useAuth } from '@/features/auth';
 import { useI18n } from '@/i18n/I18nProvider';
+import { INPUT_TEXT_METRICS } from '@/platform/font-metrics';
 import { haptics } from '@/platform/haptics';
 import { continuousCorners, layout, radius, typeScale, useTokens } from '@/theme';
 import {
@@ -288,6 +289,7 @@ export function RoutineBuilderSheet({
         {schedule === 'custom' ? (
           <>
             <TextInput
+              {...INPUT_TEXT_METRICS}
               style={[
                 styles.cronField,
                 continuousCorners,
@@ -298,8 +300,12 @@ export function RoutineBuilderSheet({
               selectionColor={t.accent}
               autoCapitalize="none"
               autoCorrect={false}
+              multiline={false}
+              numberOfLines={1}
+              returnKeyType="done"
+              submitBehavior="blurAndSubmit"
               value={customExpr}
-              onChangeText={setCustomExpr}
+              onChangeText={value => setCustomExpr(value.replace(/[\r\n]+/g, ''))}
               testID="routine-cron"
             />
             {customExpr.trim().length > 0 && !customValid ? (
@@ -375,9 +381,13 @@ const styles = StyleSheet.create({
   },
   cronField: {
     ...typeScale.body,
+    // A set lineHeight clips text and caret in single-line fields.
+    lineHeight: undefined,
     borderRadius: radius.card,
     paddingHorizontal: 14,
+    paddingVertical: 8,
     minHeight: layout.hitTarget,
+    textAlignVertical: 'center',
   },
   error: {
     ...typeScale.footnote,

@@ -235,7 +235,7 @@ export default function ChatHomeScreen() {
             >
               <View style={styles.spacerTop} />
               <Image
-                source={require('@/assets/images/mascot.png')}
+                source={require('@/assets/images/mascot-new-chat.png')}
                 style={styles.mascot}
                 resizeMode="contain"
               />

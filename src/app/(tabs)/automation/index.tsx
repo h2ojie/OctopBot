@@ -22,7 +22,9 @@ import { RoutineBuilderSheet } from '@/features/RoutineBuilderSheet';
 import { useI18n } from '@/i18n/I18nProvider';
 import { haptics } from '@/platform/haptics';
 import { continuousCorners, layout, radius, typeScale, useTokens } from '@/theme';
-import { resolveTaskExamples } from '@/utils/quick-prompts';
+import { pickSuggestedRoutines, resolveTaskExamples } from '@/utils/quick-prompts';
+
+const MAX_SUGGESTED_ROUTINES = 3;
 
 interface AgentCrons {
   agent: AgentSummary;
@@ -58,6 +60,7 @@ export default function AutomationScreen() {
   // expert that just lost its last job.
   const sections = roster.filter(s => s.jobs.length > 0);
   const suggestions = roster.filter(s => s.jobs.length === 0 && s.examples.length > 0);
+  const suggestedRows = pickSuggestedRoutines(suggestions, MAX_SUGGESTED_ROUTINES);
 
   const load = useCallback(() => {
     if (!ready || !user) {
@@ -306,7 +309,26 @@ export default function AutomationScreen() {
               </View>
             </View>
           ))}
-          {loaded && suggestions.length > 0 ? (
+          {loaded && sections.length === 0 ? (
+            <EmptyState
+              icon={<CalendarClock size={26} color={tokens.textTertiary} />}
+              title={strings.automation.emptyTitle}
+              hint={strings.automation.emptyHint}
+              inline={suggestedRows.length > 0}
+              action={
+                roster.length === 0
+                  ? {
+                      label: strings.automation.retry,
+                      onPress: () => {
+                        void load();
+                      },
+                      testID: 'automation-retry',
+                    }
+                  : undefined
+              }
+            />
+          ) : null}
+          {loaded && suggestedRows.length > 0 ? (
             <View style={styles.section} testID="automation-suggested">
               <Text
                 accessibilityRole="header"
@@ -315,46 +337,28 @@ export default function AutomationScreen() {
                 {strings.automation.suggestedTitle}
               </Text>
               <ListGroup footer={strings.automation.suggestedHint}>
-                {suggestions
-                  .flatMap(({ agent, examples }) =>
-                    examples.map((text, exampleIndex) => ({ agent, text, exampleIndex })),
-                  )
-                  .map(({ agent, text, exampleIndex }, rowIndex, rows) => (
-                    <ListRow
-                      key={`${agent.agent_id}-${exampleIndex}`}
-                      title={agent.name}
-                      subtitle={text}
-                      leading={
-                        <AgentAvatar
-                          name={agent.name}
-                          iconName={agent.icon_name}
-                          iconUrl={agent.icon_url}
-                          color={agent.color}
-                          size={20}
-                          fallbackTextSecondary={tokens.textSecondary}
-                        />
-                      }
-                      onPress={() => draftRoutine(agent, text)}
-                      testID={`automation-suggestion-${agent.agent_id}-${exampleIndex}`}
-                      last={rowIndex === rows.length - 1}
-                    />
-                  ))}
+                {suggestedRows.map(({ agent, text, exampleIndex }, rowIndex, rows) => (
+                  <ListRow
+                    key={`${agent.agent_id}-${exampleIndex}`}
+                    title={agent.name}
+                    subtitle={text}
+                    leading={
+                      <AgentAvatar
+                        name={agent.name}
+                        iconName={agent.icon_name}
+                        iconUrl={agent.icon_url}
+                        color={agent.color}
+                        size={20}
+                        fallbackTextSecondary={tokens.textSecondary}
+                      />
+                    }
+                    onPress={() => draftRoutine(agent, text)}
+                    testID={`automation-suggestion-${agent.agent_id}-${exampleIndex}`}
+                    last={rowIndex === rows.length - 1}
+                  />
+                ))}
               </ListGroup>
             </View>
-          ) : null}
-          {loaded && sections.length === 0 && suggestions.length === 0 ? (
-            <EmptyState
-              icon={<CalendarClock size={26} color={tokens.textTertiary} />}
-              title={strings.automation.emptyTitle}
-              hint={strings.automation.emptyHint}
-              action={{
-                label: strings.automation.retry,
-                onPress: () => {
-                  void load();
-                },
-                testID: 'automation-retry',
-              }}
-            />
           ) : null}
         </ScrollView>
       </SafeAreaView>

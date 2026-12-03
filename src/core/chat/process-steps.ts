@@ -39,15 +39,25 @@ export function appendToolCall(
   steps: ProcessStep[],
   call: { index: number; name: string; displayName?: string },
 ): ProcessStep[] {
-  const name = call.displayName?.trim() || call.name;
-  const last = steps[steps.length - 1];
-  if (last && last.kind === 'tool' && last.index === call.index) {
-    if (last.name === name) {
-      return steps;
+  const name = call.displayName?.trim() || call.name.trim();
+  if (!name) {
+    return steps;
+  }
+  // Search back through the current contiguous tool burst so interleaved
+  // parallel tool calls update in place rather than duplicating.
+  for (let i = steps.length - 1; i >= 0; i -= 1) {
+    const step = steps[i];
+    if (step.kind !== 'tool') {
+      break;
     }
-    const next = [...steps];
-    next[next.length - 1] = { kind: 'tool', name, index: call.index };
-    return next;
+    if (step.index === call.index) {
+      if (step.name === name) {
+        return steps;
+      }
+      const next = [...steps];
+      next[i] = { kind: 'tool', name, index: call.index };
+      return next;
+    }
   }
   return [...steps, { kind: 'tool', name, index: call.index }];
 }
