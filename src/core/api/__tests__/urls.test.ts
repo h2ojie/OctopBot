@@ -9,6 +9,10 @@ describe('normalizeBaseUrl', () => {
     expect(normalizeBaseUrl('http://192.168.1.10:8088')).toBe('http://192.168.1.10:8088');
   });
 
+  it('preserves an explicit http scheme and port for public IP servers', () => {
+    expect(normalizeBaseUrl('http://203.0.113.10:8088')).toBe('http://203.0.113.10:8088');
+  });
+
   it('strips trailing slash, path, query, and hash', () => {
     expect(normalizeBaseUrl('https://example.com/octop/dashboard?x=1#chat/')).toBe(
       'https://example.com',

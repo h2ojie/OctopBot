@@ -11,7 +11,8 @@
       "icon": "./assets/expo.icon",
       "bundleIdentifier": "com.tencent.octopbot",
       "infoPlist": {
-        "CADisableMinimumFrameDurationOnPhone": true
+        "CADisableMinimumFrameDurationOnPhone": true,
+        "NSLocalNetworkUsageDescription": "Allow Octop to connect to your self-hosted server on the local network."
       }
     },
     "android": {
@@ -113,7 +114,8 @@
       "expo-notifications",
       "expo-secure-store",
       "expo-status-bar",
-      "expo-web-browser"
+      "expo-web-browser",
+      "./plugins/with-cleartext-http.js"
     ],
     "experiments": {
       "typedRoutes": true,
