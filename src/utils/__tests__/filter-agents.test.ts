@@ -43,6 +43,16 @@ describe('filterAgents', () => {
     expect(filterAgents(roster, '运维').map(a => a.name)).toEqual(['Docs Helper']);
   });
 
+  it('matches a cloud-collab link name', () => {
+    const remote = agent({
+      name: 'Peer',
+      agent_id: 'bridge:cid:peer',
+      bridge: true,
+      bridge_connection_name: 'Lab',
+    });
+    expect(filterAgents([remote], 'lab').map(item => item.name)).toEqual(['Peer']);
+  });
+
   it('matches the agent id when the name says nothing', () => {
     expect(filterAgents(roster, 'data-').map(a => a.name)).toEqual(['Analyst']);
   });

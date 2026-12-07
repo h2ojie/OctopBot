@@ -18,6 +18,7 @@ import { writeLastAgentId } from '@/features/last-agent-store';
 import { useI18n } from '@/i18n/I18nProvider';
 import { haptics } from '@/platform/haptics';
 import { layout, useTokens } from '@/theme';
+import { groupExpertsByConnection } from '@/core/bridge/roster';
 import { filterAgents } from '@/utils/filter-agents';
 
 /**
@@ -41,7 +42,7 @@ export default function ExpertsScreen() {
     if (!ready || !user) {
       return;
     }
-    void fetchAgents(httpClient)
+    void fetchAgents(httpClient, user)
       .then(setAgents)
       .catch(() => undefined)
       .finally(() => setLoaded(true));
@@ -53,13 +54,19 @@ export default function ExpertsScreen() {
 
   const refresh = () => {
     setRefreshing(true);
-    void fetchAgents(httpClient)
+    void fetchAgents(httpClient, user)
       .then(setAgents)
       .catch(() => undefined)
       .finally(() => setRefreshing(false));
   };
 
   const filtered = useMemo(() => filterAgents(agents, query), [agents, query]);
+  const grouped = useMemo(
+    () => groupExpertsByConnection(filtered, strings.experts.localGroup),
+    [filtered, strings.experts.localGroup],
+  );
+  // A lone local list stays unlabelled. Headers appear once a cloud link is in the roster.
+  const showGroupHeaders = filtered.some(agent => agent.bridge);
   const noMatch = loaded && agents.length > 0 && filtered.length === 0;
 
   return (
@@ -95,9 +102,9 @@ export default function ExpertsScreen() {
           }
         >
           {!loaded ? <SkeletonList /> : null}
-          {filtered.length > 0 ? (
-            <ListGroup>
-              {filtered.map((agent, index) => {
+          {grouped.map(group => (
+            <ListGroup key={group.key} header={showGroupHeaders ? group.label : undefined}>
+              {group.agents.map((agent, index) => {
                 // A stopped expert is not an error state: it stays in the
                 // list and recedes instead of being labelled twice over.
                 const muted = agent.state !== 'running';
@@ -118,7 +125,7 @@ export default function ExpertsScreen() {
                     }
                     muted={muted}
                     disclosure
-                    last={index === filtered.length - 1}
+                    last={index === group.agents.length - 1}
                     testID={`expert-${agent.agent_id}`}
                     accessibilityHint={agent.description ?? undefined}
                     onPress={() => {
@@ -131,7 +138,7 @@ export default function ExpertsScreen() {
                 );
               })}
             </ListGroup>
-          ) : null}
+          ))}
           {noMatch ? (
             <EmptyState
               icon={<Search size={26} color={tokens.textTertiary} />}

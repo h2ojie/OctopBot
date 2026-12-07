@@ -373,6 +373,7 @@ const zh = {
     emptyTitle: '还没有专家',
     emptyHint: '在 Octop 网页端添加专家后，下拉即可刷新',
     retry: '重试',
+    localGroup: '本机',
   },
   usage: {
     title: 'Token 统计',
@@ -827,6 +828,7 @@ const en: Dict = {
     emptyTitle: 'No experts yet',
     emptyHint: 'Add an expert in the Octop web console, then pull down to refresh',
     retry: 'Try again',
+    localGroup: 'This instance',
   },
   usage: {
     title: 'Token usage',

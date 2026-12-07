@@ -95,6 +95,13 @@ export interface AgentSummary {
   member_ids?: string[];
   unread_count: number;
   persona_mbti?: string | null;
+  /** True when this row is a remote expert reached through cloud collab. */
+  bridge?: boolean;
+  bridge_connection_id?: string | null;
+  bridge_connection_name?: string | null;
+  bridge_connection_icon?: string | null;
+  /** True while the cloud-collab link dropped but this shadow is still pinned. */
+  bridge_disconnected?: boolean;
 }
 
 export interface AgentStatus {
@@ -111,13 +118,18 @@ export interface AgentStatus {
 export interface ThreadSummary {
   thread_id: string;
   title: string | null;
-  last_active: string | null;
-  created_at: string | null;
+  /** Unix seconds from the server, or an ISO string from older payloads. */
+  last_active: string | number | null;
+  created_at: string | number | null;
   pinned: boolean;
   unread_count: number;
   turn_active: boolean;
   conversation_mode: ConversationMode | null;
   model_ref: string | null;
+  /** This user's dashboard session is bound to the thread. */
+  is_active?: boolean;
+  /** The thread has at least one stored message. */
+  has_messages?: boolean;
 }
 
 export type ConversationMode = 'ask' | 'plan' | 'craft';

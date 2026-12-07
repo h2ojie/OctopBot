@@ -5,8 +5,8 @@ import type { AgentSummary } from '@/core/api/types';
  * tab's search field on every keystroke (search-fields.md: start search as
  * soon as a person types) instead of waiting for a submit.
  *
- * Matches name, description and machine id, case-insensitively; an empty
- * query returns the roster untouched.
+ * Matches name, description, machine id and the cloud-collab link name,
+ * case-insensitively; an empty query returns the roster untouched.
  */
 export function filterAgents(agents: AgentSummary[], query: string): AgentSummary[] {
   const needle = query.trim().toLowerCase();
@@ -14,7 +14,7 @@ export function filterAgents(agents: AgentSummary[], query: string): AgentSummar
     return agents;
   }
   return agents.filter(agent => {
-    const haystack = [agent.name, agent.description, agent.agent_id]
+    const haystack = [agent.name, agent.description, agent.agent_id, agent.bridge_connection_name]
       .filter((part): part is string => typeof part === 'string')
       .join(' ')
       .toLowerCase();

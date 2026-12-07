@@ -16,6 +16,8 @@ import { HttpClient } from '@/core/api/http';
 import { normalizeBaseUrl } from '@/core/api/urls';
 import type { AgentSummary, OctopUser } from '@/core/api/types';
 import { AgentsApi } from '@/core/api/agents';
+import { resetChatEntry } from '@/features/chat-entry';
+import { canListBridgeExperts, fetchBridgeRoster, mergeAgentRosters } from '@/core/bridge/roster';
 import { Linking } from 'react-native';
 import { classifyFetchFailure } from '@/platform/network-failure';
 import { StorageKeys, type SecureStorage } from '@/platform/secure-storage';
@@ -292,6 +294,7 @@ export function AuthProvider({
       // Clear the token first so a subsequent 401 from logout() does not
       // flip sessionExpired (dropSession only flags when a token was present).
       bumpSessionGeneration();
+      resetChatEntry();
       tokenRef.current = null;
       void new AuthApi(httpClient).logout().catch(() => undefined);
       await storage.delete(TOKEN_KEY);
@@ -403,8 +406,19 @@ export function useAuth(): AuthContextValue {
   return value;
 }
 
-/** Agents fetch helper shared by the shell (drawer groups, home). */
-export async function fetchAgents(httpClient: HttpClient): Promise<AgentSummary[]> {
-  const agents = await new AgentsApi(httpClient).list();
-  return agents;
+/**
+ * Agents fetch helper shared by the shell (drawer groups, home, experts).
+ * Holders of cloud collab also receive experts on links that are connected
+ * right now. A bridge failure leaves the local roster in place.
+ */
+export async function fetchAgents(
+  httpClient: HttpClient,
+  user?: Pick<OctopUser, 'role' | 'permissions'> | null,
+): Promise<AgentSummary[]> {
+  const local = await new AgentsApi(httpClient).list();
+  if (!canListBridgeExperts(user)) {
+    return local;
+  }
+  const remote = await fetchBridgeRoster(httpClient);
+  return mergeAgentRosters(local, remote);
 }

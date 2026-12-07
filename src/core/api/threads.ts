@@ -125,6 +125,14 @@ export class ThreadsApi {
     return this.http.post(`/api/agents/${agentId}/threads/${threadId}/read`);
   }
 
+  /**
+   * Point this user's dashboard session at an existing thread so the next
+   * launch reopens it. Matches the web console's `PATCH …/session`.
+   */
+  rebind(agentId: string, threadId: string): Promise<{ session_key: string; thread_id: string }> {
+    return this.http.patch(`/api/agents/${agentId}/session`, { thread_id: threadId });
+  }
+
   cancel(agentId: string, threadId: string): Promise<{ thread_id: string; cancelled: boolean }> {
     return this.http.post(`/api/agents/${agentId}/threads/${threadId}/cancel`);
   }

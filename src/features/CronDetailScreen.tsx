@@ -86,7 +86,7 @@ export function CronDetailScreen() {
             cronApi.settings().catch(() => null),
             agent
               ? Promise.resolve(agent)
-              : fetchAgents(httpClient)
+              : fetchAgents(httpClient, user)
                   .then(list => list.find(item => item.agent_id === agentId) ?? null)
                   .catch(() => null),
           ]);

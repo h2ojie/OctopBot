@@ -108,7 +108,7 @@ export function UsageScreen() {
             api.summary({ window: target, granularity: 'by_agent' }),
             api.summary({ window: target, granularity: 'by_model' }),
             // Avatars are decoration: the roster failing must not fail the screen.
-            fetchAgents(httpClient).catch((): AgentSummary[] => []),
+            fetchAgents(httpClient, user).catch((): AgentSummary[] => []),
           ]);
           if (seq !== requestSeq.current) {
             return;
@@ -134,7 +134,7 @@ export function UsageScreen() {
         }
       })();
     },
-    [httpClient],
+    [httpClient, user],
   );
 
   // load's own deps only carry httpClient; bind the current window so the

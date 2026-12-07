@@ -1,7 +1,7 @@
 import { Image, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useFocusEffect, useRouter } from 'expo-router';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ChevronDown } from 'lucide-react-native';
 
 import { ScreenHeader, TOP_EDGES } from '@/platform/screen-header';
@@ -15,13 +15,18 @@ import { PressableScale } from '@/components/PressableScale';
 import { RiseIn } from '@/components/RiseIn';
 import type { AgentSummary, TurnAttachment } from '@/core/api/types';
 import { AgentsApi } from '@/core/api/agents';
-import { useAuth } from '@/features/auth';
+import { ThreadsApi } from '@/core/api/threads';
+import { groupExpertsByConnection } from '@/core/bridge/roster';
+import { pickPreferredThread } from '@/core/chat/preferred-thread';
+import { fetchAgents, useAuth } from '@/features/auth';
 import { useAppShell } from '@/features/app-shell';
 import {
   CHAT_ENTER_INSTANT,
   CHAT_ENTER_PARAM,
   consumeChatHomeAgent,
   consumeFreshChatRise,
+  holdBlankChat,
+  wantsBlankChat,
 } from '@/features/chat-entry';
 import { putChatHandoff } from '@/features/chat-handoff';
 import { readLastAgentId, writeLastAgentId } from '@/features/last-agent-store';
@@ -38,9 +43,11 @@ import {
 
 /**
  * 聊天首屏 (design 2:365) — mascot, greeting, suggestion pills, composer.
- * Pills come from the selected expert's server quick_prompts (a tap drafts
- * the prompt body, never auto-sends); the expert picker persists the last
- * choice in secure storage.
+ * Opening the tab resumes the expert's bound conversation, the same way the
+ * web console replaces `/chat` with `/chat/{agent}/{thread}`. The welcome
+ * screen is what remains when that expert has no threads, or after an
+ * explicit new conversation. Pills come from the selected expert's server
+ * quick_prompts (a tap drafts the prompt body, never auto-sends).
  */
 export default function ChatHomeScreen() {
   const tokens = useTokens();
@@ -62,24 +69,111 @@ export default function ChatHomeScreen() {
   // Bumped by "new conversation": this screen already is a blank chat, so it
   // resets and replays its entrance in place instead of pushing an empty page.
   const [freshKey, setFreshKey] = useState(0);
+  // Hide the welcome until we know there is no conversation to resume, so
+  // launch does not flash a new chat and then jump.
+  const [holdForResume, setHoldForResume] = useState(true);
+  const resumeGen = useRef(0);
+  // Expert whose empty list we already accepted, so returning to this tab
+  // does not blank the screen and ask the server again.
+  const settledBlankAgent = useRef<string | null>(null);
 
   useFocusEffect(
     useCallback(() => {
       const requestedAgent = consumeChatHomeAgent();
+      const fresh = consumeFreshChatRise();
+      if (fresh) {
+        setHoldForResume(false);
+        if (requestedAgent) {
+          setSelected(requestedAgent);
+          setAgents(prev =>
+            prev.some(a => a.agent_id === requestedAgent.agent_id)
+              ? prev
+              : [...prev, requestedAgent],
+          );
+        }
+        clearAttachments();
+        setFreshKey(key => key + 1);
+        return;
+      }
+      if (wantsBlankChat() && !requestedAgent) {
+        setHoldForResume(false);
+        return;
+      }
+      if (!requestedAgent && settledBlankAgent.current) {
+        setHoldForResume(false);
+        return;
+      }
+      if (!ready || !user) {
+        if (ready && !user) {
+          setHoldForResume(false);
+        }
+        return;
+      }
       if (requestedAgent) {
+        settledBlankAgent.current = null;
         setSelected(requestedAgent);
         setAgents(prev =>
           prev.some(a => a.agent_id === requestedAgent.agent_id) ? prev : [...prev, requestedAgent],
         );
         clearAttachments();
-        setFreshKey(key => key + 1);
-        return;
       }
-      if (consumeFreshChatRise()) {
-        clearAttachments();
-        setFreshKey(key => key + 1);
-      }
-    }, [clearAttachments]),
+      const gen = resumeGen.current;
+      let cancelled = false;
+      setHoldForResume(true);
+      void (async () => {
+        try {
+          const roster = await fetchAgents(httpClient, user);
+          if (cancelled || wantsBlankChat() || gen !== resumeGen.current) {
+            return;
+          }
+          const last = requestedAgent?.agent_id ?? (await readLastAgentId());
+          const pick =
+            requestedAgent ??
+            roster.find(agent => agent.agent_id === last) ??
+            roster.find(agent => agent.agent_id === 'main') ??
+            roster[0] ??
+            null;
+          if (!pick) {
+            setHoldForResume(false);
+            return;
+          }
+          setAgents(roster);
+          setSelected(prev => (requestedAgent ? requestedAgent : (prev ?? pick)));
+          void writeLastAgentId(pick.agent_id);
+          const threads = await new ThreadsApi(httpClient).list(pick.agent_id);
+          if (cancelled || wantsBlankChat() || gen !== resumeGen.current) {
+            return;
+          }
+          const preferred = pickPreferredThread(threads);
+          if (!preferred) {
+            settledBlankAgent.current = pick.agent_id;
+            setSelected(pick);
+            setHoldForResume(false);
+            return;
+          }
+          void new ThreadsApi(httpClient)
+            .rebind(pick.agent_id, preferred.thread_id)
+            .catch(() => undefined);
+          router.replace({
+            pathname: '/chat/[threadId]',
+            params: {
+              threadId: 'open',
+              agent: pick.agent_id,
+              thread: preferred.thread_id,
+              title: preferred.title?.trim() || pick.name,
+              [CHAT_ENTER_PARAM]: CHAT_ENTER_INSTANT,
+            },
+          });
+        } catch {
+          if (!cancelled && gen === resumeGen.current) {
+            setHoldForResume(false);
+          }
+        }
+      })();
+      return () => {
+        cancelled = true;
+      };
+    }, [clearAttachments, ready, user, httpClient, router]),
   );
 
   // Load roster, restore the last-used expert (falls back to `main`).
@@ -90,7 +184,7 @@ export default function ChatHomeScreen() {
     let cancelled = false;
     void (async () => {
       try {
-        const agents = await new AgentsApi(httpClient).list();
+        const agents = await fetchAgents(httpClient, user);
         if (cancelled) {
           return;
         }
@@ -116,6 +210,12 @@ export default function ChatHomeScreen() {
       cancelled = true;
     };
   }, [ready, user, httpClient]);
+
+  const grouped = useMemo(
+    () => groupExpertsByConnection(agents, strings.experts.localGroup),
+    [agents, strings.experts.localGroup],
+  );
+  const showGroupHeaders = agents.some(agent => agent.bridge);
 
   // Fetch the selected expert's quick prompts whenever the pick changes.
   useEffect(() => {
@@ -152,12 +252,54 @@ export default function ChatHomeScreen() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selected?.agent_id, locale, httpClient]);
 
-  const pickAgent = useCallback((agent: AgentSummary) => {
-    haptics.selection();
-    setSelected(agent);
-    setPickerOpen(false);
-    void writeLastAgentId(agent.agent_id);
-  }, []);
+  const pickAgent = useCallback(
+    (agent: AgentSummary) => {
+      haptics.selection();
+      setSelected(agent);
+      setPickerOpen(false);
+      void writeLastAgentId(agent.agent_id);
+      // A blank conversation stays blank when the expert changes. Otherwise
+      // switching experts opens that expert's bound thread, as the web does.
+      if (wantsBlankChat() || settledBlankAgent.current === agent.agent_id) {
+        return;
+      }
+      settledBlankAgent.current = null;
+      const gen = (resumeGen.current += 1);
+      setHoldForResume(true);
+      void (async () => {
+        try {
+          const threads = await new ThreadsApi(httpClient).list(agent.agent_id);
+          if (wantsBlankChat() || gen !== resumeGen.current) {
+            return;
+          }
+          const preferred = pickPreferredThread(threads);
+          if (!preferred) {
+            settledBlankAgent.current = agent.agent_id;
+            setHoldForResume(false);
+            return;
+          }
+          void new ThreadsApi(httpClient)
+            .rebind(agent.agent_id, preferred.thread_id)
+            .catch(() => undefined);
+          router.replace({
+            pathname: '/chat/[threadId]',
+            params: {
+              threadId: 'open',
+              agent: agent.agent_id,
+              thread: preferred.thread_id,
+              title: preferred.title?.trim() || agent.name,
+              [CHAT_ENTER_PARAM]: CHAT_ENTER_INSTANT,
+            },
+          });
+        } catch {
+          if (gen === resumeGen.current) {
+            setHoldForResume(false);
+          }
+        }
+      })();
+    },
+    [httpClient, router],
+  );
 
   // Experts without their own prompts (and `main`, which has no welcome
   // endpoint) fall back to a generic personal-assistant set.
@@ -207,6 +349,10 @@ export default function ChatHomeScreen() {
   // content rise in briefly — no page change.
   const startFresh = () => {
     haptics.selection();
+    holdBlankChat();
+    resumeGen.current += 1;
+    settledBlankAgent.current = selected?.agent_id ?? settledBlankAgent.current;
+    setHoldForResume(false);
     attachmentFlow.clear();
     setFreshKey(key => key + 1);
   };
@@ -221,124 +367,129 @@ export default function ChatHomeScreen() {
           style={styles.fill}
         >
           <ScreenHeader brand onMenu={openDrawer} onCompose={startFresh} />
+          {holdForResume ? <View style={styles.fill} /> : null}
           {/* Scrolls only when the keyboard leaves less room than the
               content needs; at rest the spacers center it as designed. */}
-          <RiseIn replayKey={freshKey} style={styles.fill}>
-            <ScrollView
-              contentInsetAdjustmentBehavior="automatic"
-              style={styles.fill}
-              contentContainerStyle={styles.body}
-              keyboardShouldPersistTaps="handled"
-              keyboardDismissMode="on-drag"
-              showsVerticalScrollIndicator={false}
-              showsHorizontalScrollIndicator={false}
-            >
-              <View style={styles.spacerTop} />
-              <Image
-                source={require('@/assets/images/mascot-new-chat.png')}
-                style={styles.mascot}
-                resizeMode="contain"
-              />
-              <Text
-                accessibilityRole="header"
-                style={[styles.greeting, { color: tokens.textPrimary }]}
+          {holdForResume ? null : (
+            <RiseIn replayKey={freshKey} style={styles.fill}>
+              <ScrollView
+                contentInsetAdjustmentBehavior="automatic"
+                style={styles.fill}
+                contentContainerStyle={styles.body}
+                keyboardShouldPersistTaps="handled"
+                keyboardDismissMode="on-drag"
+                showsVerticalScrollIndicator={false}
+                showsHorizontalScrollIndicator={false}
               >
-                {strings.chatHome.greeting}
-              </Text>
-              {welcome ? (
+                <View style={styles.spacerTop} />
+                <Image
+                  source={require('@/assets/images/mascot-new-chat.png')}
+                  style={styles.mascot}
+                  resizeMode="contain"
+                />
                 <Text
-                  testID="home-welcome"
-                  style={[styles.welcome, { color: tokens.textSecondary }]}
+                  accessibilityRole="header"
+                  style={[styles.greeting, { color: tokens.textPrimary }]}
                 >
-                  {welcome}
+                  {strings.chatHome.greeting}
                 </Text>
-              ) : null}
-
-              {/* Expert selector — opens a sheet, so the pick never reflows the
-                home screen behind it. */}
-              <PressableScale
-                accessibilityRole="button"
-                accessibilityLabel={
-                  selected
-                    ? `${strings.a11y.selectExpert}, ${selected.name}`
-                    : strings.a11y.selectExpert
-                }
-                testID="select-expert"
-                style={[
-                  styles.selector,
-                  { backgroundColor: tokens.surface, shadowColor: tokens.shadowSoft },
-                ]}
-                onPress={() => setPickerOpen(true)}
-              >
-                {selected ? (
-                  <>
-                    <AgentAvatar
-                      name={selected.name}
-                      iconName={selected.icon_name}
-                      iconUrl={selected.icon_url}
-                      color={selected.color}
-                      size={24}
-                      fallbackTextSecondary={tokens.textSecondary}
-                    />
-                    <Text
-                      style={[styles.selectorName, { color: tokens.textPrimary }]}
-                      numberOfLines={1}
-                      ellipsizeMode="tail"
-                    >
-                      {selected.name}
-                    </Text>
-                  </>
-                ) : (
+                {welcome ? (
                   <Text
-                    style={[styles.selectorName, { color: tokens.textTertiary }]}
-                    numberOfLines={1}
+                    testID="home-welcome"
+                    style={[styles.welcome, { color: tokens.textSecondary }]}
                   >
-                    {strings.chatHome.pickExpert}
+                    {welcome}
                   </Text>
-                )}
-                <ChevronDown size={18} color={tokens.textTertiary} />
-              </PressableScale>
+                ) : null}
 
-              <View style={styles.pills}>
-                {choices.map((choice, index) => (
-                  <SuggestionPill
-                    key={`${choice.label}-${index}`}
-                    label={choice.label}
-                    iconName={choice.iconName}
-                    onPress={() => {
-                      const ready = attachmentFlow.pending.filter(
-                        p => p.status === 'ready' && p.attachment,
-                      );
-                      startChat(
-                        choice.text,
-                        ready.flatMap(p => (p.attachment ? [p.attachment] : [])),
-                        'draft',
-                        ready.map(p => p.id),
-                      );
-                    }}
-                  />
-                ))}
-              </View>
-              <View style={styles.spacerBottom} />
-            </ScrollView>
-          </RiseIn>
-          <View style={styles.inputWrap}>
-            <ChatInput
-              // A new conversation starts with an empty composer.
-              key={freshKey}
-              onSend={(text, attachments) =>
-                startChat(
-                  text,
-                  attachments,
-                  'send',
-                  attachmentFlow.pending.filter(p => p.status === 'ready').map(p => p.id),
-                )
-              }
-              onPickImages={selected ? attachmentFlow.pick : undefined}
-              pendingAttachments={attachmentFlow.pending}
-              onRemovePending={attachmentFlow.remove}
-            />
-          </View>
+                {/* Expert selector — opens a sheet, so the pick never reflows the
+                home screen behind it. */}
+                <PressableScale
+                  accessibilityRole="button"
+                  accessibilityLabel={
+                    selected
+                      ? `${strings.a11y.selectExpert}, ${selected.name}`
+                      : strings.a11y.selectExpert
+                  }
+                  testID="select-expert"
+                  style={[
+                    styles.selector,
+                    { backgroundColor: tokens.surface, shadowColor: tokens.shadowSoft },
+                  ]}
+                  onPress={() => setPickerOpen(true)}
+                >
+                  {selected ? (
+                    <>
+                      <AgentAvatar
+                        name={selected.name}
+                        iconName={selected.icon_name}
+                        iconUrl={selected.icon_url}
+                        color={selected.color}
+                        size={24}
+                        fallbackTextSecondary={tokens.textSecondary}
+                      />
+                      <Text
+                        style={[styles.selectorName, { color: tokens.textPrimary }]}
+                        numberOfLines={1}
+                        ellipsizeMode="tail"
+                      >
+                        {selected.name}
+                      </Text>
+                    </>
+                  ) : (
+                    <Text
+                      style={[styles.selectorName, { color: tokens.textTertiary }]}
+                      numberOfLines={1}
+                    >
+                      {strings.chatHome.pickExpert}
+                    </Text>
+                  )}
+                  <ChevronDown size={18} color={tokens.textTertiary} />
+                </PressableScale>
+
+                <View style={styles.pills}>
+                  {choices.map((choice, index) => (
+                    <SuggestionPill
+                      key={`${choice.label}-${index}`}
+                      label={choice.label}
+                      iconName={choice.iconName}
+                      onPress={() => {
+                        const ready = attachmentFlow.pending.filter(
+                          p => p.status === 'ready' && p.attachment,
+                        );
+                        startChat(
+                          choice.text,
+                          ready.flatMap(p => (p.attachment ? [p.attachment] : [])),
+                          'draft',
+                          ready.map(p => p.id),
+                        );
+                      }}
+                    />
+                  ))}
+                </View>
+                <View style={styles.spacerBottom} />
+              </ScrollView>
+            </RiseIn>
+          )}
+          {holdForResume ? null : (
+            <View style={styles.inputWrap}>
+              <ChatInput
+                // A new conversation starts with an empty composer.
+                key={freshKey}
+                onSend={(text, attachments) =>
+                  startChat(
+                    text,
+                    attachments,
+                    'send',
+                    attachmentFlow.pending.filter(p => p.status === 'ready').map(p => p.id),
+                  )
+                }
+                onPickImages={selected ? attachmentFlow.pick : undefined}
+                pendingAttachments={attachmentFlow.pending}
+                onRemovePending={attachmentFlow.remove}
+              />
+            </View>
+          )}
         </KeyboardInsetView>
 
         <BottomSheet
@@ -352,29 +503,31 @@ export default function ChatHomeScreen() {
         >
           <View style={styles.sheetBody}>
             {agents.length > 0 ? (
-              <ListGroup>
-                {agents.map((agent, index) => (
-                  <ListRow
-                    key={agent.agent_id}
-                    title={agent.name}
-                    subtitle={agent.description ?? undefined}
-                    leading={
-                      <AgentAvatar
-                        name={agent.name}
-                        iconName={agent.icon_name}
-                        iconUrl={agent.icon_url}
-                        color={agent.color}
-                        size={32}
-                        fallbackTextSecondary={tokens.textSecondary}
-                      />
-                    }
-                    selected={selected?.agent_id === agent.agent_id}
-                    last={index === agents.length - 1}
-                    testID={`expert-option-${agent.agent_id}`}
-                    onPress={() => pickAgent(agent)}
-                  />
-                ))}
-              </ListGroup>
+              grouped.map(group => (
+                <ListGroup key={group.key} header={showGroupHeaders ? group.label : undefined}>
+                  {group.agents.map((agent, index) => (
+                    <ListRow
+                      key={agent.agent_id}
+                      title={agent.name}
+                      subtitle={agent.description ?? undefined}
+                      leading={
+                        <AgentAvatar
+                          name={agent.name}
+                          iconName={agent.icon_name}
+                          iconUrl={agent.icon_url}
+                          color={agent.color}
+                          size={32}
+                          fallbackTextSecondary={tokens.textSecondary}
+                        />
+                      }
+                      selected={selected?.agent_id === agent.agent_id}
+                      last={index === group.agents.length - 1}
+                      testID={`expert-option-${agent.agent_id}`}
+                      onPress={() => pickAgent(agent)}
+                    />
+                  ))}
+                </ListGroup>
+              ))
             ) : (
               <Text style={[styles.sheetEmpty, { color: tokens.textSecondary }]}>
                 {strings.chatHome.noExperts}
@@ -451,6 +604,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: layout.screenMargin,
     paddingTop: 4,
     paddingBottom: 8,
+    gap: 12,
   },
   sheetEmpty: {
     ...typeScale.subheadline,

@@ -600,7 +600,9 @@ export default function ThreadScreen() {
       const threads = new ThreadsApi(httpClientRef.current);
       if (existingThreadId) {
         // Opening an existing conversation: replay history, then attach.
+        // Rebind the dashboard session so the next launch resumes this thread.
         const threadId = existingThreadId;
+        void threads.rebind(agentId, threadId).catch(() => undefined);
         dispatch({ type: 'threadReady', threadId });
         // The snapshot must be taken at (or after) settle: subscribing
         // happens right after the fetch below, so history then covers

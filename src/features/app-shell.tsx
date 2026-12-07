@@ -69,7 +69,7 @@ export function AppShellProvider({ children }: { children: ReactNode }) {
     const forUserId = user.id;
     void (async () => {
       try {
-        const agents = await fetchAgents(httpClient);
+        const agents = await fetchAgents(httpClient, user);
         const threadsApi = new ThreadsApi(httpClient);
         const populated = await Promise.all(
           agents.map(async a => ({
@@ -154,7 +154,7 @@ export function AppShellProvider({ children }: { children: ReactNode }) {
             color?: string | null;
           } | null = null;
           if (!known) {
-            const agents = await fetchAgents(httpClient).catch(() => []);
+            const agents = await fetchAgents(httpClient, user).catch(() => []);
             const agent = agents.find(a => a.agent_id === agentId);
             if (!agent) {
               return;

@@ -20,6 +20,11 @@ export function isInstantChatEntry(params: unknown): boolean {
 
 let freshChatRisePending = false;
 let chatHomeAgentPending: AgentSummary | null = null;
+/**
+ * The person asked for a blank conversation (the compose button). Stay on
+ * the welcome screen until they pick an expert from the roster or relaunch.
+ */
+let stayOnBlankChat = false;
 
 /**
  * Ask the chat home to replay its bottom-to-top `RiseIn` animation the next
@@ -27,6 +32,17 @@ let chatHomeAgentPending: AgentSummary | null = null;
  */
 export function markFreshChatRise(): void {
   freshChatRisePending = true;
+  stayOnBlankChat = true;
+}
+
+/** Keep the welcome screen up, including while a resume is still in flight. */
+export function holdBlankChat(): void {
+  stayOnBlankChat = true;
+}
+
+/** True after an explicit new conversation until an expert is opened from the roster. */
+export function wantsBlankChat(): boolean {
+  return stayOnBlankChat;
 }
 
 /** Consume the pending fresh-chat rise flag (one-shot). */
@@ -38,11 +54,19 @@ export function consumeFreshChatRise(): boolean {
   return true;
 }
 
+/** Drop a pending new-chat so the next open resumes the bound conversation. */
+export function resetChatEntry(): void {
+  freshChatRisePending = false;
+  chatHomeAgentPending = null;
+  stayOnBlankChat = false;
+}
+
 /**
- * Hand an expert picked on the Experts tab to the chat home screen so it opens
- * that expert's welcome state and quick prompts in place.
+ * Hand an expert picked on the Experts tab to the chat home so it resumes
+ * that expert's bound conversation.
  */
 export function requestChatHomeAgent(agent: AgentSummary): void {
+  stayOnBlankChat = false;
   chatHomeAgentPending = agent;
 }
 
