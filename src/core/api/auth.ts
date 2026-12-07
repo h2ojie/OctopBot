@@ -1,4 +1,4 @@
-import type { HttpClient } from './http';
+import { HttpClient } from './http';
 import type { CaptchaConfig, HealthStatus, LoginResult, MfaChallenge, OctopUser } from './types';
 
 export type LoginResponse = LoginResult | MfaChallenge;
@@ -61,5 +61,34 @@ export class AuthApi {
       },
       { suppressUnauthorized: true },
     );
+  }
+}
+
+/** Upper bound for the sign-out call; the UI never waits on it. */
+export const LOGOUT_TIMEOUT_MS = 5_000;
+
+/**
+ * Tells the server a session ended. `POST /api/auth/logout` only writes the
+ * `auth.logout` audit entry (JWTs are stateless), and it needs the token being
+ * signed out — so the caller captures it before clearing local state. A
+ * client of its own keeps a 401 or a slid token from touching whatever
+ * session comes next. Best effort: never throws.
+ */
+export async function sendLogout(
+  baseUrl: string,
+  token: string,
+  timeoutMs = LOGOUT_TIMEOUT_MS,
+): Promise<void> {
+  const client = new HttpClient({
+    baseUrl,
+    getToken: () => Promise.resolve(token),
+    onTokenRenewed: () => Promise.resolve(),
+    onUnauthorized: () => undefined,
+    timeoutMs,
+  });
+  try {
+    await new AuthApi(client).logout();
+  } catch {
+    // Offline, timed out, or already expired: the local sign-out stands.
   }
 }
