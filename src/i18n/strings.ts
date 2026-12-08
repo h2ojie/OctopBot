@@ -35,6 +35,8 @@ const zh = {
     selectExpert: '选择专家',
     closeSheet: '关闭',
     threadActions: '长按可置顶或删除',
+    /** A tab that carries the unread dot, e.g. "Chats, unread". */
+    unreadTab: (tab: string) => `${tab}，有未读`,
   },
   chatHome: {
     greeting: '开始对话',
@@ -566,6 +568,7 @@ const en: Dict = {
     selectExpert: 'Choose an expert',
     closeSheet: 'Close',
     threadActions: 'Long press to pin or delete',
+    unreadTab: (tab: string) => `${tab}, unread`,
   },
   chatHome: {
     greeting: 'Start a chat',

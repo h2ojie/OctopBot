@@ -2,6 +2,7 @@ import { ActivityIndicator, Image, StyleSheet, useWindowDimensions } from 'react
 import Animated from 'react-native-reanimated';
 import Svg, { Defs, Ellipse, LinearGradient, RadialGradient, Rect, Stop } from 'react-native-svg';
 
+import { useI18n } from '@/i18n/I18nProvider';
 import { useBranchFade, useTheme } from '@/theme';
 
 const MASCOT = require('@/assets/images/mascot-using-phone.png');
@@ -87,6 +88,7 @@ const PATCHES: Patch[] = [
  */
 export function LaunchSplash() {
   const { tokens: t, resolvedMode } = useTheme();
+  const { t: strings } = useI18n();
   const { width, height } = useWindowDimensions();
   const { entering, exiting } = useBranchFade();
 
@@ -141,6 +143,7 @@ export function LaunchSplash() {
       exiting={exiting}
       style={[styles.root, { backgroundColor: t.bg }]}
       accessibilityRole="progressbar"
+      accessibilityLabel={strings.common.loading}
     >
       <Svg style={StyleSheet.absoluteFill} width={width} height={height} pointerEvents="none">
         <Defs>

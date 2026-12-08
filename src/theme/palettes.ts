@@ -4,6 +4,11 @@ import { lightTokens, darkTokens, type ThemeMode, type ThemeTokens } from './tok
  * Accent palettes — the default is the Ardot design's link blue; the rest
  * echo the original Octop palette lineup. Palettes only override accent
  * colors; neutral tokens stay per-mode.
+ *
+ * Every accent must reach WCAG AA (4.5:1) both as text on the page
+ * background and under `textInverse` when it is a fill (unread badges,
+ * primary buttons). The light variants are darkened within their hue to get
+ * there; `__tests__/palettes.test.ts` measures each one.
  */
 export interface Palette {
   id: string;
@@ -24,8 +29,8 @@ export const palettes: Palette[] = [
   {
     id: 'octop-blue',
     name: 'Octop Blue',
-    accent: { light: '#2F82D1', dark: '#5B9FDC' },
-    accentSoft: { light: 'rgba(47,130,209,0.12)', dark: 'rgba(91,159,220,0.16)' },
+    accent: { light: '#2974BB', dark: '#5B9FDC' },
+    accentSoft: { light: 'rgba(41,116,187,0.12)', dark: 'rgba(91,159,220,0.16)' },
   },
   {
     id: 'violet',
@@ -36,26 +41,26 @@ export const palettes: Palette[] = [
   {
     id: 'emerald',
     name: 'Emerald',
-    accent: { light: '#12946A', dark: '#4DBE96' },
-    accentSoft: { light: 'rgba(18,148,106,0.12)', dark: 'rgba(77,190,150,0.16)' },
+    accent: { light: '#10825D', dark: '#4DBE96' },
+    accentSoft: { light: 'rgba(16,130,93,0.12)', dark: 'rgba(77,190,150,0.16)' },
   },
   {
     id: 'rose',
     name: 'Rose',
-    accent: { light: '#D64570', dark: '#E87A9B' },
-    accentSoft: { light: 'rgba(214,69,112,0.12)', dark: 'rgba(232,122,155,0.16)' },
+    accent: { light: '#D23262', dark: '#E87A9B' },
+    accentSoft: { light: 'rgba(210,50,98,0.12)', dark: 'rgba(232,122,155,0.16)' },
   },
   {
     id: 'amber',
     name: 'Amber',
-    accent: { light: '#C77E1E', dark: '#E3A84F' },
-    accentSoft: { light: 'rgba(199,126,30,0.12)', dark: 'rgba(227,168,79,0.16)' },
+    accent: { light: '#9F6518', dark: '#E3A84F' },
+    accentSoft: { light: 'rgba(159,101,24,0.12)', dark: 'rgba(227,168,79,0.16)' },
   },
   {
     id: 'cyan',
     name: 'Cyan',
-    accent: { light: '#0E8FA3', dark: '#54B9CB' },
-    accentSoft: { light: 'rgba(14,143,163,0.12)', dark: 'rgba(84,185,203,0.16)' },
+    accent: { light: '#0C7C8E', dark: '#54B9CB' },
+    accentSoft: { light: 'rgba(12,124,142,0.12)', dark: 'rgba(84,185,203,0.16)' },
   },
 ] as const;
 

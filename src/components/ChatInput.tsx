@@ -210,12 +210,7 @@ export function ChatInput({
             disabled={!canSend || !attachmentsReady}
             onPress={submit}
           >
-            <View
-              style={[
-                styles.sendDisc,
-                { backgroundColor: t.accent, opacity: canSend && attachmentsReady ? 1 : 0.4 },
-              ]}
-            >
+            <View style={[styles.sendDisc, { backgroundColor: t.accent }]}>
               <SendGlyph color={t.textInverse} />
             </View>
           </IconButton>

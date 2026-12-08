@@ -2105,6 +2105,7 @@ const HitlCard = memo(function HitlCard({
           accessibilityState={{ disabled: !canSubmit }}
           testID="hitl-submit"
           disabled={!canSubmit}
+          dimWhenDisabled={false}
           onPress={submit}
           style={[
             styles.hitlSubmitButton,

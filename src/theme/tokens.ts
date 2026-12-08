@@ -201,6 +201,12 @@ export const motion = {
   sheet: 300,
 } as const;
 
+/**
+ * Opacity of a control that cannot be used right now: clearly receded, but
+ * still legible so the user can tell what would become available.
+ */
+export const disabledOpacity = 0.4;
+
 export type ThemeMode = 'light' | 'dark';
 
 export const lightTokens: ThemeTokens = {

@@ -105,12 +105,14 @@ export function AndroidTabBar({
         // and stroke so the cue survives monochrome palettes (HIG: never
         // colour-only).
         const fg = isActive ? t.accent : t.textTertiary;
+        const unread = name === 'chat' && chatUnread;
 
         return (
           <Pressable
             key={route.key}
             accessibilityRole="tab"
-            accessibilityLabel={label}
+            // The dot is visual only; TalkBack hears it through the label.
+            accessibilityLabel={unread ? strings.a11y.unreadTab(label) : label}
             accessibilityState={{ selected: isActive }}
             testID={`tab-${name}`}
             style={styles.item}
@@ -137,7 +139,7 @@ export function AndroidTabBar({
                 color={fg}
                 strokeWidth={isActive ? TAB_STROKE + 0.4 : TAB_STROKE}
               />
-              {name === 'chat' && chatUnread ? (
+              {unread ? (
                 <View style={styles.unreadDot} pointerEvents="none">
                   <UnreadDot />
                 </View>

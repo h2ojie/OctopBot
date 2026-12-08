@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
-import Animated from 'react-native-reanimated';
+import Animated, { useReducedMotion } from 'react-native-reanimated';
 
 import { haptics } from '@/platform/haptics';
 import { CSS_EASE_IN_OUT, continuousCorners, layout, motion, typeScale, useTokens } from '@/theme';
@@ -18,7 +18,8 @@ const SEGMENT_HEIGHT = 32;
 
 // Reanimated CSS transition; on-screen movement, not an entrance, so the
 // curve is ease-in-out. Not in StyleSheet.create (core style types do not
-// know Reanimated's easing objects).
+// know Reanimated's easing objects). CSS transitions ignore the system
+// Reduce Motion setting, so the component drops this one itself.
 const thumbTransition = {
   transitionProperty: 'transform',
   transitionDuration: motion.state,
@@ -38,6 +39,7 @@ export function SegmentedControl<T extends string>({
   accessibilityLabel,
 }: SegmentedControlProps<T>) {
   const t = useTokens();
+  const reduceMotion = useReducedMotion();
   const [trackWidth, setTrackWidth] = useState(0);
 
   const index = Math.max(
@@ -58,7 +60,8 @@ export function SegmentedControl<T extends string>({
           pointerEvents="none"
           style={[
             styles.thumb,
-            thumbTransition,
+            // Reduce Motion: the thumb jumps to the selection.
+            reduceMotion ? null : thumbTransition,
             {
               width: segmentWidth,
               backgroundColor: t.surfaceRaised,

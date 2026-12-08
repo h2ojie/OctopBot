@@ -326,11 +326,7 @@ export function RoutineBuilderSheet({
           accessibilityRole="button"
           accessibilityState={{ disabled: !canCreate }}
           disabled={!canCreate}
-          style={[
-            styles.create,
-            { backgroundColor: t.accent },
-            !canCreate ? styles.createDisabled : null,
-          ]}
+          style={[styles.create, { backgroundColor: t.accent }]}
           onPress={() => void create()}
           testID="routine-create"
         >
@@ -399,9 +395,6 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     marginTop: 8,
-  },
-  createDisabled: {
-    opacity: 0.4,
   },
   createLabel: {
     ...typeScale.body,

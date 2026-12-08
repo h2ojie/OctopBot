@@ -8,7 +8,7 @@ import {
 } from 'expo-router';
 import * as SplashScreen from 'expo-splash-screen';
 import { StatusBar } from 'expo-status-bar';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo } from 'react';
 import { View } from 'react-native';
 import Animated from 'react-native-reanimated';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
@@ -39,9 +39,6 @@ import {
   useBranchFade,
   useStackAnimation,
 } from '@/theme';
-
-/** How long the launch screen stays up at minimum. */
-const LAUNCH_HOLD_MS = 800;
 
 /**
  * Branch wrapper: fills the themed background view so the swap fades below
@@ -79,7 +76,7 @@ function drawerRouteFor(pathname: string): DrawerRoute | null {
 }
 
 function RootNavigator() {
-  const { resolvedMode, tokens } = useTheme();
+  const { resolvedMode, tokens, hydrated: themeHydrated } = useTheme();
   // Reduce Motion swaps the platform push for a fade (HIG: fewer/gentler).
   const stackAnimation = useStackAnimation();
   const {
@@ -124,27 +121,24 @@ function RootNavigator() {
   const rootStyle = useMemo(() => [APP_ROOT_STYLE, { backgroundColor: tokens.bg }], [tokens.bg]);
 
   const [fontsLoaded, fontError] = useFonts({ SpaceMono_400Regular });
-  // The launch screen is a brand beat, not just a spinner: hold it briefly so
-  // it reads as one instead of flashing between the native splash and the app.
-  const [launchSeen, setLaunchSeen] = useState(false);
-  useEffect(() => {
-    const timer = setTimeout(() => setLaunchSeen(true), LAUNCH_HOLD_MS);
-    return () => clearTimeout(timer);
-  }, []);
   // A missing font asset must not trap the app behind the splash/gate —
   // fall through and let code fences use the platform monospace face.
   const fontsReady = fontsLoaded || fontError !== null;
+  // The native splash stays up until the stored Light/Dark choice is known,
+  // so the first frames it uncovers are already in the right theme. No
+  // minimum hold on top: the launch screen is not a branding moment (HIG).
+  const launchReady = fontsReady && themeHydrated;
 
   useEffect(() => {
-    if (!fontsReady) {
+    if (!launchReady) {
       return;
     }
     void SplashScreen.hideAsync().catch(() => {
       // Already hidden.
     });
-  }, [fontsReady]);
+  }, [launchReady]);
 
-  if (!fontsReady) {
+  if (!launchReady) {
     return <LaunchSplash />;
   }
 
@@ -152,7 +146,7 @@ function RootNavigator() {
     <NavThemeProvider value={navTheme}>
       <StatusBar style={effectiveDark ? 'light' : 'dark'} />
       <View style={rootStyle}>
-        {!ready || !launchSeen ? (
+        {!ready ? (
           <LaunchSplash />
         ) : !user ? (
           // Distinct keys force a real unmount/mount on branch swaps — the

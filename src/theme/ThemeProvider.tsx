@@ -11,6 +11,7 @@ import { Appearance } from 'react-native';
 
 import type { ThemeMode, ThemeTokens } from './tokens';
 import { defaultPaletteId, resolveTokens } from './palettes';
+import { applyColorScheme } from '@/platform/color-scheme';
 import type { SecureStorage } from '@/platform/secure-storage';
 
 /** User preference — `system` follows the OS until explicitly overridden. */
@@ -23,6 +24,11 @@ export interface ThemeContextValue {
   resolvedMode: ThemeMode;
   paletteId: string;
   tokens: ThemeTokens;
+  /**
+   * True once the stored preference has been read. Until then the theme is
+   * the OS default, so the launch gate keeps the UI covered.
+   */
+  hydrated: boolean;
   setMode: (mode: UserThemeMode) => void;
   setPaletteId: (id: string) => void;
 }
@@ -53,7 +59,7 @@ export function ThemeProvider({
 }) {
   const [mode, setModeState] = useState<UserThemeMode>('system');
   const [paletteId, setPaletteIdState] = useState<string>(defaultPaletteId);
-  const [, setHydrated] = useState(false);
+  const [hydrated, setHydrated] = useState(false);
 
   useEffect(() => {
     let cancelled = false;
@@ -112,10 +118,19 @@ export function ThemeProvider({
 
   const resolvedMode: ThemeMode = mode === 'system' ? systemScheme : mode;
 
+  // System-drawn UI (sheets, alerts, keyboard, native bars) follows the
+  // native appearance, not this context, so the choice is pinned there too.
+  // Waits for hydration so a stored choice is not briefly cleared first.
+  useEffect(() => {
+    if (hydrated) {
+      applyColorScheme(mode);
+    }
+  }, [hydrated, mode]);
+
   const value = useMemo<ThemeContextValue>(() => {
     const tokens = resolveTokens(resolvedMode, paletteId);
-    return { mode, resolvedMode, paletteId, tokens, setMode, setPaletteId };
-  }, [mode, resolvedMode, paletteId, setMode, setPaletteId]);
+    return { mode, resolvedMode, paletteId, tokens, hydrated, setMode, setPaletteId };
+  }, [mode, resolvedMode, paletteId, hydrated, setMode, setPaletteId]);
 
   return <ThemeContext.Provider value={value}>{children}</ThemeContext.Provider>;
 }

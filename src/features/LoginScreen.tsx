@@ -555,6 +555,7 @@ export function LoginScreen({ storage }: { storage?: SecureStorage }) {
                   accessibilityState={{ busy, disabled: busy || !mfaCode.trim() }}
                   testID="login-mfa-submit"
                   disabled={busy || !mfaCode.trim()}
+                  dimWhenDisabled={false}
                   onPress={submitMfa}
                   style={[
                     styles.primary,
@@ -698,6 +699,7 @@ export function LoginScreen({ storage }: { storage?: SecureStorage }) {
               accessibilityState={{ busy: checking, disabled: !url.trim() || checking }}
               testID="login-next"
               disabled={!url.trim() || checking}
+              dimWhenDisabled={false}
               onPress={() => void next()}
               style={[
                 styles.primary,
@@ -910,6 +912,7 @@ export function LoginScreen({ storage }: { storage?: SecureStorage }) {
               accessibilityState={{ busy, disabled: !canSignIn }}
               testID="login-submit"
               disabled={!canSignIn}
+              dimWhenDisabled={false}
               onPress={submit}
               style={[styles.primary, { backgroundColor: canSignIn ? tokens.accent : tokens.fill }]}
             >

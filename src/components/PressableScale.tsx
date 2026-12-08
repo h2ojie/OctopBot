@@ -10,7 +10,7 @@ import {
 import Animated, { useReducedMotion } from 'react-native-reanimated';
 
 import { PRESSABLE_PLATFORM_PROPS } from '@/platform/pressable-props';
-import { CSS_EASE_OUT, continuousCorners, layout, motion } from '@/theme';
+import { CSS_EASE_OUT, continuousCorners, disabledOpacity, layout, motion } from '@/theme';
 
 const AnimatedPressable = Animated.createAnimatedComponent(Pressable);
 
@@ -25,13 +25,20 @@ export interface PressableScaleProps extends Omit<PressableProps, 'style' | 'chi
   highlightColor?: string;
   /** Corner radius for the pressed highlight fill. */
   highlightRadius?: number;
+  /**
+   * Dim the control while `disabled` (default). Pass false only when the
+   * caller already shows the inactive state another way, such as swapping
+   * the accent fill for a neutral one.
+   */
+  dimWhenDisabled?: boolean;
 }
 
 /**
  * The app's one press-feedback primitive: feedback on press-in, commit on
  * press-out, a 3% scale over 120ms on the UI thread (Reanimated CSS
  * transition). With Reduce Motion on, the scale is replaced by a dim so the
- * press still reads.
+ * press still reads. A disabled control dims to `disabledOpacity` so it does
+ * not look tappable.
  */
 export function PressableScale({
   children,
@@ -40,6 +47,7 @@ export function PressableScale({
   dimTo,
   highlightColor,
   highlightRadius,
+  dimWhenDisabled = true,
   disabled,
   onPressIn,
   onPressOut,
@@ -67,7 +75,13 @@ export function PressableScale({
         setPressed(false);
         onPressOut?.(event);
       }}
-      style={[styles.base, pressTransition, style, pressed && !disabled ? pressedStyle : null]}
+      style={[
+        styles.base,
+        pressTransition,
+        style,
+        disabled && dimWhenDisabled ? styles.disabled : null,
+        pressed && !disabled ? pressedStyle : null,
+      ]}
     >
       {highlightColor ? (
         <Animated.View
@@ -107,5 +121,8 @@ const styles = StyleSheet.create({
   base: {
     transform: [{ scale: 1 }],
     opacity: 1,
+  },
+  disabled: {
+    opacity: disabledOpacity,
   },
 });

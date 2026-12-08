@@ -247,6 +247,7 @@ export function ChangePasswordScreen() {
             accessibilityState={{ busy, disabled: !canSubmit }}
             testID="password-submit"
             disabled={!canSubmit}
+            dimWhenDisabled={false}
             scaleTo={0.98}
             style={[
               styles.submit,
