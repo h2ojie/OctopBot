@@ -38,7 +38,7 @@ import { useImageAttachments } from '@/features/useImageAttachments';
 import { useI18n } from '@/i18n/I18nProvider';
 import { haptics } from '@/platform/haptics';
 import { KeyboardInsetView } from '@/platform/keyboard';
-import { continuousCorners, layout, typeScale, useTokens } from '@/theme';
+import { continuousCorners, layout, typeScale, useReadableGutters, useTokens } from '@/theme';
 import {
   resolveLocalized,
   resolveQuickPrompts,
@@ -60,6 +60,7 @@ export default function ChatHomeScreen() {
   const { httpClient, user, ready, baseUrl } = useAuth();
   const router = useRouter();
   const tabBarFootprint = useTabBarFootprint();
+  const gutters = useReadableGutters();
 
   const [agents, setAgents] = useState<AgentSummary[]>([]);
   const [rosterLoaded, setRosterLoaded] = useState(false);
@@ -403,7 +404,7 @@ export default function ChatHomeScreen() {
               <ScrollView
                 contentInsetAdjustmentBehavior="automatic"
                 style={styles.fill}
-                contentContainerStyle={styles.body}
+                contentContainerStyle={[styles.body, gutters]}
                 keyboardShouldPersistTaps="handled"
                 keyboardDismissMode="on-drag"
                 showsVerticalScrollIndicator={false}
@@ -500,7 +501,7 @@ export default function ChatHomeScreen() {
             </RiseIn>
           )}
           {holdForResume ? null : (
-            <View style={styles.inputWrap}>
+            <View style={[styles.inputWrap, gutters]}>
               <ChatInput
                 // A new conversation starts with an empty composer.
                 key={freshKey}

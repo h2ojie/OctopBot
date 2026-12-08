@@ -15,7 +15,7 @@ import {
   type TransitionAwareNavigation,
 } from '@/features/use-transition-gate';
 import { useI18n } from '@/i18n/I18nProvider';
-import { layout, typeScale, useTokens } from '@/theme';
+import { layout, typeScale, useTokens, useReadableGutters } from '@/theme';
 import { firstRouteParam } from '@/utils/route-params';
 
 /** Plain-text preview of a knowledge document. */
@@ -26,6 +26,7 @@ export function KnowledgePreviewScreen() {
   const router = useRouter();
   const navigation = useNavigation<TransitionAwareNavigation>();
   const insets = useSafeAreaInsets();
+  const gutters = useReadableGutters();
   // The document fetch waits out the push so its render (markdown-scale
   // text) can never land mid-transition.
   const { waitSettled } = useTransitionGate(navigation);
@@ -138,7 +139,7 @@ export function KnowledgePreviewScreen() {
       <SafeAreaView edges={TOP_EDGES} style={styles.safe}>
         <ScreenHeader title={title} onBack={goBack} />
         <ScrollView
-          contentContainerStyle={[styles.content, { paddingBottom: insets.bottom + 24 }]}
+          contentContainerStyle={[styles.content, gutters, { paddingBottom: insets.bottom + 24 }]}
           showsVerticalScrollIndicator={false}
           showsHorizontalScrollIndicator={false}
           refreshControl={

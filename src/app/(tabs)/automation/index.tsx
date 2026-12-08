@@ -23,7 +23,14 @@ import { seedCronDetail } from '@/features/cron-handoff';
 import { RoutineBuilderSheet } from '@/features/RoutineBuilderSheet';
 import { useI18n } from '@/i18n/I18nProvider';
 import { haptics } from '@/platform/haptics';
-import { continuousCorners, layout, radius, typeScale, useTokens } from '@/theme';
+import {
+  continuousCorners,
+  layout,
+  radius,
+  typeScale,
+  useTokens,
+  useReadableGutters,
+} from '@/theme';
 import { pickSuggestedRoutines, resolveTaskExamples } from '@/utils/quick-prompts';
 
 const MAX_SUGGESTED_ROUTINES = 3;
@@ -48,6 +55,7 @@ export default function AutomationScreen() {
   const { httpClient, user, ready } = useAuth();
   const router = useRouter();
   const tabBarFootprint = useTabBarFootprint();
+  const gutters = useReadableGutters();
   const [roster, setRoster] = useState<AgentCrons[]>([]);
   const [refreshing, setRefreshing] = useState(false);
   // True once a load has succeeded; until then an empty roster means
@@ -230,7 +238,7 @@ export default function AutomationScreen() {
         />
         <ScrollView
           contentInsetAdjustmentBehavior="automatic"
-          contentContainerStyle={[styles.content, { paddingBottom: tabBarFootprint }]}
+          contentContainerStyle={[styles.content, gutters, { paddingBottom: tabBarFootprint }]}
           showsVerticalScrollIndicator={false}
           showsHorizontalScrollIndicator={false}
           refreshControl={

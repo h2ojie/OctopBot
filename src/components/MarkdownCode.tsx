@@ -187,7 +187,18 @@ function CodeViewer({
   );
   return (
     <Modal visible={visible} animationType="slide" onRequestClose={onClose}>
-      <View style={[styles.viewer, { backgroundColor: tokens.surface, paddingTop: insets.top }]}>
+      <View
+        style={[
+          styles.viewer,
+          {
+            backgroundColor: tokens.surface,
+            paddingTop: insets.top,
+            // Landscape cutouts and side navigation bars.
+            paddingLeft: insets.left,
+            paddingRight: insets.right,
+          },
+        ]}
+      >
         <View style={[styles.viewerHeader, { borderBottomColor: tokens.borderSubtle }]}>
           <Text style={[styles.viewerTitle, { color: tokens.textPrimary }]} numberOfLines={1}>
             {language ?? strings.code.plain}

@@ -19,7 +19,7 @@ import { requestChatHomeAgent } from '@/features/chat-entry';
 import { writeLastAgentId } from '@/features/last-agent-store';
 import { useI18n } from '@/i18n/I18nProvider';
 import { haptics } from '@/platform/haptics';
-import { layout, useTokens } from '@/theme';
+import { layout, useTokens, useReadableGutters } from '@/theme';
 import { groupExpertsByConnection } from '@/core/bridge/roster';
 import { filterAgents } from '@/utils/filter-agents';
 
@@ -35,6 +35,7 @@ export default function ExpertsScreen() {
   const { httpClient, user, ready } = useAuth();
   const router = useRouter();
   const tabBarFootprint = useTabBarFootprint();
+  const gutters = useReadableGutters();
   const [agents, setAgents] = useState<AgentSummary[]>([]);
   const [refreshing, setRefreshing] = useState(false);
   const [loaded, setLoaded] = useState(false);
@@ -99,7 +100,7 @@ export default function ExpertsScreen() {
           subtitle={loaded && agents.length > 0 ? strings.experts.count(agents.length) : undefined}
           onMenu={openDrawer}
         />
-        <View style={styles.searchWrap}>
+        <View style={[styles.searchWrap, gutters]}>
           <SearchField
             value={query}
             onChangeText={setQuery}
@@ -110,7 +111,7 @@ export default function ExpertsScreen() {
         </View>
         <ScrollView
           contentInsetAdjustmentBehavior="automatic"
-          contentContainerStyle={[styles.content, { paddingBottom: tabBarFootprint }]}
+          contentContainerStyle={[styles.content, gutters, { paddingBottom: tabBarFootprint }]}
           showsVerticalScrollIndicator={false}
           showsHorizontalScrollIndicator={false}
           keyboardShouldPersistTaps="handled"

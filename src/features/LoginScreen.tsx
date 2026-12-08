@@ -7,6 +7,7 @@ import { ChevronLeft, Eye, EyeOff } from 'lucide-react-native';
 import { IconButton } from '@/components/IconButton';
 import { PressableHighlight } from '@/components/PressableHighlight';
 import { PressableScale } from '@/components/PressableScale';
+import { FORM_MAX_WIDTH } from '@/core/adaptive-layout';
 import { AuthApi } from '@/core/api/auth';
 import type { CaptchaConfig, MfaChallenge } from '@/core/api/types';
 import { OctopApiError } from '@/core/api/errors';
@@ -39,7 +40,16 @@ import { haptics } from '@/platform/haptics';
 import { INPUT_TEXT_METRICS } from '@/platform/font-metrics';
 import { classifyFetchFailure } from '@/platform/network-failure';
 import { KeyboardAwareScrollView } from '@/platform/keyboard';
-import { EASE_OUT, continuousCorners, layout, motion, radius, typeScale, useTheme } from '@/theme';
+import {
+  EASE_OUT,
+  continuousCorners,
+  layout,
+  motion,
+  radius,
+  typeScale,
+  useReadableGutters,
+  useTheme,
+} from '@/theme';
 
 type Step = 'server' | 'credentials' | 'mfa';
 
@@ -90,6 +100,7 @@ export function LoginScreen({ storage }: { storage?: SecureStorage }) {
   const { t: strings } = useI18n();
   const { login, completeMfa, baseUrl, sessionExpired, clearSessionExpired } = useAuth();
   const reduceMotion = useReducedMotion();
+  const gutters = useReadableGutters({ margin: 24, maxWidth: FORM_MAX_WIDTH });
   const usernameRef = useRef<ComponentRef<typeof TextInput>>(null);
   const passwordRef = useRef<ComponentRef<typeof TextInput>>(null);
   const captchaRef = useRef<LoginCaptchaHandle>(null);
@@ -461,7 +472,7 @@ export function LoginScreen({ storage }: { storage?: SecureStorage }) {
     <SafeAreaView edges={['top']} style={{ flex: 1, backgroundColor: tokens.bg }}>
       <KeyboardAwareScrollView
         style={{ flex: 1 }}
-        contentContainerStyle={styles.content}
+        contentContainerStyle={[styles.content, gutters]}
         keyboardShouldPersistTaps="handled"
         bottomOffset={24}
         showsVerticalScrollIndicator={false}

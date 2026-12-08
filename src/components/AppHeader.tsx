@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import { ChevronLeft, MessageSquarePlus } from 'lucide-react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import type { ReactNode } from 'react';
 
 import { IconButton } from '@/components/IconButton';
@@ -8,7 +9,7 @@ import { IconHamburger, IconKebab, LogoHeader } from '@/components/icons';
 import { OverflowMenu, type OverflowMenuItem } from '@/components/OverflowMenu';
 import { useI18n } from '@/i18n/I18nProvider';
 import { haptics } from '@/platform/haptics';
-import { layout, typeScale, useTokens } from '@/theme';
+import { layout, typeScale, useReadableGutters, useTokens } from '@/theme';
 
 interface AppHeaderProps {
   /** Center content: app logo (default) or title + optional subtitle. */
@@ -53,6 +54,7 @@ export function AppHeader({
 }: AppHeaderProps) {
   const t = useTokens();
   const { t: strings } = useI18n();
+  const insets = useSafeAreaInsets();
   const [menuOpen, setMenuOpen] = useState(false);
 
   const items = moreItems ?? [];
@@ -68,7 +70,14 @@ export function AppHeader({
   };
 
   return (
-    <View style={styles.header}>
+    <View
+      style={[
+        styles.header,
+        // Bar buttons stay at the window edges (not the reading column) but
+        // clear a landscape cutout or side navigation bar.
+        { paddingLeft: BAR_INSET + insets.left, paddingRight: BAR_INSET + insets.right },
+      ]}
+    >
       {onBack ? (
         <IconButton label={strings.a11y.back} testID="header-back" onPress={onBack}>
           <ChevronLeft size={26} color={t.textBody} />
@@ -156,8 +165,10 @@ export function LargeTitle({
   action?: ReactNode;
 }) {
   const t = useTokens();
+  // Lines up with the content column below it on wide windows.
+  const gutters = useReadableGutters();
   return (
-    <View style={styles.largeTitleRow}>
+    <View style={[styles.largeTitleRow, gutters]}>
       <View style={styles.largeTitleText}>
         <Text
           accessibilityRole="header"

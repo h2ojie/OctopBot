@@ -18,7 +18,14 @@ import {
 } from '@/features/use-transition-gate';
 import { useI18n } from '@/i18n/I18nProvider';
 import { haptics } from '@/platform/haptics';
-import { continuousCorners, layout, radius, typeScale, useTokens } from '@/theme';
+import {
+  continuousCorners,
+  layout,
+  radius,
+  typeScale,
+  useTokens,
+  useReadableGutters,
+} from '@/theme';
 import {
   isKnowledgeFolder,
   knowledgeChildPrefix,
@@ -43,6 +50,7 @@ export function KnowledgeDocsScreen() {
   const router = useRouter();
   const navigation = useNavigation<TransitionAwareNavigation>();
   const insets = useSafeAreaInsets();
+  const gutters = useReadableGutters();
   // The first docs fetch waits out the push so a fast LAN reply can never
   // land its render mid-transition.
   const { waitSettled } = useTransitionGate(navigation);
@@ -213,7 +221,7 @@ export function KnowledgeDocsScreen() {
       <SafeAreaView edges={TOP_EDGES} style={styles.safe}>
         <ScreenHeader title={title} onBack={goBack} />
         <ScrollView
-          contentContainerStyle={[styles.content, { paddingBottom: insets.bottom + 24 }]}
+          contentContainerStyle={[styles.content, gutters, { paddingBottom: insets.bottom + 24 }]}
           showsVerticalScrollIndicator={false}
           showsHorizontalScrollIndicator={false}
           refreshControl={

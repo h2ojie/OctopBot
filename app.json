@@ -10,9 +10,16 @@
     "ios": {
       "icon": "./assets/expo.icon",
       "bundleIdentifier": "com.tencent.octopbot",
+      "supportsTablet": true,
       "infoPlist": {
         "CADisableMinimumFrameDurationOnPhone": true,
-        "NSLocalNetworkUsageDescription": "Allow Octop to connect to your self-hosted server on the local network."
+        "NSLocalNetworkUsageDescription": "Allow Octop to connect to your self-hosted server on the local network.",
+        "UISupportedInterfaceOrientations~ipad": [
+          "UIInterfaceOrientationPortrait",
+          "UIInterfaceOrientationPortraitUpsideDown",
+          "UIInterfaceOrientationLandscapeLeft",
+          "UIInterfaceOrientationLandscapeRight"
+        ]
       }
     },
     "android": {

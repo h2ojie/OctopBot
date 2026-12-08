@@ -10,7 +10,14 @@ import { useAuth } from '@/features/auth';
 import { useAppShell } from '@/features/app-shell';
 import { useI18n } from '@/i18n/I18nProvider';
 import { haptics } from '@/platform/haptics';
-import { continuousCorners, layout, radius, typeScale, useTokens } from '@/theme';
+import {
+  continuousCorners,
+  layout,
+  radius,
+  typeScale,
+  useTokens,
+  useReadableGutters,
+} from '@/theme';
 
 /**
  * 我的 — account hub: profile header, change password, token usage, entry to Settings,
@@ -25,6 +32,7 @@ export default function MeScreen() {
   const { baseUrl, user, logout } = useAuth();
   const router = useRouter();
   const tabBarFootprint = useTabBarFootprint();
+  const gutters = useReadableGutters();
   const username = user?.username ?? strings.me.notLoggedIn;
 
   const confirmLogout = () => {
@@ -41,7 +49,7 @@ export default function MeScreen() {
         <ScreenHeader title={strings.me.title} onMenu={openDrawer} />
         <ScrollView
           contentInsetAdjustmentBehavior="automatic"
-          contentContainerStyle={[styles.content, { paddingBottom: tabBarFootprint }]}
+          contentContainerStyle={[styles.content, gutters, { paddingBottom: tabBarFootprint }]}
           showsVerticalScrollIndicator={false}
           showsHorizontalScrollIndicator={false}
         >

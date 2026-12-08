@@ -7,6 +7,7 @@ import { Eye, EyeOff } from 'lucide-react-native';
 import { ScreenHeader, TOP_EDGES } from '@/platform/screen-header';
 import { IconButton } from '@/components/IconButton';
 import { PressableScale } from '@/components/PressableScale';
+import { FORM_MAX_WIDTH } from '@/core/adaptive-layout';
 import {
   checkNewPassword,
   classifyPasswordChangeError,
@@ -18,7 +19,14 @@ import { useI18n } from '@/i18n/I18nProvider';
 import type { Dict } from '@/i18n/strings';
 import { haptics } from '@/platform/haptics';
 import { KeyboardAwareScrollView } from '@/platform/keyboard';
-import { continuousCorners, layout, radius, typeScale, useTokens } from '@/theme';
+import {
+  continuousCorners,
+  layout,
+  radius,
+  typeScale,
+  useTokens,
+  useReadableGutters,
+} from '@/theme';
 
 function problemMessage(
   problem: NewPasswordProblem | PasswordChangeFailure,
@@ -51,6 +59,7 @@ export function ChangePasswordScreen() {
   const { changePassword } = useAuth();
   const router = useRouter();
   const insets = useSafeAreaInsets();
+  const gutters = useReadableGutters({ maxWidth: FORM_MAX_WIDTH });
 
   const [oldPassword, setOldPassword] = useState('');
   const [newPassword, setNewPassword] = useState('');
@@ -138,7 +147,7 @@ export function ChangePasswordScreen() {
       <SafeAreaView edges={TOP_EDGES} style={styles.safe}>
         <ScreenHeader title={strings.password.title} onBack={goBack} />
         <KeyboardAwareScrollView
-          contentContainerStyle={[styles.content, { paddingBottom: insets.bottom + 24 }]}
+          contentContainerStyle={[styles.content, gutters, { paddingBottom: insets.bottom + 24 }]}
           showsVerticalScrollIndicator={false}
           showsHorizontalScrollIndicator={false}
           keyboardShouldPersistTaps="handled"

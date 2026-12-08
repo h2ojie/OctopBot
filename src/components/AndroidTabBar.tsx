@@ -25,6 +25,13 @@ const TAB_ICONS = {
 const TAB_GLYPH = 24;
 const TAB_STROKE = 1.9;
 
+/**
+ * Widest a tab may get. On a tablet the four tabs gather in the middle of the
+ * bar instead of drifting to its far ends, which would put a whole screen
+ * width between neighbouring targets.
+ */
+const TAB_ITEM_MAX_WIDTH = 168;
+
 interface TabBarState {
   index: number;
   routes: { key: string; name: string }[];
@@ -82,6 +89,9 @@ export function AndroidTabBar({
           backgroundColor: t.surface,
           borderTopColor: t.separator,
           paddingBottom: Math.max(insets.bottom, 0),
+          // Landscape cutouts and side navigation bars.
+          paddingLeft: insets.left,
+          paddingRight: insets.right,
         },
       ]}
     >
@@ -166,12 +176,14 @@ const styles = StyleSheet.create({
     bottom: 0,
     flexDirection: 'row',
     alignItems: 'flex-start',
+    justifyContent: 'center',
     minHeight: ANDROID_TAB_BAR_HEIGHT,
     paddingTop: 8,
     borderTopWidth: StyleSheet.hairlineWidth,
   },
   item: {
     flex: 1,
+    maxWidth: TAB_ITEM_MAX_WIDTH,
     alignItems: 'center',
     justifyContent: 'center',
     gap: 3,

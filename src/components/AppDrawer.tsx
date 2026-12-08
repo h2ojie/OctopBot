@@ -6,6 +6,7 @@ import {
   StyleSheet,
   Text,
   View,
+  useWindowDimensions,
 } from 'react-native';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import Animated, {
@@ -21,6 +22,7 @@ import { scheduleOnRN } from 'react-native-worklets';
 import { IconChevronDown, LogoHeader, MenuTokens } from '@/components/icons';
 import { AgentAvatar } from '@/components/AgentAvatar';
 import { Collapsible } from '@/components/Collapsible';
+import { drawerWidth } from '@/core/adaptive-layout';
 import { DrawerThreadRow } from '@/components/DrawerThreadRow';
 import { PressableHighlight } from '@/components/PressableHighlight';
 import { UnreadBadge } from '@/components/UnreadBadge';
@@ -125,8 +127,6 @@ interface AppDrawerProps {
   onThreadDelete: (group: DrawerTaskGroup, thread: DrawerThread) => void;
 }
 
-const PANEL_WIDTH = 313;
-
 /**
  * Threads shown per expert before the rest are folded away. The task tree is
  * a switcher, not an archive: three rows cover what a person is likely to
@@ -143,7 +143,8 @@ const chevronTransition = {
 } as const;
 
 /**
- * Left drawer per design: 40% scrim, 313-wide panel on tokens.bg —
+ * Left drawer per design: 40% scrim, 313-wide panel on tokens.bg (a little
+ * wider on tablets, never the whole window; see `drawerWidth`) —
  * fixed logo + nav rows, then a 任务 section whose group list alone scrolls
  * (40px indented thread children). Open/close is `visible` timing plus
  * scrim tap / Android back — no pan-to-drag on the panel.
@@ -163,6 +164,10 @@ export function AppDrawer({
   const t = useTokens();
   const { t: strings } = useI18n();
   const insets = useSafeAreaInsets();
+  const { width: windowWidth } = useWindowDimensions();
+  // The panel grows by the leading inset and pads it back, so a landscape
+  // cutout never sits over the rows.
+  const panelWidth = drawerWidth(windowWidth, insets.left);
   const reduceMotion = useReducedMotion();
   const progress = useSharedValue(0);
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
@@ -205,7 +210,7 @@ export function AppDrawer({
   }));
   const panelStyle = useAnimatedStyle(() => ({
     opacity: reduceMotion ? progress.get() : 1,
-    transform: [{ translateX: reduceMotion ? 0 : -PANEL_WIDTH * (1 - progress.get()) }],
+    transform: [{ translateX: reduceMotion ? 0 : -panelWidth * (1 - progress.get()) }],
   }));
 
   return (
@@ -232,6 +237,8 @@ export function AppDrawer({
           {
             backgroundColor: t.bg,
             borderRightColor: t.borderSubtle,
+            width: panelWidth,
+            paddingLeft: insets.left,
             // Design's 40pt top assumes a flat status bar; clear the notch.
             paddingTop: Math.max(40, insets.top + 8),
             paddingBottom: Math.max(20, insets.bottom + 16),
@@ -476,7 +483,6 @@ const styles = StyleSheet.create({
     left: 0,
     top: 0,
     bottom: 0,
-    width: PANEL_WIDTH,
     borderRightWidth: StyleSheet.hairlineWidth,
     // iOS does not clip children by default; a row wider than the sheet would
     // otherwise draw over the scrim.

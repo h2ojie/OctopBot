@@ -79,7 +79,16 @@ import { copyText } from '@/platform/clipboard';
 import { haptics } from '@/platform/haptics';
 import { KeyboardInsetView } from '@/platform/keyboard';
 import { confirmOpenAppActionUrl, confirmOpenHttpUrl } from '@/platform/linking';
-import { EASE_OUT, continuousCorners, layout, motion, radius, typeScale, useTheme } from '@/theme';
+import {
+  EASE_OUT,
+  continuousCorners,
+  layout,
+  motion,
+  radius,
+  typeScale,
+  useReadableGutters,
+  useTheme,
+} from '@/theme';
 import { balanceStreamingMarkdown } from '@/utils/streaming-markdown';
 import { timeSeparators } from '@/utils/time-separators';
 
@@ -185,6 +194,8 @@ export default function ThreadScreen() {
       ? params.threadId
       : null;
   const tabBarFootprint = useTabBarFootprint();
+  // Transcript and composer share one centred reading column on wide windows.
+  const gutters = useReadableGutters();
   const navigation = useNavigation<TransitionAwareNavigation>();
   // Defaults to the default expert on a fresh server install.
   const agentId = params.agent ?? 'main';
@@ -1322,7 +1333,7 @@ export default function ThreadScreen() {
                 }
               }}
               style={styles.scroll}
-              contentContainerStyle={styles.content}
+              contentContainerStyle={[styles.content, gutters]}
               // Drag the transcript to put the keyboard away, as in Messages.
               keyboardDismissMode="interactive"
               keyboardShouldPersistTaps="handled"
@@ -1333,7 +1344,7 @@ export default function ThreadScreen() {
               <Animated.View
                 entering={reduceMotion ? JUMP_ENTER_REDUCED : JUMP_ENTER}
                 exiting={reduceMotion ? JUMP_EXIT_REDUCED : JUMP_EXIT}
-                style={styles.jumpWrap}
+                style={[styles.jumpWrap, { right: gutters.paddingRight }]}
               >
                 <PressableScale
                   accessibilityRole="button"
@@ -1357,7 +1368,7 @@ export default function ThreadScreen() {
               </Animated.View>
             ) : null}
           </View>
-          <View style={styles.inputWrap}>
+          <View style={[styles.inputWrap, gutters]}>
             <ChatInput
               onSend={sendWithAttachments}
               onPickImages={attachmentFlow.pick}

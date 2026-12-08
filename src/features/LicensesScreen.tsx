@@ -7,7 +7,14 @@ import { ChevronDown, ChevronRight } from 'lucide-react-native';
 import { ScreenHeader, TOP_EDGES } from '@/platform/screen-header';
 import { PressableHighlight } from '@/components/PressableHighlight';
 import { useI18n } from '@/i18n/I18nProvider';
-import { continuousCorners, layout, radius, typeScale, useTokens } from '@/theme';
+import {
+  continuousCorners,
+  layout,
+  radius,
+  typeScale,
+  useTokens,
+  useReadableGutters,
+} from '@/theme';
 import licenses from '@/legal/licenses.json';
 
 interface LicenseEntry {
@@ -68,6 +75,7 @@ export function LicensesScreen() {
   const { t: strings, locale } = useI18n();
   const router = useRouter();
   const insets = useSafeAreaInsets();
+  const gutters = useReadableGutters();
   const [expanded, setExpanded] = useState<string | null>(null);
 
   const separator = locale.startsWith('zh') ? '、' : ', ';
@@ -109,7 +117,7 @@ export function LicensesScreen() {
       <SafeAreaView edges={TOP_EDGES} style={styles.safe}>
         <ScreenHeader title={strings.settings.licenses} onBack={goBack} />
         <ScrollView
-          contentContainerStyle={[styles.content, { paddingBottom: insets.bottom + 24 }]}
+          contentContainerStyle={[styles.content, gutters, { paddingBottom: insets.bottom + 24 }]}
           showsVerticalScrollIndicator={false}
           showsHorizontalScrollIndicator={false}
         >

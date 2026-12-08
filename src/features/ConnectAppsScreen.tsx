@@ -1,6 +1,6 @@
 import { useCallback } from 'react';
 import { ScrollView, StyleSheet, Switch, Text, View } from 'react-native';
-import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
+import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
 import { CalendarDays, ChevronRight, MessageSquare, Phone, Users } from 'lucide-react-native';
 
@@ -9,9 +9,17 @@ import { useCalendarSync } from '@/features/calendar-sync-context';
 import { useI18n } from '@/i18n/I18nProvider';
 import { haptics } from '@/platform/haptics';
 import { openAppSettings } from '@/platform/linking';
+import { useTabBarFootprint } from '@/platform/tab-bar';
 import { ScreenHeader, TOP_EDGES } from '@/platform/screen-header';
 import { telephony } from '@/platform/telephony';
-import { continuousCorners, layout, radius, typeScale, useTokens } from '@/theme';
+import {
+  continuousCorners,
+  layout,
+  radius,
+  typeScale,
+  useTokens,
+  useReadableGutters,
+} from '@/theme';
 
 /**
  * Connect apps — per-capability consent for the device tools this phone
@@ -24,7 +32,8 @@ export function ConnectAppsScreen() {
   const tokens = useTokens();
   const { t: strings } = useI18n();
   const router = useRouter();
-  const insets = useSafeAreaInsets();
+  const tabBarFootprint = useTabBarFootprint();
+  const gutters = useReadableGutters();
   const { consent, setConsent, permission, contactsPermission, smsPermission, calendars } =
     useCalendarSync();
 
@@ -49,7 +58,7 @@ export function ConnectAppsScreen() {
       <SafeAreaView edges={TOP_EDGES} style={styles.safe}>
         <ScreenHeader title={strings.connectApps.title} onBack={goBack} />
         <ScrollView
-          contentContainerStyle={[styles.content, { paddingBottom: insets.bottom + 24 }]}
+          contentContainerStyle={[styles.content, gutters, { paddingBottom: tabBarFootprint + 24 }]}
           showsVerticalScrollIndicator={false}
           showsHorizontalScrollIndicator={false}
         >

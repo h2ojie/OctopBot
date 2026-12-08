@@ -22,6 +22,7 @@ import Animated, {
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { scheduleOnRN } from 'react-native-worklets';
 
+import { sheetWidth } from '@/core/adaptive-layout';
 import { haptics } from '@/platform/haptics';
 import { useKeyboardHeight, useKeyboardState } from '@/platform/keyboard';
 import { EASE_SHEET, continuousCorners, motion, radius, typeScale, useTokens } from '@/theme';
@@ -88,7 +89,7 @@ export function BottomSheet({
 }: BottomSheetProps) {
   const t = useTokens();
   const insets = useSafeAreaInsets();
-  const { height: windowHeight } = useWindowDimensions();
+  const { width: windowWidth, height: windowHeight } = useWindowDimensions();
   const reduceMotion = useReducedMotion();
   // Sheets can host text inputs (the routine builder): rise above the IME
   // and give back the covered height so the body stays reachable.
@@ -236,6 +237,18 @@ export function BottomSheet({
   }
 
   const bottomInset = Math.max(insets.bottom, 12) + 8;
+  // On a wide window the sheet keeps a phone-like width, centred, instead of
+  // stretching edge to edge; at full width it clears landscape side insets.
+  const capped = sheetWidth(windowWidth);
+  const sheetFrame =
+    capped === null
+      ? { paddingLeft: insets.left, paddingRight: insets.right }
+      : {
+          width: capped,
+          alignSelf: 'center' as const,
+          borderLeftWidth: StyleSheet.hairlineWidth,
+          borderRightWidth: StyleSheet.hairlineWidth,
+        };
   // Never taller than the space left above the IME, or the lifted sheet's
   // header would be pushed off the top of the window.
   const sheetMaxHeight = Math.max(160, Math.min(windowHeight * 0.9, windowHeight - keyboardJs));
@@ -288,6 +301,7 @@ export function BottomSheet({
             styles.sheet,
             continuousCorners,
             sheetStyle,
+            sheetFrame,
             {
               backgroundColor: t.bg,
               borderColor: t.borderSubtle,

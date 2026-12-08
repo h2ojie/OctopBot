@@ -22,7 +22,7 @@ import {
   type TransitionAwareNavigation,
 } from '@/features/use-transition-gate';
 import { useI18n } from '@/i18n/I18nProvider';
-import { EASE_OUT, layout, motion, typeScale, useTokens } from '@/theme';
+import { EASE_OUT, layout, motion, typeScale, useTokens, useReadableGutters } from '@/theme';
 import {
   formatCompactCount,
   formatDayLabel,
@@ -73,6 +73,7 @@ export function UsageScreen() {
   const router = useRouter();
   const navigation = useNavigation<TransitionAwareNavigation>();
   const insets = useSafeAreaInsets();
+  const gutters = useReadableGutters();
   // The chart is the heaviest thing this screen renders; its data load waits
   // out the push so the reply can never land mid-transition.
   const { waitSettled } = useTransitionGate(navigation);
@@ -164,7 +165,7 @@ export function UsageScreen() {
       <SafeAreaView edges={TOP_EDGES} style={styles.safe}>
         <ScreenHeader title={strings.usage.title} onBack={goBack} />
         <ScrollView
-          contentContainerStyle={[styles.content, { paddingBottom: insets.bottom + 24 }]}
+          contentContainerStyle={[styles.content, gutters, { paddingBottom: insets.bottom + 24 }]}
           showsVerticalScrollIndicator={false}
           showsHorizontalScrollIndicator={false}
           refreshControl={

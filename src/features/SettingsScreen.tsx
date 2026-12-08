@@ -21,7 +21,7 @@ import { useI18n, localeNames, type Locale, type UserLocaleMode } from '@/i18n/I
 import { formatAppVersion } from '@/platform/app-version';
 import { haptics } from '@/platform/haptics';
 import { openAppSettings } from '@/platform/linking';
-import { layout, palettes, useTheme, useTokens } from '@/theme';
+import { layout, palettes, useTheme, useTokens, useReadableGutters } from '@/theme';
 import { isLightColor } from '@/utils/color';
 import type { UserThemeMode } from '@/theme/ThemeProvider';
 
@@ -53,6 +53,7 @@ export function SettingsScreen() {
   const router = useRouter();
   const navigation = useNavigation<TransitionAwareNavigation>();
   const insets = useSafeAreaInsets();
+  const gutters = useReadableGutters();
   // The voice-provider fetch waits out the push so a fast LAN reply can
   // never land its render mid-transition.
   const { waitSettled } = useTransitionGate(navigation);
@@ -141,7 +142,7 @@ export function SettingsScreen() {
       <SafeAreaView edges={TOP_EDGES} style={styles.safe}>
         <ScreenHeader title={strings.settings.title} onBack={goBack} />
         <ScrollView
-          contentContainerStyle={[styles.content, { paddingBottom: insets.bottom + 24 }]}
+          contentContainerStyle={[styles.content, gutters, { paddingBottom: insets.bottom + 24 }]}
           showsVerticalScrollIndicator={false}
           showsHorizontalScrollIndicator={false}
         >
