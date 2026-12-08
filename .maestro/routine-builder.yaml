@@ -40,6 +40,9 @@ onFlowError:
     visible: 'Morning briefing|早间简报'
     timeout: 30000
 - assertVisible: 'Evening briefing|晚间简报'
+# Rows describe the schedule in words, not the raw trigger.
+- assertVisible: '.*(Daily 21:00|每天 21:00).*'
+- assertNotVisible: 'cron:.*'
 
 # Run a briefing now; the outcome is sticky on the row. Long-press targets
 # the row by id (the name Text is not independently long-clickable); the

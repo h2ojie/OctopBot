@@ -14,6 +14,7 @@ import { PressableHighlight } from '@/components/PressableHighlight';
 import { AgentsApi } from '@/core/api/agents';
 import { CronApi } from '@/core/api/knowledge';
 import { classifyLoadError, type LoadErrorKind } from '@/core/api/load-error';
+import { lastRunOutcome, routineScheduleText } from '@/core/schedule/trigger-text';
 import type { AgentSummary, CronJob } from '@/core/api/types';
 import { createRequestSequence } from '@/core/request-sequence';
 import { useAuth } from '@/features/auth';
@@ -210,20 +211,19 @@ export default function AutomationScreen() {
   const jobTitle = (job: CronJob): string =>
     job.name && job.name.trim().length > 0 ? job.name : job.prompt;
 
-  const nextRunLabel = (job: CronJob): string => {
+  // The schedule in words (the server sends no next-run time), plus a note
+  // when the last run failed.
+  const scheduleLine = (job: CronJob): string => {
     if (runNowFlash?.id === job.id) {
       return runNowFlash.ok ? strings.automation.runNowStarted : strings.automation.runNowFailed;
     }
-    if (!job.next_run) {
-      return job.trigger;
-    }
-    const when = new Date(job.next_run).toLocaleString(locale, {
-      month: 'short',
-      day: 'numeric',
-      hour: '2-digit',
-      minute: '2-digit',
+    const schedule = routineScheduleText(job.trigger, {
+      ...strings.automation.schedule,
+      intervalEvery: strings.automation.intervalEvery,
     });
-    return strings.automation.nextRun(when);
+    return lastRunOutcome(job.last_status) === 'error'
+      ? `${schedule} · ${strings.automation.lastRunFailed}`
+      : schedule;
   };
 
   return (
@@ -337,7 +337,7 @@ export default function AutomationScreen() {
                           style={[styles.jobTrigger, { color: tokens.textTertiary }]}
                           numberOfLines={1}
                         >
-                          {nextRunLabel(job)}
+                          {scheduleLine(job)}
                         </Text>
                       </PressableHighlight>
                       <Switch

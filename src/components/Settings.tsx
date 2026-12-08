@@ -25,10 +25,13 @@ import {
 export function SettingsSection({
   title,
   footer,
+  footerTone = 'plain',
   children,
 }: {
   title?: string;
   footer?: string;
+  /** `danger` for a footer that reports a failed action. */
+  footerTone?: 'plain' | 'danger';
   children: ReactNode;
 }) {
   const t = useTokens();
@@ -43,7 +46,15 @@ export function SettingsSection({
         {children}
       </View>
       {footer ? (
-        <Text style={[styles.sectionFooter, { color: t.textTertiary }]}>{footer}</Text>
+        <Text
+          accessibilityLiveRegion={footerTone === 'danger' ? 'polite' : undefined}
+          style={[
+            styles.sectionFooter,
+            { color: footerTone === 'danger' ? t.danger : t.textTertiary },
+          ]}
+        >
+          {footer}
+        </Text>
       ) : null}
     </View>
   );

@@ -26,6 +26,9 @@ import {
   triggerForChoice,
 } from '@/utils/routine-edit';
 
+const CHIP_HEIGHT = 36;
+const CHIP_SLOP = (layout.hitTarget - CHIP_HEIGHT) / 2;
+
 type ScheduleChoice = CronPresetId | 'briefings' | 'distill' | 'custom' | 'keep';
 
 const PRESET_ORDER: ScheduleChoice[] = [
@@ -401,6 +404,9 @@ export function RoutineBuilderSheet(props: RoutineBuilderSheetProps) {
                 accessibilityRole="button"
                 accessibilityState={{ selected: active, disabled: creating }}
                 disabled={creating}
+                // The 36pt chip reaches the 44pt target through slop; the
+                // 8pt row gap keeps neighbouring targets from overlapping.
+                hitSlop={CHIP_SLOP}
                 style={[
                   styles.chip,
                   {
@@ -524,7 +530,7 @@ const styles = StyleSheet.create({
     borderRadius: radius.pill,
     ...continuousCorners,
     paddingHorizontal: 14,
-    minHeight: 36,
+    minHeight: CHIP_HEIGHT,
     justifyContent: 'center',
   },
   chipLabel: {

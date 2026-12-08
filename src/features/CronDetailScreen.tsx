@@ -1,4 +1,4 @@
-import { useCallback, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Alert, RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useLocalSearchParams, useNavigation, useRouter } from 'expo-router';
@@ -9,6 +9,12 @@ import { SettingsRow, SettingsSection, SettingsSwitchRow } from '@/components/Se
 import { OctopApiError } from '@/core/api/errors';
 import { CronApi } from '@/core/api/knowledge';
 import type { AgentSummary, CronJob, CronRun } from '@/core/api/types';
+import {
+  formatRunTime,
+  lastRunOutcome,
+  parseRoutineSchedule,
+  routineScheduleText,
+} from '@/core/schedule/trigger-text';
 import { fetchAgents, useAuth } from '@/features/auth';
 import { clearCronDetail, peekCronDetail, seedCronDetail } from '@/features/cron-handoff';
 import { CronRunsSection } from '@/features/CronRunsSection';
@@ -24,7 +30,7 @@ import { haptics } from '@/platform/haptics';
 import { ScreenHeader, TOP_EDGES } from '@/platform/screen-header';
 import { useTabBarFootprint } from '@/platform/tab-bar';
 import { layout, typeScale, useTokens, useReadableGutters } from '@/theme';
-import { describeCronTrigger } from '@/utils/cron-trigger';
+import { isRunActive } from '@/utils/cron-runs';
 import { firstRouteParam } from '@/utils/route-params';
 
 /**
@@ -61,9 +67,18 @@ export function CronDetailScreen() {
   // Bumped per edit so the sheet remounts and seeds its draft from the
   // latest saved job.
   const [editSession, setEditSession] = useState(0);
-  const requestSeq = useRef(0);
   const cronRuns = useCronRuns(agentId, cronId);
   const reloadRuns = cronRuns.reload;
+  // A failed toggle or delete says so on screen; a haptic alone is not
+  // feedback.
+  const [actionError, setActionError] = useState<'toggle' | 'delete' | null>(null);
+  const requestSeq = useRef(0);
+  // Read through a ref: `load` must not change identity when it fills the
+  // expert in, or the gated load runs (and fetches) a second time.
+  const agentRef = useRef(agent);
+  useEffect(() => {
+    agentRef.current = agent;
+  }, [agent]);
 
   const fetchJob = useCallback(
     async (cronApi: CronApi): Promise<CronJob | null> => {
@@ -95,9 +110,9 @@ export function CronDetailScreen() {
           const [fetchedJob, settings, fetchedAgent] = await Promise.all([
             fetchJob(cronApi),
             cronApi.settings().catch(() => null),
-            agent
-              ? Promise.resolve(agent)
-              : fetchAgents(httpClient, user)
+            agentRef.current
+              ? Promise.resolve(agentRef.current)
+              : fetchAgents(httpClient)
                   .then(list => list.find(item => item.agent_id === agentId) ?? null)
                   .catch(() => null),
           ]);
@@ -136,10 +151,39 @@ export function CronDetailScreen() {
         }
       })();
     },
-    [ready, user, agentId, cronId, httpClient, fetchJob, agent, reloadRuns],
+    [ready, user, agentId, cronId, httpClient, fetchJob, reloadRuns],
   );
 
   useGatedLoad(waitSettled, ready && !!user, load);
+
+  // The last-run row comes from the job, the history from the runs list:
+  // when the history holds a finished run newer than the job's last run,
+  // re-read the job so the two agree. A quick run can land already finished,
+  // so this keys on the newest finished run rather than on a status change.
+  const newestFinished = cronRuns.runs.find(run => !isRunActive(run.status));
+  const unseenRunId =
+    job && newestFinished && (newestFinished.started_at ?? 0) > (job.last_run_at ?? 0)
+      ? newestFinished.run_id
+      : null;
+  useEffect(() => {
+    if (!unseenRunId || !agentId || !cronId) {
+      return;
+    }
+    const seq = requestSeq.current;
+    fetchJob(new CronApi(httpClient))
+      .then(fetched => {
+        if (!fetched || seq !== requestSeq.current) {
+          return;
+        }
+        setJob(fetched);
+        if (agentRef.current) {
+          seedCronDetail(agentRef.current, fetched);
+        }
+      })
+      .catch(() => {
+        // The row keeps its last value; pull to refresh retries.
+      });
+  }, [unseenRunId, agentId, cronId, fetchJob, httpClient]);
 
   const goBack = () => {
     if (router.canGoBack()) {
@@ -155,6 +199,7 @@ export function CronDetailScreen() {
     }
     const previous = job;
     const optimistic = { ...job, enabled: next };
+    setActionError(null);
     setJob(optimistic);
     if (agent) {
       seedCronDetail(agent, optimistic);
@@ -168,7 +213,9 @@ export function CronDetailScreen() {
         }
       })
       .catch(() => {
+        haptics.notify('error');
         setJob(previous);
+        setActionError('toggle');
         if (agent) {
           seedCronDetail(agent, previous);
         }
@@ -239,54 +286,16 @@ export function CronDetailScreen() {
             })
             .catch(() => {
               haptics.notify('error');
+              setActionError('delete');
             });
         },
       },
     ]);
   };
 
-  const formatDateTime = (iso: string | null | undefined): string | null => {
-    if (!iso) {
-      return null;
-    }
-    const parsed = new Date(iso);
-    if (Number.isNaN(parsed.getTime())) {
-      return iso;
-    }
-    return parsed.toLocaleString(locale, {
-      month: 'short',
-      day: 'numeric',
-      hour: '2-digit',
-      minute: '2-digit',
-    });
-  };
-
-  const triggerDisplay = (trigger: string): { summary: string; expression?: string } => {
-    const described = describeCronTrigger(trigger);
-    switch (described.kind) {
-      case 'preset': {
-        const label =
-          described.preset === 'daily'
-            ? strings.automation.presetDaily
-            : described.preset === 'weekdays'
-              ? strings.automation.presetWeekdays
-              : described.preset === 'weekly'
-                ? strings.automation.presetWeekly
-                : strings.automation.presetHourly;
-        return { summary: label, expression: trigger };
-      }
-      case 'interval':
-        return {
-          summary: strings.automation.intervalEvery(described.seconds),
-          expression: trigger,
-        };
-      case 'cron':
-        return { summary: described.expr };
-      case 'date':
-        return { summary: formatDateTime(described.value) ?? described.value };
-      case 'raw':
-        return { summary: described.value };
-    }
+  const scheduleLabels = {
+    ...strings.automation.schedule,
+    intervalEvery: strings.automation.intervalEvery,
   };
 
   const title =
@@ -294,32 +303,38 @@ export function CronDetailScreen() {
 
   const scheduleRows: { testID: string; title: string; value: string }[] = [];
   if (job) {
-    const triggerInfo = triggerDisplay(job.trigger);
+    const schedule = parseRoutineSchedule(job.trigger);
     scheduleRows.push({
       testID: 'cron-detail-trigger',
       title: strings.automation.triggerLabel,
-      value: triggerInfo.summary,
+      value: routineScheduleText(job.trigger, scheduleLabels),
     });
-    if (triggerInfo.expression) {
+    // The wire form, when the line above put it into words.
+    if (schedule.kind !== 'cron' && schedule.kind !== 'raw' && schedule.kind !== 'mail') {
       scheduleRows.push({
         testID: 'cron-detail-expression',
         title: strings.automation.expressionLabel,
-        value: triggerInfo.expression,
+        value: job.trigger,
       });
     }
+    const outcome = lastRunOutcome(job.last_status);
+    const outcomeText =
+      outcome === null
+        ? null
+        : outcome === 'other'
+          ? (job.last_status ?? null)
+          : strings.automation.lastRunOutcome[outcome];
+    const lastRunAt =
+      typeof job.last_run_at === 'number' && job.last_run_at > 0
+        ? formatRunTime(job.last_run_at, locale, timezone)
+        : null;
     scheduleRows.push({
-      testID: 'cron-detail-next-run',
-      title: strings.automation.nextRunLabel,
-      value: formatDateTime(job.next_run) ?? strings.automation.notScheduled,
+      testID: 'cron-detail-last-run',
+      title: strings.automation.lastRunLabel,
+      value:
+        [lastRunAt, outcomeText].filter((part): part is string => !!part).join(' · ') ||
+        strings.automation.lastRunNever,
     });
-    const lastRun = formatDateTime(job.last_run);
-    if (lastRun) {
-      scheduleRows.push({
-        testID: 'cron-detail-last-run',
-        title: strings.automation.lastRunLabel,
-        value: lastRun,
-      });
-    }
     if (timezone) {
       scheduleRows.push({
         testID: 'cron-detail-timezone',
@@ -373,7 +388,10 @@ export function CronDetailScreen() {
           ) : null}
           {job ? (
             <>
-              <SettingsSection>
+              <SettingsSection
+                footer={actionError === 'toggle' ? strings.automation.toggleFailed : undefined}
+                footerTone="danger"
+              >
                 <SettingsSwitchRow
                   title={strings.automation.enabledLabel}
                   value={job.enabled}
@@ -412,6 +430,20 @@ export function CronDetailScreen() {
                 ))}
               </SettingsSection>
 
+              {job.last_error && lastRunOutcome(job.last_status) === 'error' ? (
+                <SettingsSection title={strings.automation.lastErrorLabel}>
+                  <View style={styles.promptWrap}>
+                    <Text
+                      selectable
+                      style={[styles.errorBody, { color: tokens.danger }]}
+                      testID="cron-detail-last-error"
+                    >
+                      {job.last_error}
+                    </Text>
+                  </View>
+                </SettingsSection>
+              ) : null}
+
               <SettingsSection title={strings.automation.detailPromptTitle}>
                 <View style={styles.promptWrap}>
                   <Text
@@ -424,7 +456,10 @@ export function CronDetailScreen() {
                 </View>
               </SettingsSection>
 
-              <SettingsSection>
+              <SettingsSection
+                footer={actionError === 'delete' ? strings.automation.deleteFailed : undefined}
+                footerTone="danger"
+              >
                 <SettingsRow
                   title={strings.automation.edit}
                   onPress={openEdit}
@@ -495,5 +530,8 @@ const styles = StyleSheet.create({
   },
   promptBody: {
     ...typeScale.reading,
+  },
+  errorBody: {
+    ...typeScale.subheadline,
   },
 });

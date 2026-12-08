@@ -490,8 +490,11 @@ export interface CronJob {
   trigger: CronTrigger;
   prompt: string;
   enabled: boolean;
-  next_run?: string | null;
-  last_run?: string | null;
+  /** Epoch seconds of the last run; the server sends no next-run time. */
+  last_run_at?: number | null;
+  /** `ok`, `error`, or `missed` (a one-shot that never ran). */
+  last_status?: string | null;
+  last_error?: string | null;
   task_type?: CronTaskType;
 }
 
