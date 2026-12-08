@@ -175,6 +175,7 @@ providers are optional.
 - `PUT /api/voice/active` body `{stt?, tts?}` → same shape. Requires the `voice` permission.
 - `GET /api/voice/providers` → configured provider rows (`id, name, kind, capability, enabled, …`).
 - `POST /api/voice/stt` multipart form `{audio, language?, provider?}` → `{text, confidence?}`. Used when `active.stt` is a cloud provider; `browser` never hits this endpoint.
+  The server picks the provider decoder from the `audio` part's Content-Type (default `audio/webm`): Tencent ASR maps it to `VoiceFormat` and runs a `16k_*` engine, Xiaomi MiMo accepts only `audio/wav` or `audio/mpeg`. The client therefore uploads 16 kHz mono 16-bit PCM WAV (`recording.wav`, `audio/wav`), as the web dashboard does. An unsupported MIME type fails with `400 VOICE_KIND_UNSUPPORTED` and `details.mime`; a disabled or missing provider with `VOICE_PROVIDER_DISABLED` / `NOT_FOUND`; an upstream provider failure with `500 INTERNAL_ERROR` (the upstream message stays in the server log).
 
 Realtime `WS /api/voice/stt-stream` and TTS playback are out of scope for mobile v1.
 

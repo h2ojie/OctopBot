@@ -16,6 +16,7 @@ import { openAppSettings } from '@/platform/linking';
 import { localFilePart } from '@/platform/multipart';
 import { hasSeparateSpeechRecognitionPermission, speech } from '@/platform/speech';
 import { speechLocaleFromUi } from '@/utils/speech-locale';
+import { sttErrorMessage } from '@/utils/stt-error';
 
 const BROWSER_STT = 'browser';
 
@@ -54,6 +55,9 @@ export function useVoiceInput(handlers: VoiceInputHandlers) {
   const handlersRef = useRef(handlers);
   handlersRef.current = handlers;
   const recorderRef = useRef<AudioRecorderHandle | null>(null);
+  // Set from the tap until capture is running, so a second tap while the
+  // permission prompt is up cannot open a second recorder / recognizer.
+  const startingRef = useRef(false);
   const language = speechLocaleFromUi(locale);
 
   useEffect(() => {
@@ -111,12 +115,12 @@ export function useVoiceInput(handlers: VoiceInputHandlers) {
       } else {
         reportError(strings.voice.sttEmpty);
       }
-    } catch {
-      reportError(strings.voice.sttFailed);
+    } catch (cause) {
+      reportError(sttErrorMessage(cause, strings.voice));
     } finally {
       setTranscribing(false);
     }
-  }, [httpClient, language, reportError, strings.voice.sttEmpty, strings.voice.sttFailed]);
+  }, [httpClient, language, reportError, strings.voice]);
 
   const promptMicPermission = useCallback(() => {
     // Always offer Settings — once the OS suppresses the prompt there is
@@ -204,21 +208,27 @@ export function useVoiceInput(handlers: VoiceInputHandlers) {
       await recorder.start();
       setRecording(true);
     } catch (cause) {
-      recorderRef.current = null;
-      if (cause instanceof AudioRecorderError && cause.code === 'unavailable') {
-        reportError(strings.voice.micNotAvailable);
-        return;
+      if (recorderRef.current === recorder) {
+        recorderRef.current = null;
       }
-      promptMicPermission();
+      const code = cause instanceof AudioRecorderError ? cause.code : 'start_failed';
+      if (code === 'mic_denied') {
+        promptMicPermission();
+      } else if (code === 'unavailable') {
+        reportError(strings.voice.micNotAvailable);
+      } else if (code !== 'cancelled') {
+        reportError(strings.voice.recordFailed);
+      }
     }
-  }, [promptMicPermission, reportError, strings.voice.micNotAvailable]);
+  }, [promptMicPermission, reportError, strings.voice.micNotAvailable, strings.voice.recordFailed]);
 
   const supported = isVoiceSttSupported(active, speech.isAvailable());
 
   const start = useCallback(async () => {
-    if (!supported || recording || transcribing) {
+    if (!supported || recording || transcribing || startingRef.current || recorderRef.current) {
       return;
     }
+    startingRef.current = true;
     // Branch on the cached active provider so the mic starts immediately;
     // refresh in the background for the next tap.
     const stt = active?.stt || BROWSER_STT;
@@ -226,10 +236,14 @@ export function useVoiceInput(handlers: VoiceInputHandlers) {
       .getActive()
       .then(next => setVoiceConfig({ client: httpClient, active: next }))
       .catch(() => undefined);
-    if (stt === BROWSER_STT) {
-      await startSystem();
-    } else {
-      await startCloud();
+    try {
+      if (stt === BROWSER_STT) {
+        await startSystem();
+      } else {
+        await startCloud();
+      }
+    } finally {
+      startingRef.current = false;
     }
   }, [active?.stt, httpClient, recording, startCloud, startSystem, supported, transcribing]);
 

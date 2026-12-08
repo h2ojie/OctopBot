@@ -285,6 +285,11 @@ const zh = {
     sttEmpty: '没有识别到内容，请再试一次',
     sttFailed: '语音识别失败，请重试',
     sttNetworkFailed: '语音识别需要网络，请检查连接',
+    sttFormatUnsupported: (mime: string) => `服务器的语音识别服务不支持这种录音格式（${mime}）`,
+    sttProviderUnavailable: '服务器上的语音识别服务未配置或已停用',
+    sttProviderUnsupported: '服务器不支持当前选择的语音识别服务',
+    sttServerFailed: (detail: string) => `语音识别失败：${detail}`,
+    recordFailed: '无法开始录音，请确认麦克风没有被其他 App 占用',
     activeUpdateFailed: '无法切换语音识别方式',
   },
   login: {
@@ -807,6 +812,12 @@ const en: Dict = {
     sttEmpty: 'Nothing was recognized — try again',
     sttFailed: 'Speech recognition failed — try again',
     sttNetworkFailed: 'Speech recognition needs a network connection',
+    sttFormatUnsupported: (mime: string) =>
+      `The server's speech recognition does not accept this audio format (${mime})`,
+    sttProviderUnavailable: 'Speech recognition is not set up or is turned off on the server',
+    sttProviderUnsupported: 'The server does not support the selected speech recognition service',
+    sttServerFailed: (detail: string) => `Speech recognition failed: ${detail}`,
+    recordFailed: 'Could not start recording — check that no other app is using the microphone',
     activeUpdateFailed: 'Could not update speech input',
   },
   login: {
