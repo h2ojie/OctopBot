@@ -775,3 +775,120 @@ describe('knowledge citations', () => {
     expect(next.citations).toBe(state.citations);
   });
 });
+
+describe('tool call details', () => {
+  const defaults = { hitlTitle: 'HITL', sendFailed: 'failed' };
+  const chunk = (fields: Record<string, unknown>) => ({
+    type: 'tool_call_chunk',
+    index: 0,
+    name: '',
+    args: '',
+    ...fields,
+  });
+  const result = (id: string, content: string) => ({
+    type: 'tool_result',
+    node: 'tools',
+    messages: [{ type: 'tool', name: 'shell', tool_call_id: id, content, status: 'success' }],
+  });
+
+  it('records arguments, output and duration of a live call', () => {
+    let state = reduceChatTurn(initialChatTurnState(), { type: 'userSend', text: 'q' });
+    state = reduceChatTurn(state, {
+      type: 'frame',
+      frame: chunk({ id: 'c1', name: 'shell', display_name: 'Shell', args: '{"command"' }),
+      defaults,
+      receivedAt: 1000,
+    });
+    state = reduceChatTurn(state, {
+      type: 'frame',
+      frame: chunk({ args: ':"ls"}' }),
+      defaults,
+      receivedAt: 1010,
+    });
+    expect(state.trace[0]).toMatchObject({ input: '{"command":"ls"}', status: 'running' });
+    state = reduceChatTurn(state, {
+      type: 'frame',
+      frame: result('c1', 'a\nb'),
+      defaults,
+      receivedAt: 1600,
+    });
+    expect(state.trace[0]).toMatchObject({
+      name: 'Shell',
+      output: 'a\nb',
+      status: 'done',
+      durationMs: 600,
+    });
+    state = reduceChatTurn(state, { type: 'flushTokens', delta: 'answer' });
+    const answer = state.turns[1];
+    expect(answer.kind === 'assistant' && answer.process?.steps[0]).toMatchObject({
+      status: 'done',
+    });
+  });
+
+  it('updates the answer already on screen when a result lands', () => {
+    let state = reduceChatTurn(initialChatTurnState(), { type: 'userSend', text: 'q' });
+    state = reduceChatTurn(state, { type: 'flushTokens', delta: 'Checking. ' });
+    state = reduceChatTurn(state, {
+      type: 'frame',
+      frame: chunk({ id: 'c1', name: 'shell' }),
+      defaults,
+    });
+    state = reduceChatTurn(state, { type: 'frame', frame: result('c1', 'ok'), defaults });
+    const answer = state.turns[1];
+    expect(answer.kind === 'assistant' && answer.process?.steps[0]).toMatchObject({
+      output: 'ok',
+      status: 'done',
+    });
+  });
+
+  it('marks unanswered calls stopped when the turn ends', () => {
+    let state = reduceChatTurn(initialChatTurnState(), { type: 'userSend', text: 'q' });
+    state = reduceChatTurn(state, { type: 'flushTokens', delta: 'Checking. ' });
+    state = reduceChatTurn(state, {
+      type: 'frame',
+      frame: chunk({ id: 'c1', name: 'shell' }),
+      defaults,
+    });
+    state = reduceChatTurn(state, { type: 'frame', frame: { type: 'done' }, defaults });
+    expect(state.trace[0]).toMatchObject({ status: 'stopped' });
+    const answer = state.turns[1];
+    expect(answer.kind === 'assistant' && answer.process?.steps[0]).toMatchObject({
+      status: 'stopped',
+    });
+  });
+
+  it('keeps a call waiting for approval running', () => {
+    let state = reduceChatTurn(initialChatTurnState(), { type: 'userSend', text: 'q' });
+    state = reduceChatTurn(state, {
+      type: 'frame',
+      frame: chunk({ id: 'c1', name: 'shell' }),
+      defaults,
+    });
+    state = reduceChatTurn(state, {
+      type: 'frame',
+      frame: { type: 'done', hitl_paused: true },
+      defaults,
+    });
+    expect(state.trace[0]).toMatchObject({ status: 'running' });
+  });
+
+  it('settles running calls before appending an error row', () => {
+    let state = reduceChatTurn(initialChatTurnState(), { type: 'userSend', text: 'q' });
+    state = reduceChatTurn(state, { type: 'flushTokens', delta: 'Checking. ' });
+    state = reduceChatTurn(state, {
+      type: 'frame',
+      frame: chunk({ id: 'c1', name: 'shell' }),
+      defaults,
+    });
+    state = reduceChatTurn(state, {
+      type: 'frame',
+      frame: { type: 'error', message: 'boom' },
+      defaults,
+    });
+    const answer = state.turns[1];
+    expect(answer.kind === 'assistant' && answer.process?.steps[0]).toMatchObject({
+      status: 'stopped',
+    });
+    expect(state.turns[2]).toMatchObject({ kind: 'error', text: 'boom' });
+  });
+});

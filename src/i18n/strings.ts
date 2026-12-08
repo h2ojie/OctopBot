@@ -176,6 +176,30 @@ const zh = {
     stopSharingFailed: '没能停止分享，请重试',
     citations: '来源',
     citationHint: '打开文档预览',
+    toolStatus: {
+      running: '运行中',
+      done: '完成',
+      error: '失败',
+      stopped: '已停止',
+    },
+    toolDuration: (ms: number) => {
+      if (ms < 60_000) {
+        return `${ms < 10_000 ? (ms / 1000).toFixed(1) : Math.round(ms / 1000)} 秒`;
+      }
+      const seconds = Math.round(ms / 1000);
+      return `${Math.floor(seconds / 60)} 分 ${seconds % 60} 秒`;
+    },
+    toolDetailsHint: '查看输入和输出',
+    toolInput: '输入',
+    toolOutput: '输出',
+    toolNoInput: '没有参数',
+    toolNoOutput: '没有输出',
+    toolWaiting: '等待结果',
+    toolShowAll: '显示全部',
+    toolShowLess: '收起',
+    toolOutputCut: (kb: number) => `结果较长，这里只保留前 ${kb} KB`,
+    toolCopyInput: '复制输入',
+    toolCopyOutput: '复制输出',
     crashTitle: '出了点问题',
     crashHint: '界面遇到错误，可重试继续使用',
     crashRetry: '重试',
@@ -976,6 +1000,30 @@ const en: Dict = {
     stopSharingFailed: 'Could not stop sharing. Try again.',
     citations: 'Sources',
     citationHint: 'Opens the document preview',
+    toolStatus: {
+      running: 'Running',
+      done: 'Done',
+      error: 'Failed',
+      stopped: 'Stopped',
+    },
+    toolDuration: (ms: number) => {
+      if (ms < 60_000) {
+        return `${ms < 10_000 ? (ms / 1000).toFixed(1) : Math.round(ms / 1000)} s`;
+      }
+      const seconds = Math.round(ms / 1000);
+      return `${Math.floor(seconds / 60)} min ${seconds % 60} s`;
+    },
+    toolDetailsHint: 'Shows input and output',
+    toolInput: 'Input',
+    toolOutput: 'Output',
+    toolNoInput: 'No arguments',
+    toolNoOutput: 'No output',
+    toolWaiting: 'Waiting for the result',
+    toolShowAll: 'Show all',
+    toolShowLess: 'Show less',
+    toolOutputCut: (kb: number) => `The result is long; only the first ${kb} KB is kept here`,
+    toolCopyInput: 'Copy input',
+    toolCopyOutput: 'Copy output',
     crashTitle: 'Something went wrong',
     crashHint: 'The screen hit an error. Retry to keep going.',
     crashRetry: 'Retry',

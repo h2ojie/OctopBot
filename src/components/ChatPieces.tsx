@@ -10,10 +10,12 @@ import { FileText, Terminal } from 'lucide-react-native';
 
 import { PressableHighlight } from '@/components/PressableHighlight';
 import { PressableScale } from '@/components/PressableScale';
+import { ToolCallSheet, toolStatusLine } from '@/components/ToolCallSheet';
 import { EXPERT_ICONS } from '@/components/expert-icons';
 import { IconArrowRight, IconChevronSmall, IconGlobe } from '@/components/icons';
 import { useI18n } from '@/i18n/I18nProvider';
 import type { FileSource } from '@/platform/file-opener';
+import { haptics } from '@/platform/haptics';
 import { dismissKeyboard } from '@/platform/keyboard';
 import { PRESSABLE_PLATFORM_PROPS } from '@/platform/pressable-props';
 import { RemoteImage } from '@/platform/remote-image';
@@ -30,7 +32,12 @@ import {
   useTokens,
 } from '@/theme';
 import type { KnowledgeCitation } from '@/core/chat/knowledge-citations';
-import { reasoningText, stepIsVisible, type ProcessStep } from '@/core/chat/process-steps';
+import {
+  reasoningText,
+  stepIsVisible,
+  type ProcessStep,
+  type ToolStep,
+} from '@/core/chat/process-steps';
 
 /** One thumbnail rendered inside a user bubble (local URI or auth-gated URL). */
 export interface BubbleImage {
@@ -229,7 +236,12 @@ export function ProcessCard({
   const { t: strings } = useI18n();
   const reduceMotion = useReducedMotion();
   const [open, setOpen] = useState(defaultExpanded);
+  // The call whose details are in the sheet, by position in the trace so a
+  // live call keeps updating there; cleared once the sheet has slid away.
+  const [detailIndex, setDetailIndex] = useState<number | null>(null);
+  const [detailOpen, setDetailOpen] = useState(false);
   const trace = steps ?? [];
+  const detailStep = detailIndex === null ? undefined : trace[detailIndex];
   // No trace (history without reasoning, or a turn that only produced text):
   // the row stays a plain summary and shows no affordance it cannot honour.
   // A burst that is only whitespace has nothing to draw; the row should not
@@ -321,12 +333,16 @@ export function ProcessCard({
             {trace.map((step, index) => {
               if (step.kind === 'tool') {
                 return (
-                  <View key={`c-${index}`} style={styles.toolRow}>
-                    <Terminal size={14} color={t.textTertiary} strokeWidth={2.2} />
-                    <Text style={[styles.toolName, { color: t.textBody }]} numberOfLines={2}>
-                      {step.name}
-                    </Text>
-                  </View>
+                  <ToolRow
+                    key={`c-${index}`}
+                    step={step}
+                    testID={`process-tool-${index}`}
+                    onPress={() => {
+                      haptics.selection();
+                      setDetailIndex(index);
+                      setDetailOpen(true);
+                    }}
+                  />
                 );
               }
               const text = reasoningText(step.text);
@@ -349,7 +365,66 @@ export function ProcessCard({
           </View>
         </Animated.View>
       ) : null}
+      <ToolCallSheet
+        step={detailStep?.kind === 'tool' ? detailStep : null}
+        visible={detailOpen && detailStep?.kind === 'tool'}
+        onClose={() => setDetailOpen(false)}
+        onDismissed={() => setDetailIndex(null)}
+      />
     </View>
+  );
+}
+
+/**
+ * One tool call in the expanded card: name, then where it stands (running,
+ * failed, or how long it took). Opens the call's input and output.
+ */
+function ToolRow({
+  step,
+  testID,
+  onPress,
+}: {
+  step: ToolStep;
+  testID: string;
+  onPress: () => void;
+}) {
+  const t = useTokens();
+  const { t: strings } = useI18n();
+  const statusLine = toolStatusLine(step, strings.chat);
+  // A finished call shows only its time; the word "Done" adds nothing.
+  let trailing = statusLine;
+  if (step.status === 'done') {
+    trailing = step.durationMs !== undefined ? strings.chat.toolDuration(step.durationMs) : '';
+  }
+  return (
+    <PressableHighlight
+      accessibilityRole="button"
+      accessibilityLabel={statusLine ? `${step.name}, ${statusLine}` : step.name}
+      accessibilityHint={strings.chat.toolDetailsHint}
+      testID={testID}
+      highlightInset="flush"
+      highlightRadius={radius.field}
+      highlightColor={t.overlaySubtle}
+      style={styles.toolRow}
+      onPress={onPress}
+    >
+      <Terminal size={14} color={t.textTertiary} strokeWidth={2.2} />
+      <Text style={[styles.toolName, { color: t.textBody }]} numberOfLines={2}>
+        {step.name}
+      </Text>
+      {trailing ? (
+        <Text
+          numberOfLines={1}
+          style={[
+            styles.toolStatus,
+            { color: step.status === 'error' ? t.danger : t.textTertiary },
+          ]}
+        >
+          {trailing}
+        </Text>
+      ) : null}
+      <IconChevronSmall width={14} height={14} color={t.textTertiary} />
+    </PressableHighlight>
   );
 }
 
@@ -550,11 +625,22 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 6,
+    minHeight: layout.hitTarget,
     paddingLeft: 4,
+    paddingRight: 2,
+    // The row's 44pt target eats into the card's 10pt rhythm; pull the
+    // neighbours back so the trace keeps its density.
+    marginVertical: -5,
+    borderRadius: radius.field,
+    ...continuousCorners,
   },
   toolName: {
     ...typeScale.subheadline,
-    flexShrink: 1,
+    flex: 1,
+  },
+  toolStatus: {
+    ...typeScale.footnote,
+    flexShrink: 0,
   },
   processText: {
     ...typeScale.subheadline,

@@ -14,9 +14,12 @@ import {
 import {
   appendReasoning,
   appendToolCall,
+  applyToolResult,
+  settleRunningTools,
   type ProcessStep,
   type TurnProcess,
 } from './process-steps';
+import { toolResultsFromFrame } from './tool-results';
 import {
   citationsFromToolResultFrame,
   mergeCitations,
@@ -203,6 +206,8 @@ export type ChatTurnAction =
       frame: ServerFrame;
       defaults: { hitlTitle: string; sendFailed: string; hitlQuestionTitle?: string };
       at?: number;
+      /** Client time the frame arrived (ms) — times tool calls. */
+      receivedAt?: number;
     }
   | {
       /** A file from a live `attachment` frame, already parsed by the screen. */
@@ -373,6 +378,23 @@ function appendAssistant(
   const copy = turns.slice();
   copy[copy.length - 1] = { ...last, text: last.text + delta, process: process ?? last.process };
   return { turns: copy, idSeq };
+}
+
+/**
+ * The turn is over: calls still marked running will get no result. Done
+ * before anything is appended, so the answer that owns the trace is still
+ * the last row.
+ */
+function settleTrace(state: ChatTurnState): ChatTurnState {
+  const trace = settleRunningTools(state.trace);
+  if (trace === state.trace) {
+    return state;
+  }
+  return {
+    ...state,
+    trace,
+    turns: attachProcessToLastAssistant(state.turns, buildTurnProcess(trace, state.process)),
+  };
 }
 
 function clearBusy(state: ChatTurnState): ChatTurnState {
@@ -1092,18 +1114,28 @@ export function reduceChatTurn(state: ChatTurnState, action: ChatTurnAction): Ch
           };
         }
         case 'tool_call_chunk': {
-          const frame = action.frame as { name?: unknown; index?: unknown; display_name?: unknown };
+          const frame = action.frame as {
+            name?: unknown;
+            index?: unknown;
+            display_name?: unknown;
+            id?: unknown;
+            args?: unknown;
+          };
           const rawName = typeof frame.name === 'string' ? frame.name : '';
           const displayName =
             typeof frame.display_name === 'string' ? frame.display_name : undefined;
-          if (!rawName.trim() && !displayName?.trim()) {
-            return next;
-          }
+          // Chunks after the first often carry only an arguments delta.
           const trace = appendToolCall(next.trace, {
             index: typeof frame.index === 'number' ? frame.index : next.trace.length,
             name: rawName,
             displayName,
+            id: typeof frame.id === 'string' ? frame.id : undefined,
+            args: frame.args,
+            at: action.receivedAt,
           });
+          if (trace === next.trace) {
+            return next;
+          }
           const turns = attachProcessToLastAssistant(
             next.turns,
             buildTurnProcess(trace, next.process),
@@ -1115,6 +1147,20 @@ export function reduceChatTurn(state: ChatTurnState, action: ChatTurnAction): Ch
           };
         }
         case 'tool_result': {
+          let trace = next.trace;
+          for (const result of toolResultsFromFrame(action.frame)) {
+            trace = applyToolResult(trace, result, action.receivedAt);
+          }
+          if (trace !== next.trace) {
+            next = {
+              ...next,
+              trace,
+              turns: attachProcessToLastAssistant(
+                next.turns,
+                buildTurnProcess(trace, next.process),
+              ),
+            };
+          }
           const incoming = citationsFromToolResultFrame(action.frame);
           const citations = mergeCitations(next.citations, incoming);
           if (citations === next.citations) {
@@ -1158,9 +1204,13 @@ export function reduceChatTurn(state: ChatTurnState, action: ChatTurnAction): Ch
           };
         }
         case 'turn.ended':
-        case 'done':
-          return clearBusy(endResumed(next));
+        case 'done': {
+          // A pause for approval leaves its call waiting, not stopped.
+          const paused = (action.frame as { hitl_paused?: unknown }).hitl_paused === true;
+          return clearBusy(endResumed(paused ? next : settleTrace(next)));
+        }
         case 'error': {
+          next = settleTrace(next);
           const message = (action.frame as { message?: unknown }).message;
           const { id, idSeq } = nextId(next, 'e');
           return clearBusy({

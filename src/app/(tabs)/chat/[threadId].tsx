@@ -738,6 +738,7 @@ export default function ThreadScreen() {
           sendFailed: stringsRef.current.chat.sendFailed,
         },
         at: Date.now(),
+        receivedAt: Date.now(),
       });
     },
     [flushTokens, notifyReply, agentId, playReplyHaptic, refreshRuntime],
