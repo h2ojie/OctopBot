@@ -1,0 +1,57 @@
+# Composer model picker: pick a model on the chat home, send, and the new
+# conversation keeps it. Needs a server with GET /api/providers/resolved and
+# at least one enabled chat model (the chip is hidden otherwise).
+appId: com.tencent.octopbot
+---
+- launchApp
+- extendedWaitUntil:
+    visible:
+      id: 'composer-input'
+    timeout: 180000
+- extendedWaitUntil:
+    visible:
+      id: 'composer-option-model'
+    timeout: 30000
+- tapOn:
+    id: 'composer-option-model'
+- extendedWaitUntil:
+    visible:
+      id: 'model-sheet'
+    timeout: 10000
+- assertVisible:
+    id: 'model-option-auto'
+# Auto closes the sheet like a system picker list.
+- tapOn:
+    id: 'model-option-auto'
+- extendedWaitUntil:
+    notVisible:
+      id: 'model-sheet'
+    timeout: 10000
+- assertVisible:
+    id: 'composer-option-model'
+- tapOn:
+    id: 'composer-input'
+- inputText: 'model picker check'
+- tapOn:
+    id: 'composer-send'
+# The thread screen carries the same chip for the new conversation.
+- extendedWaitUntil:
+    visible:
+      id: 'composer-option-model'
+    timeout: 60000
+- extendedWaitUntil:
+    visible:
+      id: 'composer-voice'
+    timeout: 120000
+- tapOn:
+    id: 'composer-option-model'
+- extendedWaitUntil:
+    visible:
+      id: 'model-sheet'
+    timeout: 10000
+- tapOn:
+    id: 'model-sheet-done'
+- extendedWaitUntil:
+    notVisible:
+      id: 'model-sheet'
+    timeout: 10000

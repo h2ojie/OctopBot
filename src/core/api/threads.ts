@@ -21,8 +21,10 @@ export interface HistoryQuery {
 export interface ThreadUpdate {
   title?: string;
   pinned?: boolean;
-  model_ref?: string;
+  /** `null` clears the thread's model back to Auto. */
+  model_ref?: string | null;
   reasoning_mode?: ReasoningMode;
+  reasoning_effort?: string | null;
   conversation_mode?: ConversationMode;
   hitl_policy?: HitlSessionPolicy;
 }
@@ -74,6 +76,8 @@ export interface OutgoingMessage {
 
 export interface SendOptions {
   model?: string;
+  reasoning_mode?: ReasoningMode;
+  reasoning_effort?: string;
   conversation_mode?: ConversationMode;
   knowledge_base_ids?: string[];
   delivery?: 'auto' | 'steer' | 'follow_up';

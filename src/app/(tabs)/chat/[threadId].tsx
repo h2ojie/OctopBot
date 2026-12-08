@@ -130,6 +130,9 @@ import { useToolLabel } from '@/features/tool-labels';
 import { stopReadAloud, useReadAloud, type ReadAloudPhase } from '@/features/read-aloud';
 import { VoiceModeScreen } from '@/features/VoiceModeScreen';
 import { useTransitionGate, type TransitionAwareNavigation } from '@/features/use-transition-gate';
+import { ComposerOptionsBar } from '@/features/ComposerOptionsBar';
+import { useComposerContext } from '@/features/useComposerContext';
+import { useModelChoice } from '@/features/useModelChoice';
 import { useI18n } from '@/i18n/I18nProvider';
 import { ActionSheet, type ActionSheetItem } from '@/platform/action-sheet';
 import { copyText } from '@/platform/clipboard';
@@ -416,6 +419,19 @@ export default function ThreadScreen() {
   const [now, setNow] = useState(Date.now);
   const socketRef = useRef<ChatSocket | null>(null);
   const threadRef = useRef<string | null>(null);
+  // Model + thinking for this conversation: the chat home's pick for a new
+  // one, the thread's sticky choice for an existing one.
+  const composerContext = useComposerContext({
+    agentId,
+    stickyThreadId: existingThreadId,
+    getThreadId: () => threadRef.current,
+  });
+  const modelChoice = useModelChoice(composerContext, { seed: handoff?.composer?.model ?? null });
+  // Read at send time by the socket effect's closures, which outlive renders.
+  const turnOptionsRef = useRef(modelChoice.turnFields);
+  useEffect(() => {
+    turnOptionsRef.current = modelChoice.turnFields;
+  }, [modelChoice.turnFields]);
   const scrollRef = useRef<FlatList<ChatTurn>>(null);
   const composerRef = useRef<ChatInputHandle>(null);
   const [messageMenu, setMessageMenu] = useState<MessageMenuTarget | null>(null);
@@ -1052,6 +1068,7 @@ export default function ThreadScreen() {
       if (
         threadId &&
         socket.sendUserTurn({
+          ...turnOptionsRef.current,
           text,
           thread_id: threadId,
           attachments,
@@ -1251,6 +1268,7 @@ export default function ThreadScreen() {
       if (
         threadId &&
         socketRef.current?.sendUserTurn({
+          ...turnOptionsRef.current,
           text,
           thread_id: threadId,
           attachments,
@@ -2232,6 +2250,7 @@ export default function ThreadScreen() {
               }
               // Voice conversation needs the server to speak the replies too.
               onVoiceMode={readAloud.available ? () => setVoiceMode(true) : undefined}
+              options={<ComposerOptionsBar model={modelChoice} />}
             />
           </View>
         </KeyboardInsetView>

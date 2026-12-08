@@ -13,6 +13,7 @@ import {
   useRef,
   useState,
   type ComponentRef,
+  type ReactNode,
   type Ref,
 } from 'react';
 import Animated, { FadeIn, useReducedMotion } from 'react-native-reanimated';
@@ -57,6 +58,20 @@ interface ChatInputProps {
    * screen queues the draft). Stop takes the trailing slot while the field
    * is empty and sits beside send once something is typed.
    */
+  streaming?: boolean;
+  /** When false the send glyph is dimmed; the field still accepts text. */
+  canSend?: boolean;
+  /** Seeds the field as an editable draft (suggestion-pill templates) and
+   * focuses it so the user can complete the prompt before sending. */
+  initialText?: string;
+  /**
+   * Puts text back into the field. `token` changes on every restore so the
+   * same words can return twice.
+   */
+  restoreToken?: number;
+  restoreText?: string;
+  /** Per-conversation settings strip (model, …) drawn above the field. */
+  options?: ReactNode;
 }
 
 // Module scope: layout-animation builders are not rebuilt per render. Only
@@ -97,6 +112,7 @@ export function ChatInput({
   ref,
   /** Opens hands-free voice conversation over the current thread. */
   onVoiceMode?: () => void;
+  options,
 }: ChatInputProps) {
   const t = useTokens();
   const { t: strings } = useI18n();
@@ -353,6 +369,7 @@ export function ChatInput({
         SYSTEM_CHROME ? styles.cardSystem : null,
       ]}
     >
+      {options}
       {hasPending ? (
         <ScrollView
           horizontal

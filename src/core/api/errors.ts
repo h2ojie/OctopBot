@@ -83,3 +83,11 @@ function isEnvelope(body: unknown): body is ApiErrorEnvelope {
   const { code, message } = error as { code?: unknown; message?: unknown };
   return typeof code === 'string' && typeof message === 'string';
 }
+
+/**
+ * True when the server does not serve the endpoint at all (404 / 405) —
+ * an older stock server. Callers hide the feature instead of reporting an error.
+ */
+export function isMissingEndpoint(error: unknown): boolean {
+  return error instanceof OctopApiError && (error.status === 404 || error.status === 405);
+}

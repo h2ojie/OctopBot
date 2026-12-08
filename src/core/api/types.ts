@@ -85,7 +85,8 @@ export interface AgentWelcome {
   task_examples?: TaskExamples;
 }
 
-export type AgentKind = 'expert' | 'team';
+/** `managed` = an expert run by an external ACP runner (its own model and modes). */
+export type AgentKind = 'expert' | 'team' | 'managed';
 
 export interface AgentSummary {
   id: string;
@@ -146,6 +147,11 @@ export interface ThreadSummary {
   awaiting_user?: boolean;
   conversation_mode: ConversationMode | null;
   model_ref: string | null;
+  /** Sticky thinking choice for this thread (absent on older servers). */
+  reasoning_mode?: ReasoningMode | null;
+  reasoning_effort?: string | null;
+  /** False for a conversation another user contributed; its settings are theirs. */
+  owned?: boolean;
   /** This user's dashboard session is bound to the thread. */
   is_active?: boolean;
   /** The thread has at least one stored message. */
@@ -461,6 +467,41 @@ export type ServerFrame =
   | { type: string; [key: string]: unknown }; // forward-compat: unknown frames are ignored, never crash
 
 // ---------------------------------------------------------------------------
+// Models (GET /api/providers/resolved)
+// ---------------------------------------------------------------------------
+
+/** How a model exposes thinking; server-normalized (`reasoning_capability`). */
+export interface ReasoningCapability {
+  supported: boolean;
+  /** False when thinking cannot be switched off (no `disabled` choice). */
+  toggle: boolean;
+  default_mode: ReasoningMode;
+  /** Effort levels the model accepts; empty when it has none. */
+  efforts: string[];
+  default_effort?: string | null;
+  effort_type?: string;
+  /** `status_only` = the model always thinks and takes no settings. */
+  adapter: string;
+}
+
+/** One chat model the caller may select. Its ref is `provider_name/model`. */
+export interface ResolvedModel {
+  provider_id?: number;
+  provider_name: string;
+  provider_kind?: string;
+  model: string;
+  name?: string | null;
+  reasoning?: boolean | null;
+  reasoning_config?: ReasoningCapability | null;
+}
+
+/** Per-model thinking default from the user's preferences (`model_reasoning`). */
+export interface ModelReasoningPreference {
+  mode: ReasoningMode;
+  effort?: string | null;
+}
+
+// ---------------------------------------------------------------------------
 // Knowledge bases, cron, proactive care
 // ---------------------------------------------------------------------------
 
@@ -637,6 +678,7 @@ export interface HealthStatus {
 export interface Preferences {
   locale: string | null;
   preferred_model?: string | null;
+  model_reasoning?: Record<string, ModelReasoningPreference>;
   timezone?: string | null;
 }
 
