@@ -1,11 +1,12 @@
 import { Alert, Linking } from 'react-native';
+import * as WebBrowser from 'expo-web-browser';
 
 import { isHttpUrl } from '@/utils/safe-url';
 
 /**
  * Outbound linking — the ONLY place RN `Linking.openURL` /
- * `Linking.openSettings` are called from product UI (AGENTS.md wrapper
- * hygiene).
+ * `Linking.openSettings` and `expo-web-browser` are called from product UI
+ * (AGENTS.md wrapper hygiene).
  *
  * Markdown and other surfaces must go through `confirmOpenHttpUrl` so
  * model-generated links cannot invoke arbitrary schemes silently.
@@ -23,12 +24,46 @@ export interface LinkConfirmCopy {
   open: string;
 }
 
+/** Theme colors for the in-app browser chrome (resolved from tokens by the caller). */
+export interface InAppBrowserColors {
+  /** Toolbar background (Safari view controller bar / Custom Tabs toolbar). */
+  toolbar: string;
+  /** Tint of the toolbar buttons (iOS; Custom Tabs picks its own contrast). */
+  controls: string;
+}
+
 /**
- * Ask before leaving the app. Only http(s) URLs are offered; everything
- * else is refused (no `mailto:`, `javascript:`, custom schemes, …).
+ * Opens a web page in the system in-app browser — SFSafariViewController on
+ * iOS, Custom Tabs on Android, a new tab on web. Both carry their own way out
+ * to the full browser (the Safari button, "Open in …" in the Tabs menu). When
+ * no in-app browser is available (no Custom Tabs provider, one already open)
+ * the page goes to the default browser instead.
+ */
+async function openInAppBrowser(url: string, colors?: InAppBrowserColors): Promise<void> {
+  try {
+    await WebBrowser.openBrowserAsync(url, {
+      toolbarColor: colors?.toolbar,
+      secondaryToolbarColor: colors?.toolbar,
+      controlsColor: colors?.controls,
+      showTitle: true,
+      enableDefaultShareMenuItem: true,
+    });
+  } catch {
+    await Linking.openURL(url).catch(() => undefined);
+  }
+}
+
+/**
+ * Ask before opening a link. Only http(s) URLs are offered; everything
+ * else is refused (no `mailto:`, `javascript:`, custom schemes, …). The page
+ * opens in the in-app browser (`openInAppBrowser`), themed with `colors`.
  * Returns whether the link was accepted (useful for Markdown `onLinkPress`).
  */
-export function confirmOpenHttpUrl(url: string, copy: LinkConfirmCopy): boolean {
+export function confirmOpenHttpUrl(
+  url: string,
+  copy: LinkConfirmCopy,
+  colors?: InAppBrowserColors,
+): boolean {
   const target = url.trim();
   if (!isHttpUrl(target)) {
     return false;
@@ -38,7 +73,7 @@ export function confirmOpenHttpUrl(url: string, copy: LinkConfirmCopy): boolean 
     {
       text: copy.open,
       onPress: () => {
-        void Linking.openURL(target).catch(() => undefined);
+        void openInAppBrowser(target, colors);
       },
     },
   ]);

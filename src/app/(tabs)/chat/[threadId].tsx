@@ -445,12 +445,16 @@ export default function ThreadScreen() {
         cancel: strings.common.cancel,
         open: strings.chat.actionLinkConfirm,
       });
-      return confirmOpenHttpUrl(url, {
-        title: strings.chat.openLinkTitle,
-        message: strings.chat.openLinkMessage,
-        cancel: strings.common.cancel,
-        open: strings.chat.openLinkConfirm,
-      });
+      return confirmOpenHttpUrl(
+        url,
+        {
+          title: strings.chat.openLinkTitle,
+          message: strings.chat.openLinkMessage,
+          cancel: strings.common.cancel,
+          open: strings.chat.openLinkConfirm,
+        },
+        { toolbar: tokens.bg, controls: tokens.accent },
+      );
     },
     [
       strings.chat.actionLinkConfirm,
@@ -460,6 +464,8 @@ export default function ThreadScreen() {
       strings.chat.openLinkMessage,
       strings.chat.openLinkTitle,
       strings.common.cancel,
+      tokens.accent,
+      tokens.bg,
     ],
   );
 
