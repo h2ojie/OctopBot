@@ -499,6 +499,14 @@ const zh = {
     recordFailed: '无法开始录音，请确认麦克风没有被其他 App 占用',
     activeUpdateFailed: '无法切换语音识别方式',
   },
+  readAloud: {
+    play: '朗读',
+    stop: '停止朗读',
+    preparing: '正在准备朗读，点按取消',
+    errorTitle: '朗读',
+    failed: '没能朗读这条回复，请重试',
+    unavailable: '这台服务器目前无法朗读回复',
+  },
   login: {
     serverTitle: '连接服务器',
     serverSubtitle: '输入你的 Octop 服务器地址。地址与凭据只保存在本机。',
@@ -1377,6 +1385,14 @@ const en: Dict = {
     sttServerFailed: (detail: string) => `Speech recognition failed: ${detail}`,
     recordFailed: 'Could not start recording — check that no other app is using the microphone',
     activeUpdateFailed: 'Could not update speech input',
+  },
+  readAloud: {
+    play: 'Read aloud',
+    stop: 'Stop reading',
+    preparing: 'Preparing audio. Tap to cancel.',
+    errorTitle: 'Read aloud',
+    failed: 'Could not read this reply aloud. Try again.',
+    unavailable: 'This server cannot read replies aloud right now.',
   },
   login: {
     serverTitle: 'Connect to a server',

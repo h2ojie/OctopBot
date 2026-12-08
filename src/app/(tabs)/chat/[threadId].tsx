@@ -30,7 +30,16 @@ import Animated, {
   FadeOutDown,
   useReducedMotion,
 } from 'react-native-reanimated';
-import { ArrowUp, Check, ChevronDown, Copy, RefreshCw, Share } from 'lucide-react-native';
+import {
+  ArrowUp,
+  Check,
+  ChevronDown,
+  Copy,
+  RefreshCw,
+  Share,
+  Square,
+  Volume2,
+} from 'lucide-react-native';
 import Markdown, { MarkdownIt } from 'react-native-markdown-display';
 
 import { ScreenHeader, TOP_EDGES } from '@/platform/screen-header';
@@ -104,6 +113,7 @@ import {
   type HitlDecisionType,
 } from '@/core/chat/turn-reducer';
 import { liveThreadActivity, type ThreadActivity } from '@/core/chat/thread-activity';
+import { speakableText } from '@/core/speech/speakable-text';
 import { useAppShell } from '@/features/app-shell';
 import { useAuth } from '@/features/auth';
 import { useChatPreferences } from '@/features/chat-preferences-context';
@@ -117,6 +127,7 @@ import { takeChatHandoff } from '@/features/chat-handoff';
 import { useImageAttachments } from '@/features/useImageAttachments';
 import { useThreadShare } from '@/features/useThreadShare';
 import { useToolLabel } from '@/features/tool-labels';
+import { stopReadAloud, useReadAloud, type ReadAloudPhase } from '@/features/read-aloud';
 import { useTransitionGate, type TransitionAwareNavigation } from '@/features/use-transition-gate';
 import { useI18n } from '@/i18n/I18nProvider';
 import { ActionSheet, type ActionSheetItem } from '@/platform/action-sheet';
@@ -231,6 +242,7 @@ export default function ThreadScreen() {
   } = useAppShell();
   const { clearLiveUnread, notifyReply, askPermissionInContext } = useNotifications();
   const deviceTools = useDeviceTools();
+  const readAloud = useReadAloud();
   const router = useRouter();
   const { baseUrl, token, httpClient, user, dropSession, sessionGeneration } = useAuth();
   // Route params: `threadId` is a path segment (`new` / `open` / forged deep
@@ -1134,6 +1146,8 @@ export default function ThreadScreen() {
       ackThreadRead();
       return () => {
         focusedRef.current = false;
+        // Leaving the thread ends any reply being read aloud.
+        stopReadAloud();
         const id = threadRef.current;
         if (id) {
           clearActiveChatIf({ agentId, threadId: id });
@@ -1985,6 +1999,8 @@ export default function ThreadScreen() {
             labelTool={toolLabel}
             onRegenerate={prompt ? () => retrySend(prompt.text, prompt.attachments) : undefined}
             onMenu={openMessageMenu}
+            readAloud={readAloud.available ? readAloud.toggle : undefined}
+            readAloudPhase={readAloud.activeId === item.id ? readAloud.phase : null}
           />
         );
       }
@@ -2369,6 +2385,8 @@ const AssistantTurnItem = memo(function AssistantTurnItem({
   onRegenerate,
   speaker,
   onMenu,
+  readAloud,
+  readAloudPhase,
 }: {
   id: string;
   text: string;
@@ -2388,6 +2406,10 @@ const AssistantTurnItem = memo(function AssistantTurnItem({
   speaker: string;
   /** Long press on a finished reply: Copy, Share and, where allowed, Regenerate and Branch. */
   onMenu: (target: MessageMenuTarget) => void;
+  /** Starts or stops reading a reply aloud; absent when the server has no TTS. */
+  readAloud?: (id: string, markdown: string) => void;
+  /** This reply's read-aloud state; null when it is not the one being read. */
+  readAloudPhase: ReadAloudPhase | null;
 }) {
   const { tokens: t } = useTheme();
   const { t: strings } = useI18n();
@@ -2415,6 +2437,14 @@ const AssistantTurnItem = memo(function AssistantTurnItem({
   }, [copied]);
 
   const showActions = !streaming && visibleText.trim().length > 0;
+  // A reply that is all code or links has nothing to say aloud.
+  const speakable = readAloud !== undefined && showActions && speakableText(visibleText).length > 0;
+  const readAloudLabel =
+    readAloudPhase === 'loading'
+      ? strings.readAloud.preparing
+      : readAloudPhase === 'playing'
+        ? strings.readAloud.stop
+        : strings.readAloud.play;
 
   return (
     <View style={styles.assistantBlock}>
@@ -2474,6 +2504,23 @@ const AssistantTurnItem = memo(function AssistantTurnItem({
           >
             <Share size={19} color={t.textTertiary} />
           </IconButton>
+          {/* Before regenerate, which only the newest reply has, so it never moves. */}
+          {speakable ? (
+            <IconButton
+              label={readAloudLabel}
+              testID="reply-read-aloud"
+              size={36}
+              onPress={() => readAloud(id, visibleText)}
+            >
+              {readAloudPhase === 'loading' ? (
+                <ActivityIndicator size="small" color={t.textTertiary} />
+              ) : readAloudPhase === 'playing' ? (
+                <Square size={15} color={t.accent} fill={t.accent} />
+              ) : (
+                <Volume2 size={19} color={t.textTertiary} />
+              )}
+            </IconButton>
+          ) : null}
           {onRegenerate ? (
             <IconButton
               label={strings.chat.regenerate}

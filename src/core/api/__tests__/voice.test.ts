@@ -1,4 +1,5 @@
-import { isVoiceSttSupported, VoiceApi } from '../voice';
+import { OctopApiError } from '../errors';
+import { isVoiceSttSupported, ttsRouteFor, VoiceApi } from '../voice';
 import type { HttpClient } from '../http';
 
 function mockHttp(overrides: Partial<HttpClient> = {}): HttpClient {
@@ -79,5 +80,105 @@ describe('isVoiceSttSupported', () => {
 
   it('returns true for cloud STT providers regardless of device speech availability', () => {
     expect(isVoiceSttSupported({ stt: 'openai', tts: 'browser' }, false)).toBe(true);
+  });
+});
+
+function audioResponse(bytes: Uint8Array, contentType = 'audio/mpeg'): Response {
+  return {
+    status: 200,
+    headers: { get: (name: string) => (name === 'Content-Type' ? contentType : null) },
+    arrayBuffer: () => Promise.resolve(bytes.slice().buffer),
+  } as unknown as Response;
+}
+
+describe('VoiceApi.synthesize', () => {
+  it('posts the text with the provider and voice, returning the audio bytes', async () => {
+    const requestRaw = jest.fn().mockResolvedValue(audioResponse(Uint8Array.from([1, 2, 3])));
+    const result = await new VoiceApi(mockHttp({ requestRaw })).synthesize('Hello', {
+      provider: 'edge',
+      voiceId: 'en-US-AriaNeural',
+    });
+    expect(requestRaw).toHaveBeenCalledWith('/api/voice/tts', {
+      method: 'POST',
+      body: { text: 'Hello', provider: 'edge', voice_id: 'en-US-AriaNeural' },
+      signal: undefined,
+    });
+    expect(Array.from(result.audio)).toEqual([1, 2, 3]);
+    expect(result.mimeType).toBe('audio/mpeg');
+  });
+
+  it('omits the provider so the server uses its active one', async () => {
+    const requestRaw = jest.fn().mockResolvedValue(audioResponse(Uint8Array.from([1])));
+    await new VoiceApi(mockHttp({ requestRaw })).synthesize('Hi');
+    expect(requestRaw).toHaveBeenCalledWith('/api/voice/tts', {
+      method: 'POST',
+      body: { text: 'Hi' },
+      signal: undefined,
+    });
+  });
+
+  it('repairs a streamed WAV header', async () => {
+    const wav = new Uint8Array(54);
+    wav.set(
+      Array.from('RIFF', c => c.charCodeAt(0)),
+      0,
+    );
+    wav.set([0xff, 0xff, 0xff, 0xff], 4);
+    wav.set(
+      Array.from('WAVEfmt ', c => c.charCodeAt(0)),
+      8,
+    );
+    wav.set([16, 0, 0, 0], 16);
+    wav.set(
+      Array.from('data', c => c.charCodeAt(0)),
+      36,
+    );
+    wav.set([0xff, 0xff, 0xff, 0xff], 40);
+    const requestRaw = jest.fn().mockResolvedValue(audioResponse(wav, 'audio/wav'));
+    const result = await new VoiceApi(mockHttp({ requestRaw })).synthesize('Hi');
+    expect(result.mimeType).toBe('audio/wav');
+    expect(new DataView(result.audio.buffer).getUint32(40, true)).toBe(10);
+  });
+
+  it('treats an empty body as a failure', async () => {
+    const requestRaw = jest.fn().mockResolvedValue(audioResponse(new Uint8Array(0)));
+    await expect(new VoiceApi(mockHttp({ requestRaw })).synthesize('Hi')).rejects.toMatchObject({
+      code: 'TTS_EMPTY',
+    });
+  });
+
+  it('treats a body that breaks off as a failure', async () => {
+    const response = {
+      ...audioResponse(Uint8Array.from([1])),
+      arrayBuffer: () => Promise.reject(new Error('connection reset')),
+    } as unknown as Response;
+    const requestRaw = jest.fn().mockResolvedValue(response);
+    const error: unknown = await new VoiceApi(mockHttp({ requestRaw }))
+      .synthesize('Hi')
+      .catch((cause: unknown) => cause);
+    expect(error).toBeInstanceOf(OctopApiError);
+    expect((error as OctopApiError).code).toBe('TTS_STREAM_FAILED');
+  });
+});
+
+describe('ttsRouteFor', () => {
+  it('has no route before the server answers or when TTS is off', () => {
+    expect(ttsRouteFor(null)).toBeNull();
+    expect(ttsRouteFor(undefined)).toBeNull();
+    expect(ttsRouteFor({ stt: 'browser', tts: '' })).toBeNull();
+    expect(ttsRouteFor({ stt: 'browser', tts: 'none' })).toBeNull();
+    expect(ttsRouteFor({ stt: 'browser', tts: 'disabled' })).toBeNull();
+  });
+
+  it('borrows the built-in Edge voice when the server leaves speech to the client', () => {
+    expect(ttsRouteFor({ stt: 'browser', tts: 'browser' })).toEqual({
+      provider: 'edge',
+      borrowed: true,
+    });
+  });
+
+  it('uses the active provider when one is configured', () => {
+    expect(ttsRouteFor({ stt: 'browser', tts: 'openai' })).toEqual({ borrowed: false });
+    expect(ttsRouteFor({ stt: 'browser', tts: 'edge' })).toEqual({ borrowed: false });
   });
 });

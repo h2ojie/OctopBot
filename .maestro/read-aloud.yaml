@@ -1,0 +1,32 @@
+# Read aloud: send → reply → speaker button → stop.
+# Needs a server whose TTS works: the default `browser` setting borrows the
+# built-in Edge voice (server needs outbound internet), or an active cloud
+# TTS provider. Android baseline (com.tencent.octopbot). Seed a session
+# first when needed: octopbot://dev-session?url=…&token=…
+appId: com.tencent.octopbot
+---
+- launchApp
+- extendedWaitUntil:
+    visible:
+      id: 'composer-input'
+    timeout: 180000
+- tapOn:
+    id: 'composer-input'
+- inputText: 'Reply with two short sentences about the sea.'
+- tapOn:
+    id: 'composer-send'
+- extendedWaitUntil:
+    visible:
+      id: 'reply-read-aloud'
+    timeout: 120000
+- tapOn:
+    id: 'reply-read-aloud'
+# Preparing, then playing: either label means the same control now stops it.
+- extendedWaitUntil:
+    visible: 'Stop reading|停止朗读|Preparing audio.*|正在准备朗读.*'
+    timeout: 30000
+- tapOn:
+    id: 'reply-read-aloud'
+- extendedWaitUntil:
+    visible: 'Read aloud|朗读'
+    timeout: 10000

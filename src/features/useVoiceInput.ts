@@ -6,6 +6,7 @@ import { isVoiceSttSupported, VoiceApi } from '@/core/api/voice';
 import type { HttpClient } from '@/core/api/http';
 import type { ActiveVoice } from '@/core/api/types';
 import { useAuth } from '@/features/auth';
+import { onReadAloudStart, stopReadAloud } from '@/features/read-aloud';
 import { useI18n } from '@/i18n/I18nProvider';
 import {
   AudioRecorderError,
@@ -80,6 +81,30 @@ export function useVoiceInput(handlers: VoiceInputHandlers) {
       speech.abort();
     };
   }, [httpClient]);
+
+  // Reading a reply aloud takes the audio session: end dictation quietly
+  // rather than leave a recorder that no longer captures anything.
+  const recordingRef = useRef(false);
+  useEffect(() => {
+    recordingRef.current = recording;
+  }, [recording]);
+  useEffect(
+    () =>
+      onReadAloudStart(() => {
+        const recorder = recorderRef.current;
+        if (recorder) {
+          recorderRef.current = null;
+          void recorder.cancel();
+        } else if (recordingRef.current) {
+          speech.abort();
+        } else {
+          return;
+        }
+        setRecording(false);
+        setTranscribing(false);
+      }),
+    [],
+  );
 
   const reportError = useCallback(
     (message: string) => {
@@ -229,6 +254,8 @@ export function useVoiceInput(handlers: VoiceInputHandlers) {
       return;
     }
     startingRef.current = true;
+    // A reply being read aloud would talk over (and into) the microphone.
+    stopReadAloud();
     // Branch on the cached active provider so the mic starts immediately;
     // refresh in the background for the next tap.
     const stt = active?.stt || BROWSER_STT;
