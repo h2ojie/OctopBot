@@ -31,6 +31,28 @@ describe('messageActions', () => {
     ]);
   });
 
+  it('offers branching last, and never while busy', () => {
+    expect(
+      messageActions('assistant', 'answer', { busy: false, canRegenerate: true, canFork: true }),
+    ).toEqual(['copy', 'select', 'share', 'regenerate', 'fork']);
+    expect(messageActions('assistant', 'answer', { busy: false, canFork: true })).toEqual([
+      'copy',
+      'select',
+      'share',
+      'fork',
+    ]);
+    expect(messageActions('assistant', 'answer', { busy: true, canFork: true })).toEqual([
+      'copy',
+      'select',
+      'share',
+    ]);
+    expect(messageActions('user', 'hello', { busy: false, canFork: true })).toEqual([
+      'copy',
+      'select',
+      'edit',
+    ]);
+  });
+
   it('offers nothing for a message without text', () => {
     expect(messageActions('user', '  \n', { busy: false })).toEqual([]);
     expect(messageActions('assistant', '', { busy: false, canRegenerate: true })).toEqual([]);

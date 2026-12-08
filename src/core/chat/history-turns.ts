@@ -67,6 +67,8 @@ export function turnsFromHistory(agentId: string, messages: HistoryMessage[]): C
         id,
         text,
         process: exchangeProcesses.get(i),
+        messageId: m.id,
+        intermediate: m.content.some(block => block.type === 'tool_use'),
         ...(pending.length > 0 ? { files: pending } : {}),
       });
       pending = [];

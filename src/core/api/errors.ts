@@ -29,6 +29,15 @@ export class OctopApiError extends Error {
   }
 
   /**
+   * The server has no such route (an older release): FastAPI's bare 404
+   * `{detail}` or a 405 from the dashboard's catch-all GET. A 404 that
+   * carries an error code is a missing resource, not a missing route.
+   */
+  get isMissingEndpoint(): boolean {
+    return this.status === 405 || (this.status === 404 && this.code === 'HTTP_ERROR');
+  }
+
+  /**
    * Keyed off the server's answer, not the status: a 503 from a proxy in
    * front of the server is an outage, not a server that needs setup.
    */

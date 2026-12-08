@@ -45,4 +45,13 @@ describe('parseApiError', () => {
     const error = parseApiError(404, { error: { code: 'AGENT_NOT_FOUND', message: 'x' } });
     expect(error.isAuthFailure).toBe(false);
   });
+
+  it('tells a missing route from a missing resource', () => {
+    expect(parseApiError(404, { detail: 'Not Found' }).isMissingEndpoint).toBe(true);
+    expect(parseApiError(405, { detail: 'Method Not Allowed' }).isMissingEndpoint).toBe(true);
+    expect(
+      parseApiError(404, { error: { code: 'NOT_FOUND', message: 'x' } }).isMissingEndpoint,
+    ).toBe(false);
+    expect(parseApiError(500, { detail: 'boom' }).isMissingEndpoint).toBe(false);
+  });
 });

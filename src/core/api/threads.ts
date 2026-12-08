@@ -31,6 +31,28 @@ export interface CreatedThread {
   session_key: string;
 }
 
+/**
+ * Locator for the reply a fork is cut after. The server reads
+ * `assistant_turns_from_end` first (1 = the newest answer), then
+ * `message_id`, then an exact `content` match.
+ */
+export interface ForkRequest {
+  assistant_turns_from_end: number;
+  content?: string;
+  message_id?: string;
+}
+
+/** The new thread a fork created; the source thread is left unchanged. */
+export interface ForkedThread {
+  thread_id: string;
+  session_key: string;
+  source_thread_id: string;
+  copied_messages: number;
+  title: string | null;
+  last_active: number;
+  created_at: number;
+}
+
 /** Locally composed outgoing message (text plus optional uploaded attachments). */
 export interface OutgoingMessage {
   text: string;
@@ -137,6 +159,11 @@ export class ThreadsApi {
 
   cancel(agentId: string, threadId: string): Promise<{ thread_id: string; cancelled: boolean }> {
     return this.http.post(`${agentPath(agentId)}/threads/${encodeURIComponent(threadId)}/cancel`);
+  }
+
+  /** Copies the conversation through the chosen reply into a new thread (201). */
+  fork(agentId: string, threadId: string, request: ForkRequest): Promise<ForkedThread> {
+    return this.http.post(`/api/agents/${agentId}/threads/${threadId}/fork`, request);
   }
 
   /** DELETE without throwing — cleanup paths tolerate missing threads. */

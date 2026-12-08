@@ -47,10 +47,12 @@ import { PressableScale } from '@/components/PressableScale';
 import { TypingDots } from '@/components/TypingDots';
 import { mediaPreviewPath } from '@/core/api/attachments';
 import { ChatApi, type HitlDecision } from '@/core/api/chat';
-import { processCountsFromHistory, ThreadsApi } from '@/core/api/threads';
+import { OctopApiError } from '@/core/api/errors';
+import { processCountsFromHistory, ThreadsApi, type ForkRequest } from '@/core/api/threads';
 import type { HistoryMessage, ServerFrame, TurnAttachment } from '@/core/api/types';
 import { isAgentUnavailableCode } from '@/core/agent-runtime';
 import { ChatSocket, type ChatConnectionStatus } from '@/core/chat/chat-socket';
+import { forkRequest } from '@/core/chat/fork';
 import {
   historyRetryDelay,
   hitlFromHistory,
@@ -138,6 +140,8 @@ type MdRules = Record<string, MdRule>;
 interface MessageMenuTarget {
   kind: 'user' | 'assistant';
   text: string;
+  /** The reply's turn id, which a branch is located from. */
+  turnId?: string;
   /** Present only where the reply row offers Regenerate too. */
   onRegenerate?: () => void;
 }
@@ -371,6 +375,10 @@ export default function ThreadScreen() {
   // A menu choice that needs the menu gone first (focus, another sheet).
   const afterMessageMenuRef = useRef<(() => void) | null>(null);
   const [selectSheet, setSelectSheet] = useState({ open: false, text: '' });
+  // Cleared for the screen's life once the server answers that it has no
+  // fork route (an older release).
+  const [forkSupported, setForkSupported] = useState(true);
+  const forkingRef = useRef(false);
   const ensureThreadRef = useRef<(() => Promise<string | null>) | null>(null);
   const reloadHistoryRef = useRef<(() => Promise<void>) | null>(null);
   const nearBottomRef = useRef(true);
@@ -1474,6 +1482,49 @@ export default function ThreadScreen() {
     [strings],
   );
 
+  // The source thread stays as it is; the branch opens on top of it, so Back
+  // returns here. Opening it registers the new thread, which refreshes the
+  // drawer.
+  const forkFrom = useCallback(
+    async (request: ForkRequest) => {
+      const threadId = chatRef.current.threadId;
+      if (!threadId || forkingRef.current) {
+        return;
+      }
+      forkingRef.current = true;
+      try {
+        const created = await new ThreadsApi(httpClientRef.current).fork(
+          agentId,
+          threadId,
+          request,
+        );
+        haptics.notify('success');
+        router.push({
+          pathname: '/chat/[threadId]',
+          params: {
+            threadId: 'open',
+            agent: agentId,
+            thread: created.thread_id,
+            ...(created.title ? { title: created.title } : {}),
+          },
+        });
+      } catch (error) {
+        haptics.notify('error');
+        const unsupported = error instanceof OctopApiError && error.isMissingEndpoint;
+        if (unsupported) {
+          setForkSupported(false);
+        }
+        Alert.alert(
+          strings.chat.forkReply,
+          unsupported ? strings.chat.forkUnsupported : strings.chat.forkFailed,
+        );
+      } finally {
+        forkingRef.current = false;
+      }
+    },
+    [agentId, router, strings],
+  );
+
   // Holds a choice until the menu has left the screen; see `onDismissed`.
   const afterMessageMenu = useCallback((run: () => void) => {
     afterMessageMenuRef.current = run;
@@ -1485,10 +1536,16 @@ export default function ThreadScreen() {
     next?.();
   }, []);
 
-  const messageMenuItems = (target: MessageMenuTarget): ActionSheetItem[] =>
-    messageActions(target.kind, target.text, {
+  const messageMenuItems = (target: MessageMenuTarget): ActionSheetItem[] => {
+    // A paused approval keeps the turn open on the server, so no branch then.
+    const fork =
+      forkSupported && target.turnId !== undefined && chat.threadId !== null && !chat.busy
+        ? forkRequest(chat.turns, target.turnId)
+        : null;
+    return messageActions(target.kind, target.text, {
       busy: chat.streaming || chat.stopRequested,
       canRegenerate: target.onRegenerate !== undefined,
+      canFork: fork !== null,
     }).map(action => {
       switch (action) {
         case 'copy':
@@ -1526,8 +1583,18 @@ export default function ThreadScreen() {
             label: strings.chat.regenerate,
             onPress: () => target.onRegenerate?.(),
           };
+        case 'fork':
+          return {
+            label: strings.chat.forkReply,
+            onPress: () => {
+              if (fork) {
+                void forkFrom(fork);
+              }
+            },
+          };
       }
     });
+  };
 
   const jumpToLatest = () => {
     haptics.impact('light');
@@ -1685,6 +1752,7 @@ export default function ThreadScreen() {
         const prompt = isLast ? promptBefore(chat.turns, index) : null;
         return (
           <AssistantTurnItem
+            id={item.id}
             speaker={speakerName}
             text={item.text}
             streaming={chat.streaming && isLast}
@@ -2039,6 +2107,7 @@ const UserTurnItem = memo(function UserTurnItem({
 });
 
 const AssistantTurnItem = memo(function AssistantTurnItem({
+  id,
   text,
   streaming,
   mdStyles,
@@ -2050,6 +2119,7 @@ const AssistantTurnItem = memo(function AssistantTurnItem({
   speaker,
   onMenu,
 }: {
+  id: string;
   text: string;
   streaming: boolean;
   mdStyles: Record<string, object>;
@@ -2061,7 +2131,7 @@ const AssistantTurnItem = memo(function AssistantTurnItem({
   /** Re-asks the same prompt; only the newest answer offers it. */
   onRegenerate?: () => void;
   speaker: string;
-  /** Long press on a finished reply: Copy, Share and, where allowed, Regenerate. */
+  /** Long press on a finished reply: Copy, Share and, where allowed, Regenerate and Branch. */
   onMenu: (target: MessageMenuTarget) => void;
 }) {
   const { tokens: t } = useTheme();
@@ -2109,7 +2179,7 @@ const AssistantTurnItem = memo(function AssistantTurnItem({
           disabled={!showActions}
           // A tap still puts the keyboard away, as on the rest of the transcript.
           onPress={dismissKeyboard}
-          onLongPress={() => onMenu({ kind: 'assistant', text, onRegenerate })}
+          onLongPress={() => onMenu({ kind: 'assistant', text, turnId: id, onRegenerate })}
           delayLongPress={350}
           testID="chat-reply-body"
         >

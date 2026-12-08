@@ -2,13 +2,15 @@
  * What the long-press menu of a chat message offers. A message with no text
  * (an attachment-only turn) has nothing to copy, select, edit or share.
  */
-export type MessageAction = 'copy' | 'select' | 'edit' | 'share' | 'regenerate';
+export type MessageAction = 'copy' | 'select' | 'edit' | 'share' | 'regenerate' | 'fork';
 
 export interface MessageActionContext {
   /** A turn is streaming or waiting for its stop: the composer is locked. */
   busy: boolean;
   /** The reply is the newest answer and its prompt can be asked again. */
   canRegenerate?: boolean;
+  /** The server can start a new conversation from this reply. */
+  canFork?: boolean;
 }
 
 export function messageActions(
@@ -27,6 +29,9 @@ export function messageActions(
   const actions: MessageAction[] = ['copy', 'select', 'share'];
   if (context.canRegenerate === true && !context.busy) {
     actions.push('regenerate');
+  }
+  if (context.canFork === true && !context.busy) {
+    actions.push('fork');
   }
   return actions;
 }

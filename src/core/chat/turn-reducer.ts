@@ -69,6 +69,10 @@ export type ChatTurn =
       files?: ChatFile[];
       /** Unix ms when the turn was recorded (time separators). */
       at?: number;
+      /** Server message id; only history rows carry one. */
+      messageId?: string;
+      /** A history row that also called tools: a step of its turn, not the answer. */
+      intermediate?: boolean;
     }
   | {
       kind: 'error';
