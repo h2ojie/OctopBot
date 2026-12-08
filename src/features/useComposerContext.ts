@@ -10,7 +10,10 @@ import type { ModelPreferences } from '@/core/composer/model-choice';
 import { useAuth } from '@/features/auth';
 
 /** The expert fields the composer settings read. */
-export type ComposerAgent = Pick<AgentSummary, 'default_model' | 'kind' | 'config'>;
+export type ComposerAgent = Pick<
+  AgentSummary,
+  'default_model' | 'kind' | 'config' | 'knowledge_base_ids'
+>;
 
 interface Loaded {
   key: string;

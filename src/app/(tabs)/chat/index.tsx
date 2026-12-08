@@ -40,6 +40,7 @@ import { useAgentRuntime } from '@/features/useAgentRuntime';
 import { useImageAttachments } from '@/features/useImageAttachments';
 import { useComposerContext } from '@/features/useComposerContext';
 import { useConversationMode } from '@/features/useConversationMode';
+import { useKnowledgeChoice } from '@/features/useKnowledgeChoice';
 import { useModelChoice } from '@/features/useModelChoice';
 import { useI18n } from '@/i18n/I18nProvider';
 import { remoteExpertTag } from '@/utils/remote-expert';
@@ -109,6 +110,7 @@ export default function ChatHomeScreen() {
   // Expert whose empty list we already accepted, so returning to this tab
   // does not blank the screen and ask the server again.
   const settledBlankAgent = useRef<string | null>(null);
+  const knowledgeChoice = useKnowledgeChoice(composerContext, { resetKey: freshKey });
 
   useFocusEffect(
     useCallback(() => {
@@ -379,10 +381,11 @@ export default function ChatHomeScreen() {
     // route params.
     const hasAttachments = attachments !== undefined && attachments.length > 0;
     const composer =
-      modelChoice.choice || conversationMode.mode
+      modelChoice.choice || conversationMode.mode || knowledgeChoice.selected
         ? {
             ...(modelChoice.choice ? { model: modelChoice.choice } : {}),
             ...(conversationMode.mode ? { conversationMode: conversationMode.mode } : {}),
+            ...(knowledgeChoice.selected ? { knowledgeBaseIds: knowledgeChoice.selected } : {}),
           }
         : undefined;
     const handoff =
@@ -569,7 +572,7 @@ export default function ChatHomeScreen() {
                 pendingAttachments={attachmentFlow.pending}
                 onRemovePending={attachmentFlow.remove}
                 onRetryPending={attachmentFlow.retry}
-                options={<ComposerOptionsBar model={modelChoice} mode={conversationMode} />}
+                options={<ComposerOptionsBar model={modelChoice} mode={conversationMode} knowledge={knowledgeScope} />}
               />
             </View>
           )}

@@ -1,4 +1,5 @@
 import { CronApi, KnowledgeApi, PREVIEW_TIMEOUT_MS } from '../knowledge';
+import { OctopApiError } from "../errors";
 import type { HttpClient } from '../http';
 
 function fakeHttp() {
@@ -219,5 +220,51 @@ describe('CronApi request shapes', () => {
       task_type: 'agent',
     });
     expect(calls[0].body).toMatchObject({ task_type: 'agent' });
+  });
+});
+
+describe('KnowledgeApi composer reads', () => {
+  function httpReturning(result: () => Promise<unknown>) {
+    const paths: string[] = [];
+    const http = {
+      get: (path: string) => {
+        paths.push(path);
+        return result();
+      },
+    } as unknown as HttpClient;
+    return { http, paths };
+  }
+
+  it('reads whether knowledge search is usable', async () => {
+    const on = httpReturning(() => Promise.resolve({ feature_enabled: true, usable: true }));
+    await expect(new KnowledgeApi(on.http).usable()).resolves.toBe(true);
+    expect(on.paths).toEqual(['/api/knowledge-bases/capability']);
+    const off = httpReturning(() => Promise.resolve({ feature_enabled: true, usable: false }));
+    await expect(new KnowledgeApi(off.http).usable()).resolves.toBe(false);
+  });
+
+  it('reads the default-on ids and drops malformed entries', async () => {
+    const { http, paths } = httpReturning(() =>
+      Promise.resolve({ knowledge_base_ids: ['kb-a', '', 3, 'kb-b'] }),
+    );
+    await expect(new KnowledgeApi(http).defaultOpenIds()).resolves.toEqual(['kb-a', 'kb-b']);
+    expect(paths).toEqual(['/api/knowledge-bases/default-open']);
+  });
+
+  it('reports older servers as unsupported', async () => {
+    for (const status of [404, 405]) {
+      const { http } = httpReturning(() =>
+        Promise.reject(new OctopApiError(status, 'HTTP_ERROR', 'missing')),
+      );
+      await expect(new KnowledgeApi(http).defaultOpenIds()).resolves.toBeNull();
+      await expect(new KnowledgeApi(http).usable()).resolves.toBe(false);
+    }
+  });
+
+  it('rethrows other failures', async () => {
+    const { http } = httpReturning(() =>
+      Promise.reject(new OctopApiError(0, 'NETWORK_ERROR', 'offline')),
+    );
+    await expect(new KnowledgeApi(http).defaultOpenIds()).rejects.toBeInstanceOf(OctopApiError);
   });
 });

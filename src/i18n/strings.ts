@@ -884,6 +884,14 @@ const zh = {
     planExecute: '按计划执行',
     planKeepEditing: '继续改计划',
     planExecuteUtterance: (path: string) => `请按 ${path} 执行`,
+    knowledgeTitle: '知识库',
+    knowledgeHint: '专家回答时可以检索这里选中的知识库。',
+    knowledgeChip: '知识库',
+    knowledgeChipCount: (count: number) => `${count} 个知识库`,
+    knowledgeChipLabel: (value: string | null) => (value ? `知识库：${value}` : '知识库：未选择'),
+    knowledgeDefaultOn: '默认开启',
+    knowledgeSearch: '搜索知识库',
+    knowledgeEmpty: '没有匹配的知识库',
   },
   code: {
     plain: '代码',
@@ -1845,6 +1853,16 @@ const en: Dict = {
     planExecute: 'Execute plan',
     planKeepEditing: 'Keep editing',
     planExecuteUtterance: (path: string) => `Execute ${path}`,
+    knowledgeTitle: 'Knowledge bases',
+    knowledgeHint: 'The expert can search the knowledge bases you select here.',
+    knowledgeChip: 'Knowledge',
+    knowledgeChipCount: (count: number) =>
+      count === 1 ? '1 knowledge base' : `${count} knowledge bases`,
+    knowledgeChipLabel: (value: string | null) =>
+      value ? `Knowledge bases: ${value}` : 'Knowledge bases: none selected',
+    knowledgeDefaultOn: 'Default on',
+    knowledgeSearch: 'Search knowledge bases',
+    knowledgeEmpty: 'No matching knowledge bases',
   },
   code: {
     plain: 'Code',

@@ -140,6 +140,7 @@ import { useTransitionGate, type TransitionAwareNavigation } from '@/features/us
 import { ComposerOptionsBar } from '@/features/ComposerOptionsBar';
 import { useComposerContext } from '@/features/useComposerContext';
 import { useConversationMode } from '@/features/useConversationMode';
+import { useKnowledgeChoice } from '@/features/useKnowledgeChoice';
 import { useModelChoice } from '@/features/useModelChoice';
 import { useI18n } from '@/i18n/I18nProvider';
 import { ActionSheet, type ActionSheetItem } from '@/platform/action-sheet';
@@ -445,11 +446,23 @@ export default function ThreadScreen() {
     existing: existingThreadId !== null,
     sticky: historyMode,
   });
+  const knowledgeChoice = useKnowledgeChoice(composerContext, {
+    seed: handoff?.composer?.knowledgeBaseIds ?? null,
+    existing: existingThreadId !== null,
+  });
   // Read at send time by the socket effect's closures, which outlive renders.
-  const turnOptionsRef = useRef({ ...modelChoice.turnFields, ...conversationMode.turnFields });
+  const turnOptionsRef = useRef({
+    ...modelChoice.turnFields,
+    ...conversationMode.turnFields,
+    ...knowledgeChoice.turnFields,
+  });
   useEffect(() => {
-    turnOptionsRef.current = { ...modelChoice.turnFields, ...conversationMode.turnFields };
-  }, [modelChoice.turnFields, conversationMode.turnFields]);
+    turnOptionsRef.current = {
+      ...modelChoice.turnFields,
+      ...conversationMode.turnFields,
+      ...knowledgeChoice.turnFields,
+    };
+  }, [modelChoice.turnFields, conversationMode.turnFields, knowledgeChoice.turnFields]);
   const composerInputRef = useRef<ComponentRef<typeof TextInput>>(null);
   const scrollRef = useRef<FlatList<ChatTurn>>(null);
   const composerRef = useRef<ChatInputHandle>(null);
@@ -2306,7 +2319,7 @@ export default function ThreadScreen() {
               }
               // Voice conversation needs the server to speak the replies too.
               onVoiceMode={readAloud.available ? () => setVoiceMode(true) : undefined}
-              options={<ComposerOptionsBar model={modelChoice} mode={conversationMode} />}
+              options={<ComposerOptionsBar model={modelChoice} mode={conversationMode} knowledge={knowledgeScope} />}
             />
           </View>
         </KeyboardInsetView>

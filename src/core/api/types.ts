@@ -118,6 +118,8 @@ export interface AgentSummary {
   bridge_disconnected?: boolean;
   /** Public expert config; `conversation_mode` is its default Ask / Plan / Craft. */
   config?: Record<string, unknown> | null;
+  /** Knowledge bases the expert turns on for new conversations. */
+  knowledge_base_ids?: string[];
 }
 
 export interface AgentStatus {
@@ -518,6 +520,8 @@ export interface KnowledgeBase {
   knowledge_base_id: string;
   name: string;
   description: string | null;
+  /** The owner's "include in my chats by default" flag. */
+  default_open?: boolean;
   shared: boolean;
   /** Numeric user id of the owner; only the owner (or an admin) may write. */
   owner_user_id?: number | string;

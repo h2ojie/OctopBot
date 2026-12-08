@@ -1,0 +1,46 @@
+# Composer knowledge picker: open the sheet on the chat home, toggle the
+# first listed base, send, and the new conversation keeps the chip. Needs a
+# server with knowledge search set up and at least one visible knowledge
+# base (the chip is hidden otherwise).
+appId: com.tencent.octopbot
+---
+- launchApp
+- extendedWaitUntil:
+    visible:
+      id: 'composer-input'
+    timeout: 180000
+- extendedWaitUntil:
+    visible:
+      id: 'composer-option-knowledge'
+    timeout: 30000
+- tapOn:
+    id: 'composer-option-knowledge'
+- extendedWaitUntil:
+    visible:
+      id: 'knowledge-sheet'
+    timeout: 10000
+# Several bases can be on at once: a tap toggles and the sheet stays open.
+- tapOn:
+    id: 'knowledge-option-.*'
+    index: 0
+- assertVisible:
+    id: 'knowledge-sheet'
+- tapOn:
+    id: 'knowledge-sheet-done'
+- extendedWaitUntil:
+    notVisible:
+      id: 'knowledge-sheet'
+    timeout: 10000
+- tapOn:
+    id: 'composer-input'
+- inputText: 'knowledge picker check'
+- tapOn:
+    id: 'composer-send'
+- extendedWaitUntil:
+    visible:
+      id: 'composer-option-knowledge'
+    timeout: 60000
+- extendedWaitUntil:
+    visible:
+      id: 'composer-voice'
+    timeout: 120000

@@ -1,3 +1,4 @@
+import { isMissingEndpoint } from './errors';
 import type { HttpClient } from './http';
 import { agentPath } from './paths';
 import type {
@@ -25,6 +26,46 @@ export class KnowledgeApi {
   /** One visible base (owner fields decide whether the caller may write). */
   base(kbId: string): Promise<KnowledgeBase> {
     return this.http.get(`/api/knowledge-bases/${kbId}`);
+
+  /**
+   * Whether chat turns can search knowledge bases right now (the feature is
+   * on and its embedding model is ready). False on servers without the
+   * endpoint.
+   */
+  async usable(): Promise<boolean> {
+    try {
+      const body = await this.http.get<unknown>('/api/knowledge-bases/capability');
+      return (
+        typeof body === 'object' && body !== null && (body as { usable?: unknown }).usable === true
+      );
+    } catch (error) {
+      if (isMissingEndpoint(error)) {
+        return false;
+      }
+      throw error;
+    }
+  }
+
+  /**
+   * The signed-in user's own bases marked "default on", which every new turn
+   * includes unless the composer says otherwise. `null` on servers without
+   * per-turn knowledge selection (no `/default-open`).
+   */
+  async defaultOpenIds(): Promise<string[] | null> {
+    let body: unknown;
+    try {
+      body = await this.http.get<unknown>('/api/knowledge-bases/default-open');
+    } catch (error) {
+      if (isMissingEndpoint(error)) {
+        return null;
+      }
+      throw error;
+    }
+    const ids = (body as { knowledge_base_ids?: unknown } | null)?.knowledge_base_ids;
+    if (!Array.isArray(ids)) {
+      return null;
+    }
+    return ids.filter((id): id is string => typeof id === 'string' && id.length > 0);
   }
 
   /** Tree children under a prefix; empty prefix lists the roots. */

@@ -5,6 +5,7 @@ import type { ModelChoice } from '@/core/composer/model-choice';
 export interface ComposerHandoff {
   model?: ModelChoice;
   conversationMode?: ConversationMode;
+  knowledgeBaseIds?: string[];
 }
 
 /** First message composed on the chat home, carried into the thread screen. */
