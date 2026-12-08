@@ -128,6 +128,7 @@ import { useImageAttachments } from '@/features/useImageAttachments';
 import { useThreadShare } from '@/features/useThreadShare';
 import { useToolLabel } from '@/features/tool-labels';
 import { stopReadAloud, useReadAloud, type ReadAloudPhase } from '@/features/read-aloud';
+import { VoiceModeScreen } from '@/features/VoiceModeScreen';
 import { useTransitionGate, type TransitionAwareNavigation } from '@/features/use-transition-gate';
 import { useI18n } from '@/i18n/I18nProvider';
 import { ActionSheet, type ActionSheetItem } from '@/platform/action-sheet';
@@ -243,6 +244,7 @@ export default function ThreadScreen() {
   const { clearLiveUnread, notifyReply, askPermissionInContext } = useNotifications();
   const deviceTools = useDeviceTools();
   const readAloud = useReadAloud();
+  const [voiceMode, setVoiceMode] = useState(false);
   const router = useRouter();
   const { baseUrl, token, httpClient, user, dropSession, sessionGeneration } = useAuth();
   // Route params: `threadId` is a path segment (`new` / `open` / forged deep
@@ -2045,6 +2047,13 @@ export default function ThreadScreen() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [connection, connectionIssue]);
 
+  // The connection can take a new turn (a blip still rides out in `send`).
+  const sendable =
+    connection === 'open' ||
+    connection === 'connecting' ||
+    connection === 'reconnecting' ||
+    connection === 'idle';
+
   const speakerName =
     drawerGroups.find(group => group.agentId === agentId)?.name ?? strings.chat.speakerAssistant;
 
@@ -2172,6 +2181,19 @@ export default function ThreadScreen() {
               </Animated.View>
             ) : null}
           </View>
+          {voiceMode ? (
+            <VoiceModeScreen
+              title={params.title ?? internalPrompt ?? strings.chat.agentName}
+              turns={chat.turns}
+              busy={chat.busy}
+              waitingOnUser={chat.hitl !== null}
+              canSend={sendable}
+              onSend={text => send(text)}
+              onStopReply={stop}
+              onClose={() => setVoiceMode(false)}
+            />
+          ) : null}
+          <View style={styles.inputWrap}>
           <View style={[styles.inputWrap, gutters]}>
             <AgentRuntimeBanner
               agentName={params.title ?? strings.chat.agentName}
@@ -2208,6 +2230,8 @@ export default function ThreadScreen() {
                   connection === 'reconnecting' ||
                   connection === 'idle')
               }
+              // Voice conversation needs the server to speak the replies too.
+              onVoiceMode={readAloud.available ? () => setVoiceMode(true) : undefined}
             />
           </View>
         </KeyboardInsetView>

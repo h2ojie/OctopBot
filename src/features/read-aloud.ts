@@ -199,10 +199,14 @@ async function read(
   }
 }
 
-/** Read-aloud state and toggle for the reply list of a thread. */
-export function useReadAloud() {
+/**
+ * Read-aloud state and controls. Failures surface as an alert unless
+ * `onError` takes the localized message (voice mode shows it inline).
+ */
+export function useReadAloud(options: { onError?: (message: string) => void } = {}) {
   const { httpClient } = useAuth();
   const { t: strings } = useI18n();
+  const { onError } = options;
 
   useEffect(() => {
     probe(httpClient);
@@ -211,6 +215,26 @@ export function useReadAloud() {
   const route = useSyncExternalStore(subscribe, () => routes.get(httpClient));
   const current = useSyncExternalStore(subscribe, () => playback);
 
+  /** Starts reading `markdown` (stopping anything else); no-op without TTS. */
+  const speak = useCallback(
+    (id: string, markdown: string) => {
+      if (!route) {
+        return;
+      }
+      void read(id, markdown, httpClient, route, reason => {
+        const message =
+          reason === 'unavailable' ? strings.readAloud.unavailable : strings.readAloud.failed;
+        if (onError) {
+          onError(message);
+        } else {
+          Alert.alert(strings.readAloud.errorTitle, message);
+        }
+      });
+    },
+    [httpClient, onError, route, strings.readAloud],
+  );
+
+  /** The reply's speaker button: reads it, or stops it when it is the one playing. */
   const toggle = useCallback(
     (id: string, markdown: string) => {
       haptics.selection();
@@ -218,17 +242,9 @@ export function useReadAloud() {
         stopReadAloud();
         return;
       }
-      if (!route) {
-        return;
-      }
-      void read(id, markdown, httpClient, route, reason => {
-        Alert.alert(
-          strings.readAloud.errorTitle,
-          reason === 'unavailable' ? strings.readAloud.unavailable : strings.readAloud.failed,
-        );
-      });
+      speak(id, markdown);
     },
-    [httpClient, route, strings.readAloud],
+    [speak],
   );
 
   return {
@@ -236,6 +252,7 @@ export function useReadAloud() {
     available: route != null && isAudioPlayerAvailable(),
     activeId: current.id,
     phase: current.phase,
+    speak,
     toggle,
   };
 }
