@@ -7,7 +7,14 @@ import {
   View,
   useWindowDimensions,
 } from 'react-native';
-import { useEffect, useRef, useState } from 'react';
+import {
+  useEffect,
+  useImperativeHandle,
+  useRef,
+  useState,
+  type ComponentRef,
+  type Ref,
+} from 'react';
 import Animated, { FadeIn, useReducedMotion } from 'react-native-reanimated';
 import { Svg, Path, Rect } from 'react-native-svg';
 import { File, RotateCw, X } from 'lucide-react-native';
@@ -68,6 +75,16 @@ interface ChatInputProps {
    */
   restoreToken?: number;
   restoreText?: string;
+  /** Lets the screen put text back into the field (edit and resend). */
+  ref?: Ref<ChatInputHandle>;
+}
+
+export interface ChatInputHandle {
+  /** The field's current, unsent text. */
+  draft: () => string;
+  /** Replaces the draft with `text` and focuses the field. It does not ask:
+   * a caller that may overwrite the user's own words checks `draft` first. */
+  fill: (text: string) => void;
 }
 
 // Module scope: layout-animation builders are not rebuilt per render. Only
@@ -105,6 +122,7 @@ export function ChatInput({
   draftKey,
   restoreToken = 0,
   restoreText = '',
+  ref,
 }: ChatInputProps) {
   const t = useTokens();
   const { t: strings } = useI18n();
@@ -162,6 +180,20 @@ export function ChatInput({
     }
     baseBeforeVoice.current = restoreText;
   }, [restoreToken, restoreText]);
+  const inputRef = useRef<ComponentRef<typeof TextInput>>(null);
+
+  useImperativeHandle(
+    ref,
+    () => ({
+      draft: () => text,
+      fill: next => {
+        setText(next);
+        baseBeforeVoice.current = next;
+        inputRef.current?.focus();
+      },
+    }),
+    [text],
+  );
   const pending = pendingAttachments ?? [];
   const hasPending = pending.length > 0;
   const uploading = pending.some(item => item.status === 'uploading');
@@ -386,6 +418,7 @@ export function ChatInput({
           ]}
         >
           <TextInput
+            ref={inputRef}
             style={[styles.input, { color: t.textBody, maxHeight: inputMaxHeight }]}
             // Android reserves extra font padding above and below the line, so
             // the box measured for one line is taller than the line itself and

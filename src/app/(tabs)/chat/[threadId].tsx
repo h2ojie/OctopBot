@@ -15,6 +15,7 @@ import {
   FlatList,
   NativeScrollEvent,
   NativeSyntheticEvent,
+  Pressable,
   StyleSheet,
   Text,
   TextInput,
@@ -29,15 +30,16 @@ import Animated, {
   FadeOutDown,
   useReducedMotion,
 } from 'react-native-reanimated';
-import { ArrowUp, Check, ChevronDown, Copy, RefreshCw } from 'lucide-react-native';
+import { ArrowUp, Check, ChevronDown, Copy, RefreshCw, Share } from 'lucide-react-native';
 import Markdown, { MarkdownIt } from 'react-native-markdown-display';
 
 import { ScreenHeader, TOP_EDGES } from '@/platform/screen-header';
 import { useTabBarFootprint } from '@/platform/tab-bar';
-import { ChatInput } from '@/components/ChatInput';
+import { ChatInput, type ChatInputHandle } from '@/components/ChatInput';
 import { AgentRuntimeBanner } from '@/components/AgentRuntimeBanner';
 import { ChatSkeleton, EmptyState } from '@/components/ListStates';
 import { ProcessCard, SpeakerLabel, UserBubble, type BubbleImage } from '@/components/ChatPieces';
+import { SelectTextSheet } from '@/components/SelectTextSheet';
 import { CodeFence, InlineCode } from '@/components/MarkdownCode';
 import { MarkdownTable } from '@/components/MarkdownTable';
 import { IconButton } from '@/components/IconButton';
@@ -56,6 +58,7 @@ import {
   type HistorySnapshot,
 } from '@/core/chat/history-load';
 import { emptyProcessCounts } from '@/core/chat/process-counts';
+import { markdownPlainText } from '@/core/chat/plain-text';
 import { createReplyHapticTracker, type ReplyHaptic } from '@/core/chat/reply-haptics';
 import { chatTextScale } from '@/core/chat-preferences';
 import { approvalForThread } from '@/core/device-approval-queue';
@@ -90,11 +93,14 @@ import { takeChatHandoff } from '@/features/chat-handoff';
 import { useImageAttachments } from '@/features/useImageAttachments';
 import { useTransitionGate, type TransitionAwareNavigation } from '@/features/use-transition-gate';
 import { useI18n } from '@/i18n/I18nProvider';
+import { ActionSheet, type ActionSheetItem } from '@/platform/action-sheet';
 import { copyText } from '@/platform/clipboard';
 import { announce } from '@/platform/announce';
 import { haptics } from '@/platform/haptics';
-import { KeyboardInsetView } from '@/platform/keyboard';
+import { KeyboardInsetView, dismissKeyboard } from '@/platform/keyboard';
 import { confirmOpenAppActionUrl, confirmOpenHttpUrl } from '@/platform/linking';
+import { PRESSABLE_PLATFORM_PROPS } from '@/platform/pressable-props';
+import { shareText } from '@/platform/share';
 import {
   EASE_OUT,
   continuousCorners,
@@ -106,6 +112,8 @@ import {
   useReadableGutters,
   useTheme,
 } from '@/theme';
+import { editReplacesDraft, messageActions } from '@/utils/message-actions';
+import { replyPreview } from '@/utils/reply-preview';
 import { balanceStreamingMarkdown } from '@/utils/streaming-markdown';
 import { timeSeparators } from '@/utils/time-separators';
 
@@ -125,6 +133,14 @@ type MdRule = (
 ) => ReactNode;
 
 type MdRules = Record<string, MdRule>;
+
+/** The message a long press opened the menu for. */
+interface MessageMenuTarget {
+  kind: 'user' | 'assistant';
+  text: string;
+  /** Present only where the reply row offers Regenerate too. */
+  onRegenerate?: () => void;
+}
 
 /** Stop waits this long for a terminal frame before surfacing an error. */
 const STOP_TIMEOUT_MS = 45_000;
@@ -350,6 +366,11 @@ export default function ThreadScreen() {
   const socketRef = useRef<ChatSocket | null>(null);
   const threadRef = useRef<string | null>(null);
   const scrollRef = useRef<FlatList<ChatTurn>>(null);
+  const composerRef = useRef<ChatInputHandle>(null);
+  const [messageMenu, setMessageMenu] = useState<MessageMenuTarget | null>(null);
+  // A menu choice that needs the menu gone first (focus, another sheet).
+  const afterMessageMenuRef = useRef<(() => void) | null>(null);
+  const [selectSheet, setSelectSheet] = useState({ open: false, text: '' });
   const ensureThreadRef = useRef<(() => Promise<string | null>) | null>(null);
   const reloadHistoryRef = useRef<(() => Promise<void>) | null>(null);
   const nearBottomRef = useRef(true);
@@ -485,13 +506,9 @@ export default function ThreadScreen() {
         />
       ),
       code_block: (node: MdNode) => <CodeFence key={node.key} code={String(node.content ?? '')} />,
-      // Prose is selectable so a finished answer can be quoted piecemeal; the
-      // default rule renders a plain Text, which swallows long presses.
-      text: (node: MdNode, _children, _parent, styles, inheritedStyles = {}) => (
-        <Text key={node.key} selectable style={[inheritedStyles, styles.text]}>
-          {node.content}
-        </Text>
-      ),
+      // Prose keeps the library's plain Text: the long press belongs to the
+      // reply's menu, whose Select Text opens the reply in a sheet where any
+      // part can be selected.
       table: (node, children, _parent, styles) => (
         <MarkdownTable key={node.key} style={styles._VIEW_SAFE_table}>
           {children}
@@ -1425,6 +1442,92 @@ export default function ThreadScreen() {
     haptics.selection();
     void loadOlder();
   };
+  const openMessageMenu = useCallback((target: MessageMenuTarget) => {
+    haptics.impact('medium');
+    setMessageMenu(target);
+  }, []);
+
+  // Only the composer is refilled: the server keeps the thread as it is, and
+  // the edited text goes out as a new turn. Attachments of the original
+  // message are not put back — the text is what gets edited, and files are
+  // added again with "+". Runs once the menu is off screen, so the focus (and
+  // the keyboard) land on the composer rather than on the closing sheet.
+  const editInComposer = useCallback(
+    (text: string) => {
+      const composer = composerRef.current;
+      if (!composer) {
+        return;
+      }
+      if (!editReplacesDraft(composer.draft(), text)) {
+        composer.fill(text);
+        return;
+      }
+      Alert.alert(strings.chat.replaceDraftTitle, strings.chat.replaceDraftMessage, [
+        { text: strings.common.cancel, style: 'cancel' },
+        {
+          text: strings.chat.replaceDraft,
+          style: 'destructive',
+          onPress: () => composerRef.current?.fill(text),
+        },
+      ]);
+    },
+    [strings],
+  );
+
+  // Holds a choice until the menu has left the screen; see `onDismissed`.
+  const afterMessageMenu = useCallback((run: () => void) => {
+    afterMessageMenuRef.current = run;
+  }, []);
+
+  const onMessageMenuDismissed = useCallback(() => {
+    const next = afterMessageMenuRef.current;
+    afterMessageMenuRef.current = null;
+    next?.();
+  }, []);
+
+  const messageMenuItems = (target: MessageMenuTarget): ActionSheetItem[] =>
+    messageActions(target.kind, target.text, {
+      busy: chat.streaming || chat.stopRequested,
+      canRegenerate: target.onRegenerate !== undefined,
+    }).map(action => {
+      switch (action) {
+        case 'copy':
+          return {
+            label: strings.chat.copyMessage,
+            onPress: () => {
+              void copyText(target.text);
+            },
+          };
+        case 'select':
+          return {
+            label: strings.chat.selectText,
+            onPress: () => {
+              const text =
+                target.kind === 'assistant' ? markdownPlainText(target.text) : target.text;
+              afterMessageMenu(() => setSelectSheet({ open: true, text }));
+            },
+          };
+        case 'edit':
+          return {
+            label: strings.chat.editMessage,
+            onPress: () => {
+              afterMessageMenu(() => editInComposer(target.text));
+            },
+          };
+        case 'share':
+          return {
+            label: strings.chat.shareReply,
+            onPress: () => {
+              void shareText(target.text);
+            },
+          };
+        case 'regenerate':
+          return {
+            label: strings.chat.regenerate,
+            onPress: () => target.onRegenerate?.(),
+          };
+      }
+    });
 
   const jumpToLatest = () => {
     haptics.impact('light');
@@ -1524,6 +1627,8 @@ export default function ThreadScreen() {
             token={token}
             textScale={textScale}
             speakerLabel={strings.chat.speakerYou}
+            onMenu={openMessageMenu}
+            menuHint={strings.a11y.messageActions}
           />
         );
       case 'error': {
@@ -1589,6 +1694,7 @@ export default function ThreadScreen() {
             process={item.process}
             onProcessToggle={onProcessToggle}
             onRegenerate={prompt ? () => retrySend(prompt.text, prompt.attachments) : undefined}
+            onMenu={openMessageMenu}
           />
         );
       }
@@ -1762,6 +1868,7 @@ export default function ThreadScreen() {
               onStart={() => void runtime.start()}
             />
             <ChatInput
+              ref={composerRef}
               onSend={sendWithAttachments}
               onPickImages={attachmentFlow.pick}
               pendingAttachments={attachmentFlow.pending}
@@ -1784,6 +1891,22 @@ export default function ThreadScreen() {
           </View>
         </KeyboardInsetView>
       </SafeAreaView>
+      <ActionSheet
+        visible={messageMenu !== null}
+        title={messageMenu ? replyPreview(messageMenu.text, 80) : ''}
+        items={messageMenu ? messageMenuItems(messageMenu) : []}
+        cancelLabel={strings.common.cancel}
+        dismissLabel={strings.a11y.closeSheet}
+        onClose={() => setMessageMenu(null)}
+        onDismissed={onMessageMenuDismissed}
+        testID="message-actions"
+      />
+      <SelectTextSheet
+        visible={selectSheet.open}
+        text={selectSheet.text}
+        onClose={() => setSelectSheet(sheet => ({ ...sheet, open: false }))}
+        onDismissed={() => setSelectSheet({ open: false, text: '' })}
+      />
     </View>
   );
 }
@@ -1862,6 +1985,8 @@ const UserTurnItem = memo(function UserTurnItem({
   token,
   textScale = 1,
   speakerLabel,
+  onMenu,
+  menuHint,
 }: {
   text: string;
   attachments?: TurnAttachment[];
@@ -1870,6 +1995,8 @@ const UserTurnItem = memo(function UserTurnItem({
   token: string | null;
   textScale?: number;
   speakerLabel?: string;
+  onMenu: (target: MessageMenuTarget) => void;
+  menuHint: string;
 }) {
   const images: BubbleImage[] = [];
   const names: string[] = [];
@@ -1905,6 +2032,8 @@ const UserTurnItem = memo(function UserTurnItem({
       attachmentNames={names.length > 0 ? names : undefined}
       textScale={textScale}
       speakerLabel={speakerLabel}
+      onLongPress={text.trim() ? () => onMenu({ kind: 'user', text }) : undefined}
+      longPressHint={menuHint}
     />
   );
 });
@@ -1919,6 +2048,7 @@ const AssistantTurnItem = memo(function AssistantTurnItem({
   onProcessToggle,
   onRegenerate,
   speaker,
+  onMenu,
 }: {
   text: string;
   streaming: boolean;
@@ -1931,6 +2061,8 @@ const AssistantTurnItem = memo(function AssistantTurnItem({
   /** Re-asks the same prompt; only the newest answer offers it. */
   onRegenerate?: () => void;
   speaker: string;
+  /** Long press on a finished reply: Copy, Share and, where allowed, Regenerate. */
+  onMenu: (target: MessageMenuTarget) => void;
 }) {
   const { tokens: t } = useTheme();
   const { t: strings } = useI18n();
@@ -1968,10 +2100,23 @@ const AssistantTurnItem = memo(function AssistantTurnItem({
           onToggle={onProcessToggle}
         />
       ) : null}
-      {text ? (
-        <Markdown style={mdStyles} rules={mdRules} onLinkPress={onLinkPress} markdownit={mdParser}>
-          {streaming ? `${balanceStreamingMarkdown(text)} ▍` : text}
-        </Markdown>
+      {/* Not an accessibility element itself: links inside stay reachable, and
+          the row below carries the same actions for screen readers. */}
+      {text || streaming ? (
+        <Pressable
+          {...PRESSABLE_PLATFORM_PROPS}
+          accessible={false}
+          disabled={!showActions}
+          // A tap still puts the keyboard away, as on the rest of the transcript.
+          onPress={dismissKeyboard}
+          onLongPress={() => onMenu({ kind: 'assistant', text, onRegenerate })}
+          delayLongPress={350}
+          testID="chat-reply-body"
+        >
+          <Markdown style={mdStyles} rules={mdRules} onLinkPress={onLinkPress} markdownit={mdParser}>
+            {streaming ? `${balanceStreamingMarkdown(text)} ▍` : text}
+          </Markdown>
+        </Pressable>
       ) : null}
       {showActions ? (
         <View style={styles.replyActions}>
@@ -1986,6 +2131,17 @@ const AssistantTurnItem = memo(function AssistantTurnItem({
             ) : (
               <Copy size={19} color={t.textTertiary} />
             )}
+          </IconButton>
+          <IconButton
+            label={strings.chat.shareReply}
+            testID="reply-share"
+            size={36}
+            onPress={() => {
+              haptics.selection();
+              void shareText(text);
+            }}
+          >
+            <Share size={19} color={t.textTertiary} />
           </IconButton>
           {onRegenerate ? (
             <IconButton

@@ -37,8 +37,8 @@ _Preview images are design frames; real-app screenshots land as the UI passes fi
 
 ## 🧭 Roadmap
 
-- ✅ Shipped: streaming chat, expert roster, thread history, cron automation, bilingual UI, theming
-- 🔨 In progress: message actions (copy / regenerate), knowledge-base browsing, Release builds
+- ✅ Shipped: streaming chat, expert roster, thread history, cron automation, message actions (copy / select text / share / regenerate / edit and resend), bilingual UI, theming
+- 🔨 In progress: knowledge-base browsing, Release builds
 - 🔜 Planned: push notifications (proactive care), expert hub install, HarmonyOS via [expo-harmony](https://github.com/renbaoshuo/expo-harmony) on the same JS codebase
 
 ## 🚀 Quick start

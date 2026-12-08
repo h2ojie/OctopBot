@@ -13,7 +13,15 @@ export type { ActionSheetItem, ActionSheetProps };
  * so the app draws none of it. Presentation is imperative, so one sheet is
  * shown per `visible` edge and the component itself renders nothing.
  */
-export function ActionSheet({ visible, title, message, items, cancelLabel, onClose }: ActionSheetProps) {
+export function ActionSheet({
+  visible,
+  title,
+  message,
+  items,
+  cancelLabel,
+  onClose,
+  onDismissed,
+}: ActionSheetProps) {
   const presenting = useRef(false);
 
   useEffect(() => {
@@ -43,9 +51,10 @@ export function ActionSheet({ visible, title, message, items, cancelLabel, onClo
         // and run the action on the state it leaves behind.
         onClose();
         ordered[index]?.onPress();
+        onDismissed?.();
       },
     );
-  }, [cancelLabel, items, message, onClose, title, visible]);
+  }, [cancelLabel, items, message, onClose, onDismissed, title, visible]);
 
   return null;
 }

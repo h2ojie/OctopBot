@@ -24,6 +24,12 @@ export interface ActionSheetProps {
   cancelLabel: string;
   dismissLabel: string;
   onClose: () => void;
+  /**
+   * Fired once the sheet is off screen, after a chosen action has run. Work
+   * that needs the window back — focusing a field, presenting another sheet —
+   * belongs here rather than in the action itself.
+   */
+  onDismissed?: () => void;
   testID?: string;
 }
 
@@ -44,6 +50,7 @@ export function ActionSheet({
   cancelLabel,
   dismissLabel,
   onClose,
+  onDismissed,
   testID,
 }: ActionSheetProps) {
   const t = useTokens();
@@ -65,6 +72,16 @@ export function ActionSheet({
     <BottomSheet
       visible={visible}
       onClose={onClose}
+      // One frame later than the sheet's own signal: the chosen action was
+      // queued on an earlier frame in `choose`, so it has run, and the
+      // sheet's Modal (its own window on Android) has been unmounted.
+      onDismissed={
+        onDismissed
+          ? () => {
+              requestAnimationFrame(() => onDismissed());
+            }
+          : undefined
+      }
       dismissLabel={dismissLabel}
       grabber={false}
       testID={testID}

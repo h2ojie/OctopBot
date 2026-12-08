@@ -1,0 +1,85 @@
+# Message actions: the reply row (copy / share), the long-press menus on a
+# reply (Copy, Select Text, Share, Regenerate) and on the user's message
+# (Copy, Select Text, Edit), the Select Text sheet, and edit-and-resend
+# refilling the composer.
+# Android baseline (com.tencent.octopbot); the drawn action sheet carries the
+# ids — iOS presents the system sheet. Seed a session first when needed:
+# octopbot://dev-session?url=…&token=…
+# Locale-agnostic: actions are matched by id, not by zh/en labels.
+appId: com.tencent.octopbot
+---
+- launchApp
+- extendedWaitUntil:
+    visible:
+      id: 'composer-input'
+    timeout: 180000
+- tapOn:
+    id: 'composer-input'
+- inputText: 'ping from maestro'
+- tapOn:
+    id: 'composer-send'
+- extendedWaitUntil:
+    visible:
+      id: 'composer-voice'
+    timeout: 120000
+- extendedWaitUntil:
+    visible:
+      id: 'reply-copy'
+    timeout: 30000
+- assertVisible:
+    id: 'reply-share'
+- tapOn:
+    id: 'reply-copy'
+# Reply menu: Copy, Select Text, Share and Regenerate (the newest answer),
+# Cancel below.
+- longPressOn:
+    id: 'chat-reply-body'
+- extendedWaitUntil:
+    visible:
+      id: 'message-actions'
+    timeout: 8000
+- assertVisible:
+    id: 'message-actions-0'
+- assertVisible:
+    id: 'message-actions-2'
+- assertVisible:
+    id: 'message-actions-3'
+- tapOn:
+    id: 'message-actions-cancel'
+- assertNotVisible:
+    id: 'message-actions'
+# Select Text opens the reply in a read-only sheet; Back closes it.
+- longPressOn:
+    id: 'chat-reply-body'
+- extendedWaitUntil:
+    visible:
+      id: 'message-actions'
+    timeout: 8000
+- tapOn:
+    id: 'message-actions-1'
+- extendedWaitUntil:
+    visible:
+      id: 'select-text-body'
+    timeout: 8000
+- pressKey: back
+- assertNotVisible:
+    id: 'select-text-sheet'
+# User message menu: Copy, Select Text, then Edit puts the text back in the
+# empty composer (a different unsent draft would be confirmed first).
+- longPressOn:
+    id: 'chat-user-bubble'
+- extendedWaitUntil:
+    visible:
+      id: 'message-actions'
+    timeout: 8000
+- assertVisible:
+    id: 'message-actions-1'
+- tapOn:
+    id: 'message-actions-2'
+- extendedWaitUntil:
+    visible:
+      id: 'composer-input'
+      text: 'ping from maestro'
+    timeout: 8000
+- assertVisible:
+    id: 'composer-send'

@@ -122,4 +122,13 @@ export function KeyboardInsetView({
   return <Animated.View style={[style, insetStyle]}>{children}</Animated.View>;
 }
 
+/**
+ * Puts the keyboard away. For pressables inside a transcript that has
+ * `keyboardShouldPersistTaps="handled"`: claiming the touch keeps the scroll
+ * view from doing it, so a tap there dismisses explicitly.
+ */
+export function dismissKeyboard(): void {
+  void KeyboardController.dismiss();
+}
+
 export { KeyboardAwareScrollView, useKeyboardState };
