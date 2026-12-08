@@ -1,0 +1,103 @@
+# Routine run history: create a daily routine on the E2E expert, open its
+# detail, run it now and wait for the run to appear in Run history, open
+# the run's conversation, then come back and delete the routine.
+# Requires the E2E expert (KMC325) with no jobs, and a server that has the
+# cron runs endpoint (older servers hide the section and this flow fails
+# at the run-history wait). Self-cleaning (shared teardown).
+appId: com.tencent.octopbot
+onFlowComplete:
+  - runFlow:
+      file: subflows/cleanup-briefings.yaml
+onFlowError:
+  - runFlow:
+      file: subflows/cleanup-briefings.yaml
+---
+- launchApp
+- runFlow:
+    file: subflows/home-resume.yaml
+- tapOn:
+    id: 'tab-automation'
+- extendedWaitUntil:
+    visible:
+      id: 'header-compose'
+    timeout: 30000
+- tapOn:
+    id: 'header-compose'
+- extendedWaitUntil:
+    visible:
+      id: 'routine-builder'
+    timeout: 15000
+- tapOn:
+    id: 'routine-expert-KMC325'
+- tapOn:
+    id: 'routine-prompt'
+- inputText: 'E2E run history'
+- hideKeyboard
+- tapOn:
+    id: 'routine-schedule-daily'
+- tapOn:
+    id: 'routine-create'
+- assertNotVisible:
+    id: 'routine-builder'
+- extendedWaitUntil:
+    visible: 'E2E run history'
+    timeout: 30000
+
+# Detail: a fresh routine has no runs yet.
+- tapOn: 'E2E run history'
+- extendedWaitUntil:
+    visible:
+      id: 'cron-detail-run-now'
+    timeout: 15000
+- scrollUntilVisible:
+    element:
+      id: 'cron-runs-empty'
+    direction: DOWN
+    timeout: 15000
+
+# Run now; the run shows up in the history without a manual refresh and
+# settles once the stub reply lands.
+- tapOn:
+    id: 'cron-detail-run-now'
+- extendedWaitUntil:
+    visible: 'Run started|已触发运行'
+    timeout: 15000
+- scrollUntilVisible:
+    element:
+      id: 'cron-run-.*'
+    direction: DOWN
+    timeout: 30000
+- extendedWaitUntil:
+    visible: 'Succeeded.*|成功.*'
+    timeout: 60000
+
+# The run opens its conversation.
+- tapOn:
+    id: 'cron-run-.*'
+- extendedWaitUntil:
+    visible:
+      id: 'composer-input'
+    timeout: 15000
+# The conversation opens in the chat tab; the automation stack still holds
+# the detail screen.
+- tapOn:
+    id: 'tab-automation'
+- extendedWaitUntil:
+    visible:
+      id: 'cron-detail-run-now'
+    timeout: 15000
+
+- scrollUntilVisible:
+    element:
+      id: 'cron-detail-delete'
+    direction: UP
+    timeout: 15000
+- tapOn:
+    id: 'cron-detail-delete'
+- assertVisible: 'Delete this routine\?|删除这个定时任务？'
+- tapOn: 'Delete|删除'
+- extendedWaitUntil:
+    visible:
+      id: 'header-compose'
+    timeout: 15000
+- assertNotVisible: 'E2E run history'

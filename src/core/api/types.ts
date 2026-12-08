@@ -495,6 +495,36 @@ export interface CronJob {
   task_type?: CronTaskType;
 }
 
+/**
+ * One execution of a cron job (`GET …/cron/{cron_id}/runs`, newer servers
+ * only). Times are epoch seconds. `status` is one of `queued`, `running`,
+ * `waiting_approval`, `succeeded`, `failed`, `cancelled`, `timed_out`; an
+ * in-progress row carries the conversation's live phase.
+ */
+export interface CronRun {
+  run_id: string;
+  cron_id: string;
+  /** Conversation the run wrote into; empty until it has one. */
+  thread_id: string;
+  status: string;
+  started_at: number | null;
+  finished_at: number | null;
+  /** Start of the reply (or the reminder text) once the run finished. */
+  summary: string;
+  error: string | null;
+  pending_id: string | null;
+  created_at: number;
+  /** True when `status` comes from the live conversation, not the row. */
+  live?: boolean;
+}
+
+export interface CronRunPage {
+  items: CronRun[];
+  total: number;
+  page: number;
+  page_size: number;
+}
+
 export interface ProactiveCareConfig {
   enabled: boolean;
   active_hours_start: string;

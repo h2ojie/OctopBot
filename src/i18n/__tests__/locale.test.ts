@@ -34,3 +34,15 @@ describe('processSummary', () => {
     expect(en.processSummary(0, 0)).toBe('');
   });
 });
+
+describe('runDuration', () => {
+  it('scales seconds to minutes and hours', () => {
+    const en = dictFor('en').automation;
+    expect(en.runDuration(42)).toBe('42s');
+    expect(en.runDuration(192)).toBe('3m 12s');
+    expect(en.runDuration(3840)).toBe('1h 4m');
+    const zh = dictFor('zh').automation;
+    expect(zh.runDuration(42)).toBe('42 秒');
+    expect(zh.runDuration(3840)).toBe('1 小时 4 分');
+  });
+});

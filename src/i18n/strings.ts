@@ -486,6 +486,30 @@ const zh = {
     save: '保存',
     saving: '保存中…',
     saveFailed: '保存失败，请重试',
+    runsTitle: '运行记录',
+    runsEmpty: '还没有运行记录',
+    runsLoadFailed: '无法加载运行记录',
+    runsShowMore: '显示更多',
+    runsLoadingMore: '加载中…',
+    runOpenHint: '打开这次运行的对话',
+    runStatus: {
+      queued: '排队中',
+      running: '运行中',
+      waiting_approval: '等待审批',
+      succeeded: '成功',
+      failed: '失败',
+      cancelled: '已取消',
+      timed_out: '已超时',
+    } as Record<string, string>,
+    runDuration: (seconds: number) => {
+      if (seconds < 60) {
+        return `${seconds} 秒`;
+      }
+      if (seconds < 3600) {
+        return `${Math.floor(seconds / 60)} 分 ${seconds % 60} 秒`;
+      }
+      return `${Math.floor(seconds / 3600)} 小时 ${Math.floor((seconds % 3600) / 60)} 分`;
+    },
   },
   experts: {
     title: '专家',
@@ -1096,6 +1120,30 @@ const en: Dict = {
     save: 'Save',
     saving: 'Saving…',
     saveFailed: 'Could not save — try again',
+    runsTitle: 'Run history',
+    runsEmpty: 'No runs yet',
+    runsLoadFailed: 'Could not load run history',
+    runsShowMore: 'Show more',
+    runsLoadingMore: 'Loading…',
+    runOpenHint: 'Opens the conversation for this run',
+    runStatus: {
+      queued: 'Queued',
+      running: 'Running',
+      waiting_approval: 'Waiting for approval',
+      succeeded: 'Succeeded',
+      failed: 'Failed',
+      cancelled: 'Cancelled',
+      timed_out: 'Timed out',
+    },
+    runDuration: (seconds: number) => {
+      if (seconds < 60) {
+        return `${seconds}s`;
+      }
+      if (seconds < 3600) {
+        return `${Math.floor(seconds / 60)}m ${seconds % 60}s`;
+      }
+      return `${Math.floor(seconds / 3600)}h ${Math.floor((seconds % 3600) / 60)}m`;
+    },
   },
   experts: {
     title: 'Experts',

@@ -140,6 +140,12 @@ describe('CronApi request shapes', () => {
     expect(calls[4].body).toEqual({ enabled: false });
   });
 
+  it('pages run history with 1-based page and page_size', async () => {
+    const { http, calls } = fakeHttp();
+    await new CronApi(http).runs('a1', 'c1', 2, 10);
+    expect(calls[0].path).toBe('/api/agents/a1/cron/c1/runs?page=2&page_size=10');
+  });
+
   it('forwards task_type so routines run as agent turns, not text reminders', async () => {
     const { http, calls } = fakeHttp();
     const api = new CronApi(http);

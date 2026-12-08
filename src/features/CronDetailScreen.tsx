@@ -8,15 +8,17 @@ import { EmptyState, SkeletonList } from '@/components/ListStates';
 import { SettingsRow, SettingsSection, SettingsSwitchRow } from '@/components/Settings';
 import { OctopApiError } from '@/core/api/errors';
 import { CronApi } from '@/core/api/knowledge';
-import type { AgentSummary, CronJob } from '@/core/api/types';
+import type { AgentSummary, CronJob, CronRun } from '@/core/api/types';
 import { fetchAgents, useAuth } from '@/features/auth';
 import { clearCronDetail, peekCronDetail, seedCronDetail } from '@/features/cron-handoff';
+import { CronRunsSection } from '@/features/CronRunsSection';
 import { RoutineBuilderSheet } from '@/features/RoutineBuilderSheet';
 import {
   useGatedLoad,
   useTransitionGate,
   type TransitionAwareNavigation,
 } from '@/features/use-transition-gate';
+import { useCronRuns } from '@/features/use-cron-runs';
 import { useI18n } from '@/i18n/I18nProvider';
 import { haptics } from '@/platform/haptics';
 import { ScreenHeader, TOP_EDGES } from '@/platform/screen-header';
@@ -27,8 +29,8 @@ import { firstRouteParam } from '@/utils/route-params';
 
 /**
  * Cron routine detail — full prompt, schedule breakdown, live enable toggle,
- * edit (the routine builder in edit mode), run-now trigger, and delete
- * confirmation for one scheduled job.
+ * edit (the routine builder in edit mode), run-now trigger, recent runs
+ * (newer servers), and delete confirmation for one scheduled job.
  */
 export function CronDetailScreen() {
   const tokens = useTokens();
@@ -60,6 +62,8 @@ export function CronDetailScreen() {
   // latest saved job.
   const [editSession, setEditSession] = useState(0);
   const requestSeq = useRef(0);
+  const cronRuns = useCronRuns(agentId, cronId);
+  const reloadRuns = cronRuns.reload;
 
   const fetchJob = useCallback(
     async (cronApi: CronApi): Promise<CronJob | null> => {
@@ -114,6 +118,7 @@ export function CronDetailScreen() {
           setJob(fetchedJob);
           setNotFound(false);
           setFailed(false);
+          void reloadRuns();
           if (fetchedAgent) {
             seedCronDetail(fetchedAgent, fetchedJob);
           }
@@ -131,7 +136,7 @@ export function CronDetailScreen() {
         }
       })();
     },
-    [ready, user, agentId, cronId, httpClient, fetchJob, agent],
+    [ready, user, agentId, cronId, httpClient, fetchJob, agent, reloadRuns],
   );
 
   useGatedLoad(waitSettled, ready && !!user, load);
@@ -195,11 +200,23 @@ export function CronDetailScreen() {
       .then(() => {
         haptics.impact();
         setRunNowState('started');
+        cronRuns.follow();
       })
       .catch(() => {
         haptics.notify('error');
         setRunNowState('failed');
       });
+  };
+
+  const openRun = (run: CronRun) => {
+    if (!run.thread_id) {
+      return;
+    }
+    haptics.selection();
+    router.push({
+      pathname: '/chat/[threadId]',
+      params: { threadId: 'open', agent: agentId, thread: run.thread_id, title },
+    });
   };
 
   const confirmDelete = () => {
@@ -433,6 +450,17 @@ export function CronDetailScreen() {
                   testID="cron-detail-delete"
                 />
               </SettingsSection>
+
+              <CronRunsSection
+                state={cronRuns.state}
+                runs={cronRuns.runs}
+                total={cronRuns.total}
+                loadingMore={cronRuns.loadingMore}
+                timezone={timezone}
+                onRetry={() => void cronRuns.reload()}
+                onLoadMore={() => void cronRuns.loadMore()}
+                onOpen={openRun}
+              />
             </>
           ) : null}
         </ScrollView>

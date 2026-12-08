@@ -1,6 +1,13 @@
 import type { HttpClient } from './http';
 import { agentPath } from './paths';
-import type { CronJob, CronTaskType, CronTrigger, KnowledgeBase, KnowledgeDocument } from './types';
+import type {
+  CronJob,
+  CronRunPage,
+  CronTaskType,
+  CronTrigger,
+  KnowledgeBase,
+  KnowledgeDocument,
+} from './types';
 
 /**
  * Preview requests extract text server-side (PDF/Office parsing, OCR for
@@ -111,5 +118,12 @@ export class CronApi {
 
   runNow(agentId: string, cronId: string): Promise<void> {
     return this.http.post(`${agentPath(agentId)}/cron/${cronId}/run-now`);
+  }
+
+  /** One page of execution history, newest first (1-based `page`). 404 on older servers. */
+  runs(agentId: string, cronId: string, page: number, pageSize: number): Promise<CronRunPage> {
+    return this.http.get(
+      `/api/agents/${agentId}/cron/${cronId}/runs?page=${page}&page_size=${pageSize}`,
+    );
   }
 }
