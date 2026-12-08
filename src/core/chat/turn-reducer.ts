@@ -1058,8 +1058,14 @@ export function reduceChatTurn(state: ChatTurnState, action: ChatTurnAction): Ch
             turns,
           };
         }
-        case 'turn.started':
         case 'turn.resumed':
+          // The subscribe baseline of a turn that still waits on the user:
+          // nothing runs, so keep the card and show no typing indicator.
+          if ((action.frame as { phase?: unknown }).phase === 'hitl_paused') {
+            return { ...next, streaming: false, busy: next.hitl !== null, stopRequested: false };
+          }
+        // falls through
+        case 'turn.started':
           return {
             ...next,
             streaming: true,
