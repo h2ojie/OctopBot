@@ -405,10 +405,18 @@ export type ServerFrame =
       thread_id?: string;
     }
   | {
+      /**
+       * The server forwards the harness chunk: `messages` holds the finished
+       * tool messages (`content`, `tool_call_id`, `name`, `status`). The flat
+       * `name` / `id` / `output` form is accepted too. Read it through
+       * `toolResultsFromFrame` (`src/core/chat/tool-results.ts`).
+       */
       type: 'tool_result';
-      name: string;
-      id: string;
-      output: unknown;
+      node?: string;
+      messages?: unknown[];
+      name?: string;
+      id?: string;
+      output?: unknown;
       artifact?: unknown;
       display_name?: string;
       thread_id?: string;

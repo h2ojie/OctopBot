@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Alert, AppState } from 'react-native';
 
+import { stripCitationMarkers } from '@/core/chat/knowledge-citations';
 import { mayAskForNotifications } from '@/core/notifications/ask-cooldown';
 import { parseDashboardPush } from '@/core/notifications/push-frame';
 import type { SecureStorage } from '@/platform/secure-storage';
@@ -234,7 +235,7 @@ export function NotificationsProvider({
         }
         await localNotifications.presentLocal({
           title: agentName ?? strings.notifications.defaultTitle,
-          body: text,
+          body: stripCitationMarkers(text),
           data: { agentId, threadId, title: agentName ?? '' },
         });
       })();

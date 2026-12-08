@@ -17,8 +17,13 @@ import {
   type ProcessStep,
   type TurnProcess,
 } from './process-steps';
+import {
+  citationsFromToolResultFrame,
+  mergeCitations,
+  type KnowledgeCitation,
+} from './knowledge-citations';
 
-export type { TurnProcess };
+export type { KnowledgeCitation, TurnProcess };
 
 /** Decisions the resume endpoint accepts (`_DECISION_TYPES` on the server). */
 export type HitlDecisionType = 'approve' | 'reject' | 'respond' | 'edit';
@@ -73,6 +78,8 @@ export type ChatTurn =
       messageId?: string;
       /** A history row that also called tools: a step of its turn, not the answer. */
       intermediate?: boolean;
+      /** Knowledge documents the answer's searches drew on. */
+      citations?: KnowledgeCitation[];
     }
   | {
       kind: 'error';
@@ -119,6 +126,8 @@ export interface ChatTurnState {
   process: ProcessCountState;
   /** Reasoning / tool trace of the turn on screen, for the expandable card. */
   trace: ProcessStep[];
+  /** Knowledge citations collected from the current turn's tool results. */
+  citations: KnowledgeCitation[];
   stopRequested: boolean;
   /** Monotonic id seed for local turn keys. */
   idSeq: number;
@@ -221,6 +230,7 @@ export function initialChatTurnState(): ChatTurnState {
     hitl: null,
     process: emptyProcessCounts(),
     trace: [],
+    citations: [],
     stopRequested: false,
     idSeq: 0,
     optimisticUserId: null,
@@ -315,32 +325,52 @@ function attachProcessToLastAssistant(
   return copy;
 }
 
+/**
+ * Add the current turn's citations to the answer on screen, if the last row
+ * is one. A new answer row picks them up from state when it is created.
+ */
+function attachCitationsToLastAssistant(
+  turns: ChatTurn[],
+  incoming: KnowledgeCitation[],
+): ChatTurn[] {
+  const last = turns[turns.length - 1];
+  if (last?.kind !== 'assistant') {
+    return turns;
+  }
+  const citations = mergeCitations(last.citations ?? [], incoming);
+  if (citations === last.citations) {
+    return turns;
+  }
+  const copy = turns.slice();
+  copy[copy.length - 1] = { ...last, citations };
+  return copy;
+}
+
 function appendAssistant(
   turns: ChatTurn[],
   idSeq: number,
   delta: string,
   process?: TurnProcess,
   at?: number,
+  citations?: KnowledgeCitation[],
 ): {
   turns: ChatTurn[];
   idSeq: number;
 } {
-  if (turns.length === 0 || turns[turns.length - 1].kind !== 'assistant') {
+  const last = turns[turns.length - 1];
+  if (last?.kind !== 'assistant') {
     const next = nextId({ idSeq } as ChatTurnState, 'a');
-    return {
-      turns: [...turns, { kind: 'assistant', id: next.id, text: delta, process, at }],
-      idSeq: next.idSeq,
+    const turn: ChatTurn = {
+      kind: 'assistant',
+      id: next.id,
+      text: delta,
+      process,
+      at,
+      ...(citations && citations.length > 0 ? { citations } : {}),
     };
+    return { turns: [...turns, turn], idSeq: next.idSeq };
   }
   const copy = turns.slice();
-  const last = copy[copy.length - 1];
-  if (last.kind !== 'assistant') {
-    const next = nextId({ idSeq } as ChatTurnState, 'a');
-    return {
-      turns: [...turns, { kind: 'assistant', id: next.id, text: delta, process, at }],
-      idSeq: next.idSeq,
-    };
-  }
   copy[copy.length - 1] = { ...last, text: last.text + delta, process: process ?? last.process };
   return { turns: copy, idSeq };
 }
@@ -731,6 +761,9 @@ export function reduceChatTurn(state: ChatTurnState, action: ChatTurnAction): Ch
         process,
         trace,
         resumed,
+        // History rows carry their own citations; only a live turn keeps
+        // collecting into the running list.
+        citations: liveBusy ? state.citations : [],
         streaming: liveBusy ? state.streaming || remoteStreaming : remoteStreaming,
         busy: liveBusy || remoteStreaming || hitl !== null,
         stopRequested: liveBusy ? state.stopRequested : false,
@@ -827,6 +860,7 @@ export function reduceChatTurn(state: ChatTurnState, action: ChatTurnAction): Ch
         // Each send starts a fresh trace and process count; prior turns keep theirs.
         process: emptyProcessCounts(),
         trace: [],
+        citations: [],
         stopRequested: false,
       };
     }
@@ -877,6 +911,7 @@ export function reduceChatTurn(state: ChatTurnState, action: ChatTurnAction): Ch
         action.delta,
         buildTurnProcess(state.trace, state.process),
         action.at,
+        state.citations,
       );
       return {
         ...state,
@@ -1077,6 +1112,18 @@ export function reduceChatTurn(state: ChatTurnState, action: ChatTurnAction): Ch
             ...next,
             trace,
             turns,
+          };
+        }
+        case 'tool_result': {
+          const incoming = citationsFromToolResultFrame(action.frame);
+          const citations = mergeCitations(next.citations, incoming);
+          if (citations === next.citations) {
+            return next;
+          }
+          return {
+            ...next,
+            citations,
+            turns: attachCitationsToLastAssistant(next.turns, incoming),
           };
         }
         case 'turn.resumed':

@@ -103,7 +103,7 @@ Server → client (broadcast frames carry `thread_id`):
 
 - Lifecycle: `turn.started {turn_id, seq, phase}`, `turn.resumed`, `turn.ended {turn_id, failed, hitl_paused?}`.
 - `user {content, message_id?, author, attachments?}` (echo).
-- Streaming: `token {content}` (text delta), `reasoning {content}` (thinking delta), `tool_call_chunk {name, args, index, display_name}`, `tool_result {name, id, output, artifact?, display_name}`, `state_update {node}`.
+- Streaming: `token {content}` (text delta), `reasoning {content}` (thinking delta), `tool_call_chunk {id?, name, args, index, display_name}` (`args` is a partial-JSON string delta; `id` arrives on the first chunk of a call), `tool_result {node, messages:[{type:"tool", content, name, tool_call_id, status, artifact?}]}` (the harness chunk forwarded as is — `content` is a string or a list of content blocks, and one frame can carry several results when parallel calls finish together; the app also accepts a flat `{name, id, output}` form), `state_update {node}`.
 - `hitl_required {request:{pending_id, action_requests?, review_configs?, …}}` — turn pauses; resume via SSE below. Action requests include tool confirmation and `ask_user_question` (questions with options); review configs specify `allowed_decisions` (`approve`, `reject`, `respond`, `edit`).
 - `done {duration_ms?, conversation_mode?, pending_plan_path?, hitl_paused?, team_member_continuing?}` — errors are always followed by `done`.
 - `error {message, error_code?}`, `thread_title {title}`, `attachment {kind, url?, preview_url?, path?, mime_type?, filename?, data?}` (see Files the assistant sends).
@@ -161,6 +161,7 @@ Not in upstream 1.0.3b4 yet; served by the `feat/device-tools` branch (hub: `src
 - `GET /api/knowledge-bases/capability` → `{feature_enabled, usable, limits: {max_bases_per_owner, max_docs_per_kb, max_document_bytes}, …}`; the app reads `limits.max_document_bytes` to fail oversize picks before uploading and treats a failed call as "no known cap".
 - Permissions: every mutation requires the `knowledge_bases` module permission (admins hold all) **and** ownership of the base (`owner_user_id == user.id`) or the admin role; shared bases are read-only to everyone else (`KNOWLEDGE_FORBIDDEN`). The app hides write actions instead of letting them fail.
 - No HTTP semantic search — retrieval happens via the agent's `search_knowledge` tool during a turn.
+- Citations: `search_knowledge` output (live `tool_result` content and history `tool_result.output`) ends with `<!--octop-kb-citations:[{kb_id, kb_name, doc_id, filename, path}]-->`, one row per document whose passages were returned (`src/octop/infra/knowledge/citations.py`). It names documents only — no passage offsets or pages. The app shows the rows as chips under the answer that follows, opens `…/documents/{doc_id}/preview` on tap, and hides the marker wherever text is shown (the model sees the raw output and can echo it). Older servers send no marker, so no chips appear.
 
 ## Cron & proactive care (`cron.py`, `proactive_care.py`)
 

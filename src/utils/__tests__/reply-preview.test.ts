@@ -34,4 +34,10 @@ describe('replyPreview', () => {
   it('keeps ordinary prose intact', () => {
     expect(replyPreview('The answer is 42.')).toBe('The answer is 42.');
   });
+
+  it('drops an echoed knowledge citation marker', () => {
+    expect(
+      replyPreview('Answer.\n\n<!--octop-kb-citations:[{"doc_id":"d1","filename":"a.md"}]-->'),
+    ).toBe('Answer.');
+  });
 });

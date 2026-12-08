@@ -706,3 +706,72 @@ describe('hitlFromHistory', () => {
     expect(state.busy).toBe(false);
   });
 });
+
+describe('knowledge citations', () => {
+  const defaults = { hitlTitle: 'HITL', sendFailed: 'failed' };
+  const search = (rows: unknown[]) => ({
+    type: 'tool_result',
+    node: 'tools',
+    messages: [
+      {
+        type: 'tool',
+        name: 'search_knowledge',
+        tool_call_id: 'c1',
+        content: `passages\n\n<!--octop-kb-citations:${JSON.stringify(rows)}-->`,
+      },
+    ],
+  });
+  const docA = { kb_id: 'kb1', kb_name: 'KB', doc_id: 'd1', filename: 'a.md' };
+  const docB = { kb_id: 'kb1', kb_name: 'KB', doc_id: 'd2', filename: 'b.md' };
+
+  it('carries citations from tool results onto the answer that follows', () => {
+    let state = reduceChatTurn(initialChatTurnState(), { type: 'userSend', text: 'q' });
+    state = reduceChatTurn(state, { type: 'frame', frame: search([docA]), defaults });
+    state = reduceChatTurn(state, { type: 'frame', frame: search([docA, docB]), defaults });
+    state = reduceChatTurn(state, { type: 'flushTokens', delta: 'answer' });
+    const answer = state.turns[1];
+    expect(answer.kind === 'assistant' && answer.citations?.map(c => c.docId)).toEqual([
+      'd1',
+      'd2',
+    ]);
+  });
+
+  it('adds citations to an answer already on screen', () => {
+    let state = reduceChatTurn(initialChatTurnState(), { type: 'userSend', text: 'q' });
+    state = reduceChatTurn(state, { type: 'flushTokens', delta: 'Searching. ' });
+    const before = state.turns;
+    state = reduceChatTurn(state, { type: 'frame', frame: search([docA]), defaults });
+    expect(state.turns).not.toBe(before);
+    const answer = state.turns[1];
+    expect(answer.kind === 'assistant' && answer.citations?.map(c => c.docId)).toEqual(['d1']);
+    // A repeat of the same document leaves the rows untouched.
+    const settled = state.turns;
+    state = reduceChatTurn(state, { type: 'frame', frame: search([docA]), defaults });
+    expect(state.turns).toBe(settled);
+  });
+
+  it('starts each turn without the previous turn’s citations', () => {
+    let state = reduceChatTurn(initialChatTurnState(), { type: 'userSend', text: 'q1' });
+    state = reduceChatTurn(state, { type: 'frame', frame: search([docA]), defaults });
+    state = reduceChatTurn(state, { type: 'flushTokens', delta: 'a1' });
+    state = reduceChatTurn(state, { type: 'frame', frame: { type: 'done' }, defaults });
+    state = reduceChatTurn(state, { type: 'userSend', text: 'q2' });
+    expect(state.citations).toEqual([]);
+    state = reduceChatTurn(state, { type: 'flushTokens', delta: 'a2' });
+    const second = state.turns[3];
+    expect(second.kind === 'assistant' && second.citations).toBeUndefined();
+    const first = state.turns[1];
+    expect(first.kind === 'assistant' && first.citations?.length).toBe(1);
+  });
+
+  it('ignores tool results without a marker', () => {
+    const state = reduceChatTurn(initialChatTurnState(), { type: 'userSend', text: 'q' });
+    const next = reduceChatTurn(state, {
+      type: 'frame',
+      frame: { type: 'tool_result', name: 'shell', id: 'c', output: 'ok' },
+      defaults,
+    });
+    expect(next.turns).toBe(state.turns);
+    expect(next.citations).toBe(state.citations);
+  });
+});

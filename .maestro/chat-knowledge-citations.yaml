@@ -1,0 +1,31 @@
+# Knowledge citations: a reply grounded in a knowledge base shows source chips;
+# tapping one opens the document preview, back returns to the thread.
+# Needs server state: the default agent has a knowledge base with at least one
+# indexed document attached, and a model that calls `search_knowledge` for the
+# prompt below. Android baseline (com.tencent.octopbot).
+appId: com.tencent.octopbot
+---
+- launchApp
+- extendedWaitUntil:
+    visible:
+      id: 'composer-input'
+    timeout: 180000
+- tapOn:
+    id: 'composer-input'
+- inputText: 'Search the knowledge base and cite your sources'
+- tapOn:
+    id: 'composer-send'
+- extendedWaitUntil:
+    visible:
+      id: 'chat-citation-0'
+    timeout: 120000
+- tapOn:
+    id: 'chat-citation-0'
+- extendedWaitUntil:
+    visible:
+      id: 'knowledge-preview'
+    timeout: 30000
+- tapOn:
+    id: 'header-back'
+- assertVisible:
+    id: 'chat-citation-0'

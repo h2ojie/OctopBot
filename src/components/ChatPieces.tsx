@@ -6,7 +6,7 @@ import Animated, {
   useSharedValue,
   withTiming,
 } from 'react-native-reanimated';
-import { Terminal } from 'lucide-react-native';
+import { FileText, Terminal } from 'lucide-react-native';
 
 import { PressableHighlight } from '@/components/PressableHighlight';
 import { PressableScale } from '@/components/PressableScale';
@@ -29,6 +29,7 @@ import {
   typeScale,
   useTokens,
 } from '@/theme';
+import type { KnowledgeCitation } from '@/core/chat/knowledge-citations';
 import { reasoningText, stepIsVisible, type ProcessStep } from '@/core/chat/process-steps';
 
 /** One thumbnail rendered inside a user bubble (local URI or auth-gated URL). */
@@ -352,6 +353,67 @@ export function ProcessCard({
   );
 }
 
+/**
+ * Knowledge documents a reply drew on, as chips under it. A chip opens the
+ * document preview; one without a knowledge base id cannot be opened and
+ * stays inert.
+ */
+export function CitationChips({
+  citations,
+  onOpen,
+}: {
+  citations: KnowledgeCitation[];
+  onOpen: (citation: KnowledgeCitation) => void;
+}) {
+  const t = useTokens();
+  const { t: strings } = useI18n();
+  if (citations.length === 0) {
+    return null;
+  }
+  return (
+    <View style={styles.citations} testID="chat-citations">
+      <Text style={[styles.citationsLabel, { color: t.textTertiary }]}>
+        {strings.chat.citations}
+      </Text>
+      <View style={styles.citationList}>
+        {citations.map((citation, index) => (
+          <PressableScale
+            key={citation.docId}
+            accessibilityRole="button"
+            accessibilityLabel={
+              citation.kbName ? `${citation.filename}, ${citation.kbName}` : citation.filename
+            }
+            accessibilityHint={citation.kbId ? strings.chat.citationHint : undefined}
+            disabled={!citation.kbId}
+            testID={`chat-citation-${index}`}
+            // 36pt chip + 4pt slop on each side = the 44pt target; the row
+            // gap is 8pt, so neighbouring targets never overlap.
+            hitSlop={4}
+            onPress={() => {
+              onOpen(citation);
+            }}
+            style={[styles.citationChip, { backgroundColor: t.overlaySubtle }]}
+          >
+            <FileText size={14} color={t.textSecondary} strokeWidth={2.2} />
+            <Text
+              numberOfLines={1}
+              ellipsizeMode="middle"
+              style={[styles.citationName, { color: t.textBody }]}
+            >
+              {citation.filename}
+            </Text>
+            {citation.kbName ? (
+              <Text numberOfLines={1} style={[styles.citationKb, { color: t.textTertiary }]}>
+                {citation.kbName}
+              </Text>
+            ) : null}
+          </PressableScale>
+        ))}
+      </View>
+    </View>
+  );
+}
+
 /** Chevron that turns with the expand state (UI-thread CSS transition). */
 const chevronFlip = {
   transitionProperty: 'transform',
@@ -496,6 +558,36 @@ const styles = StyleSheet.create({
   },
   processText: {
     ...typeScale.subheadline,
+  },
+  citations: {
+    gap: 6,
+    marginTop: 4,
+  },
+  citationsLabel: {
+    ...typeScale.footnote,
+  },
+  citationList: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 8,
+  },
+  citationChip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    maxWidth: '100%',
+    minHeight: 36,
+    paddingHorizontal: 10,
+    borderRadius: radius.field,
+    ...continuousCorners,
+  },
+  citationName: {
+    ...typeScale.footnote,
+    flexShrink: 1,
+  },
+  citationKb: {
+    ...typeScale.footnote,
+    flexShrink: 2,
   },
   codeChip: {
     borderRadius: radius.chip,

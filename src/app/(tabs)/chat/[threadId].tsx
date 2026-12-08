@@ -39,7 +39,13 @@ import { useTabBarFootprint } from '@/platform/tab-bar';
 import { ChatInput, type ChatInputHandle } from '@/components/ChatInput';
 import { AgentRuntimeBanner } from '@/components/AgentRuntimeBanner';
 import { ChatSkeleton, EmptyState } from '@/components/ListStates';
-import { ProcessCard, SpeakerLabel, UserBubble, type BubbleImage } from '@/components/ChatPieces';
+import {
+  CitationChips,
+  ProcessCard,
+  SpeakerLabel,
+  UserBubble,
+  type BubbleImage,
+} from '@/components/ChatPieces';
 import { SelectTextSheet } from '@/components/SelectTextSheet';
 import { CodeFence, InlineCode } from '@/components/MarkdownCode';
 import { MarkdownTable } from '@/components/MarkdownTable';
@@ -60,6 +66,10 @@ import {
   normalizeHistoryPage,
   type HistorySnapshot,
 } from '@/core/chat/history-load';
+import {
+  stripCitationMarkers,
+  type KnowledgeCitation,
+} from '@/core/chat/knowledge-citations';
 import { emptyProcessCounts } from '@/core/chat/process-counts';
 import { markdownPlainText } from '@/core/chat/plain-text';
 import { createReplyHapticTracker, type ReplyHaptic } from '@/core/chat/reply-haptics';
@@ -1695,6 +1705,17 @@ export default function ThreadScreen() {
     }
   });
 
+  const openCitation = useCallback(
+    (citation: KnowledgeCitation) => {
+      haptics.selection();
+      router.push({
+        pathname: '/knowledge/[kbId]/[docId]',
+        params: { kbId: citation.kbId, docId: citation.docId, title: citation.filename },
+      });
+    },
+    [router],
+  );
+
   const jumpToLatest = () => {
     haptics.impact('light');
     scrollToBottom(true);
@@ -1860,6 +1881,8 @@ export default function ThreadScreen() {
             onLinkPress={onMarkdownLink}
             process={item.process}
             onProcessToggle={onProcessToggle}
+            citations={item.citations}
+            onOpenCitation={openCitation}
             onRegenerate={prompt ? () => retrySend(prompt.text, prompt.attachments) : undefined}
             onMenu={openMessageMenu}
           />
@@ -2233,6 +2256,8 @@ const AssistantTurnItem = memo(function AssistantTurnItem({
   onLinkPress,
   process,
   onProcessToggle,
+  citations,
+  onOpenCitation,
   onRegenerate,
   speaker,
   onMenu,
@@ -2246,6 +2271,9 @@ const AssistantTurnItem = memo(function AssistantTurnItem({
   /** How this answer was produced — shown above it, not after it. */
   process?: { tools: number; thinking: number; steps: ProcessStep[] };
   onProcessToggle?: (expanded: boolean) => void;
+  /** Knowledge documents the answer drew on, shown as chips under it. */
+  citations?: KnowledgeCitation[];
+  onOpenCitation: (citation: KnowledgeCitation) => void;
   /** Re-asks the same prompt; only the newest answer offers it. */
   onRegenerate?: () => void;
   speaker: string;
@@ -2255,17 +2283,19 @@ const AssistantTurnItem = memo(function AssistantTurnItem({
   const { tokens: t } = useTheme();
   const { t: strings } = useI18n();
   const [copied, setCopied] = useState(false);
+  // A citation marker the model echoed is machinery, not prose.
+  const visibleText = stripCitationMarkers(text, streaming);
 
   // Copy the source, not the rendering: pasting it back keeps the markdown.
   const copy = useCallback(() => {
-    void copyText(text).then(done => {
+    void copyText(visibleText).then(done => {
       if (!done) {
         return;
       }
       haptics.selection();
       setCopied(true);
     });
-  }, [text]);
+  }, [visibleText]);
 
   useEffect(() => {
     if (!copied) {
@@ -2275,7 +2305,7 @@ const AssistantTurnItem = memo(function AssistantTurnItem({
     return () => clearTimeout(timer);
   }, [copied]);
 
-  const showActions = !streaming && text.trim().length > 0;
+  const showActions = !streaming && visibleText.trim().length > 0;
 
   return (
     <View style={styles.assistantBlock}>
@@ -2297,14 +2327,17 @@ const AssistantTurnItem = memo(function AssistantTurnItem({
           disabled={!showActions}
           // A tap still puts the keyboard away, as on the rest of the transcript.
           onPress={dismissKeyboard}
-          onLongPress={() => onMenu({ kind: 'assistant', text, turnId: id, onRegenerate })}
+          onLongPress={() => onMenu({ kind: 'assistant', text: visibleText, turnId: id, onRegenerate })}
           delayLongPress={350}
           testID="chat-reply-body"
         >
           <Markdown style={mdStyles} rules={mdRules} onLinkPress={onLinkPress} markdownit={mdParser}>
-            {streaming ? `${balanceStreamingMarkdown(text)} ▍` : text}
+            {streaming ? `${balanceStreamingMarkdown(visibleText)} ▍` : visibleText}
           </Markdown>
         </Pressable>
+      ) : null}
+      {citations && citations.length > 0 ? (
+        <CitationChips citations={citations} onOpen={onOpenCitation} />
       ) : null}
       {showActions ? (
         <View style={styles.replyActions}>

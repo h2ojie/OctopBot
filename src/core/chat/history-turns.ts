@@ -5,6 +5,7 @@
 import { historyAttachments, readableText } from '../api/threads';
 import type { HistoryMessage } from '../api/types';
 import { chatFilesFromHistory, mergeChatFiles, type ChatFile } from './chat-files';
+import { exchangeCitationsFromHistory, stripCitationMarkers } from './knowledge-citations';
 import { exchangeProcessesFromHistory } from './process-steps';
 import type { ChatTurn } from './turn-reducer';
 
@@ -16,6 +17,7 @@ import type { ChatTurn } from './turn-reducer';
  */
 export function turnsFromHistory(agentId: string, messages: HistoryMessage[]): ChatTurn[] {
   const exchangeProcesses = exchangeProcessesFromHistory(messages);
+  const exchangeCitations = exchangeCitationsFromHistory(messages);
   const turns: ChatTurn[] = [];
   let pending: ChatFile[] = [];
   // Index of this exchange's latest answer, for files that follow it.
@@ -50,7 +52,8 @@ export function turnsFromHistory(agentId: string, messages: HistoryMessage[]): C
     } else {
       pending = mergeChatFiles(pending, chatFilesFromHistory(m, m.agent_id ?? agentId));
     }
-    const text = readableText(m.content);
+    const rawText = readableText(m.content);
+    const text = m.role === 'assistant' ? stripCitationMarkers(rawText) : rawText;
     const attachments = m.role === 'user' ? historyAttachments(agentId, m) : undefined;
     const hasFiles = m.role === 'assistant' && pending.length > 0 && m.status !== 'error';
     if (!text && (attachments === undefined || attachments.length === 0) && !hasFiles) {
@@ -69,6 +72,7 @@ export function turnsFromHistory(agentId: string, messages: HistoryMessage[]): C
         process: exchangeProcesses.get(i),
         messageId: m.id,
         intermediate: m.content.some(block => block.type === 'tool_use'),
+        citations: exchangeCitations.get(i),
         ...(pending.length > 0 ? { files: pending } : {}),
       });
       pending = [];
