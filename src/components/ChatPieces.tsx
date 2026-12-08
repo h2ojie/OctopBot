@@ -64,6 +64,22 @@ export function SuggestionPill({
   );
 }
 
+/**
+ * Tells a screen reader who speaks next. Draws nothing and takes no touches;
+ * it sits at the top-leading corner of its turn so it is read first.
+ */
+export function SpeakerLabel({ label, header = false }: { label: string; header?: boolean }) {
+  return (
+    <View
+      accessible
+      accessibilityLabel={label}
+      accessibilityRole={header ? 'header' : undefined}
+      pointerEvents="none"
+      style={styles.speaker}
+    />
+  );
+}
+
 /** User bubble per design: 4% overlay, tailed corner, body text; long-press to copy. */
 export function UserBubble({
   text,
@@ -71,6 +87,7 @@ export function UserBubble({
   attachmentNames,
   onPressImage,
   textScale = 1,
+  speakerLabel,
 }: {
   text: string;
   /** Inline image thumbnails (preferred over filename-only chips). */
@@ -81,12 +98,27 @@ export function UserBubble({
   onPressImage?: (image: BubbleImage) => void;
   /** The reader's chat text size, as a multiplier of the reading style. */
   textScale?: number;
+  /** Who sent it ("You"), read before the message by screen readers. */
+  speakerLabel?: string;
 }) {
   const t = useTokens();
   const { t: strings } = useI18n();
   const hasImages = images !== undefined && images.length > 0;
+  // Read the bubble as one line ("You, …") unless it holds tappable
+  // thumbnails; grouping would hide those, so the name is read on its own.
+  const grouped = speakerLabel !== undefined && !(hasImages && onPressImage);
+  const groupLabel = grouped
+    ? [speakerLabel, ...(images ?? []).map(image => image.label), ...(attachmentNames ?? []), text]
+        .filter(part => part.length > 0)
+        .join(', ')
+    : undefined;
   return (
-    <View style={[styles.bubble, { backgroundColor: t.overlaySubtle }]}>
+    <View
+      accessible={grouped || undefined}
+      accessibilityLabel={groupLabel}
+      style={[styles.bubble, { backgroundColor: t.overlaySubtle }]}
+    >
+      {speakerLabel !== undefined && !grouped ? <SpeakerLabel label={speakerLabel} /> : null}
       {hasImages ? (
         <View style={styles.bubbleImages} testID="chat-bubble-images">
           {images.map((image, index) => {
@@ -332,6 +364,13 @@ export function ArtifactImage({ uri, headers }: { uri: string; headers?: Record<
 }
 
 const styles = StyleSheet.create({
+  speaker: {
+    position: 'absolute',
+    top: 0,
+    start: 0,
+    width: 1,
+    height: 1,
+  },
   pill: {
     flexDirection: 'row',
     alignItems: 'center',
