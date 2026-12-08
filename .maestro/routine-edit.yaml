@@ -1,0 +1,83 @@
+# Routine edit: create a daily routine on the E2E expert, open its detail,
+# rename it and move it to the weekdays preset through the builder's edit
+# mode, check the detail shows the saved values, then delete it from the
+# detail screen. Self-cleaning (shared teardown with routine-builder).
+# Requires the E2E expert (KMC325) to have no jobs.
+appId: com.tencent.octopbot
+onFlowComplete:
+  - runFlow:
+      file: subflows/cleanup-briefings.yaml
+onFlowError:
+  - runFlow:
+      file: subflows/cleanup-briefings.yaml
+---
+- launchApp
+- runFlow:
+    file: subflows/home-resume.yaml
+- tapOn:
+    id: 'tab-automation'
+- extendedWaitUntil:
+    visible:
+      id: 'header-compose'
+    timeout: 30000
+- tapOn:
+    id: 'header-compose'
+- extendedWaitUntil:
+    visible:
+      id: 'routine-builder'
+    timeout: 15000
+- tapOn:
+    id: 'routine-expert-KMC325'
+- tapOn:
+    id: 'routine-prompt'
+- inputText: 'E2E edit check'
+- hideKeyboard
+- tapOn:
+    id: 'routine-schedule-daily'
+- tapOn:
+    id: 'routine-create'
+- assertNotVisible:
+    id: 'routine-builder'
+- extendedWaitUntil:
+    visible: 'E2E edit check'
+    timeout: 30000
+
+# Open the detail and edit the routine.
+- tapOn: 'E2E edit check'
+- extendedWaitUntil:
+    visible:
+      id: 'cron-detail-edit'
+    timeout: 15000
+- tapOn:
+    id: 'cron-detail-edit'
+- extendedWaitUntil:
+    visible:
+      id: 'routine-builder'
+    timeout: 15000
+- assertVisible: 'Edit routine|编辑定时任务'
+- tapOn:
+    id: 'routine-name'
+- eraseText: 40
+- inputText: 'E2E renamed'
+- hideKeyboard
+- tapOn:
+    id: 'routine-schedule-weekdays'
+- tapOn:
+    id: 'routine-save'
+- assertNotVisible:
+    id: 'routine-builder'
+- extendedWaitUntil:
+    visible: 'E2E renamed'
+    timeout: 15000
+- assertVisible: 'Weekdays 18:00|工作日 18:00'
+
+# Delete from the detail screen; the roster no longer lists it.
+- tapOn:
+    id: 'cron-detail-delete'
+- assertVisible: 'Delete this routine\?|删除这个定时任务？'
+- tapOn: 'Delete|删除'
+- extendedWaitUntil:
+    visible:
+      id: 'header-compose'
+    timeout: 15000
+- assertNotVisible: 'E2E renamed'

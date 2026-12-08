@@ -6,7 +6,7 @@ import { ListGroup, ListRow } from '@/components/List';
 import { AgentAvatar } from '@/components/AgentAvatar';
 import { PressableScale } from '@/components/PressableScale';
 import { CronApi } from '@/core/api/knowledge';
-import type { AgentSummary } from '@/core/api/types';
+import type { AgentSummary, CronJob } from '@/core/api/types';
 import { useAuth } from '@/features/auth';
 import { useI18n } from '@/i18n/I18nProvider';
 import { INPUT_TEXT_METRICS } from '@/platform/font-metrics';
@@ -18,8 +18,15 @@ import {
   isValidCronExpression,
   type CronPresetId,
 } from '@/utils/cron-trigger';
+import {
+  ROUTINE_NAME_MAX_LENGTH,
+  editableSchedule,
+  isPromptEditable,
+  routinePatch,
+  triggerForChoice,
+} from '@/utils/routine-edit';
 
-type ScheduleChoice = CronPresetId | 'briefings' | 'distill' | 'custom';
+type ScheduleChoice = CronPresetId | 'briefings' | 'distill' | 'custom' | 'keep';
 
 const PRESET_ORDER: ScheduleChoice[] = [
   'daily',
@@ -31,31 +38,54 @@ const PRESET_ORDER: ScheduleChoice[] = [
   'custom',
 ];
 
+// Briefings and distill create fixed jobs, so editing offers only the
+// generic rhythms; `keep` leads when the saved trigger is none of them.
+const EDIT_ORDER: ScheduleChoice[] = ['daily', 'weekdays', 'weekly', 'hourly', 'custom'];
+
+type RoutineBuilderSheetProps = {
+  visible: boolean;
+  onClose: () => void;
+} & (
+  | { mode?: 'create'; agents: AgentSummary[]; onCreated: () => void }
+  | {
+      mode: 'edit';
+      agentId: string;
+      /** The saved job; the draft is seeded from it on mount, so remount per edit. */
+      job: CronJob;
+      /** Server timezone the schedule runs in, when known. */
+      timezone: string | null;
+      onSaved: (job: CronJob) => void;
+    }
+);
+
 /**
  * The routine builder: pick an expert, say what it should do, choose when.
  * Presets cover the common rhythms; the briefings preset creates the
  * morning/evening pair in one tap; a custom cron expression is validated
  * before it leaves the device. Creation goes through the same CronApi the
  * roster toggles use — the server runs the turn and pushes the result.
+ *
+ * In edit mode the same sheet is seeded from a saved job (name, prompt,
+ * schedule) and saves only the changed fields through PATCH. The expert is
+ * fixed: a job cannot move between experts.
  */
-export function RoutineBuilderSheet({
-  visible,
-  onClose,
-  agents,
-  onCreated,
-}: {
-  visible: boolean;
-  onClose: () => void;
-  agents: AgentSummary[];
-  onCreated: () => void;
-}) {
+export function RoutineBuilderSheet(props: RoutineBuilderSheetProps) {
+  const { visible, onClose } = props;
+  const editing = props.mode === 'edit' ? props : null;
+  const agents = props.mode === 'edit' ? [] : props.agents;
   const t = useTokens();
   const { t: strings } = useI18n();
   const { httpClient } = useAuth();
+  const [initialSchedule] = useState(() =>
+    editing ? editableSchedule(editing.job.trigger) : null,
+  );
   const [agentId, setAgentId] = useState<string | null>(null);
-  const [prompt, setPrompt] = useState('');
-  const [schedule, setSchedule] = useState<ScheduleChoice>('daily');
-  const [customExpr, setCustomExpr] = useState('');
+  const [name, setName] = useState(() => editing?.job.name ?? '');
+  const [prompt, setPrompt] = useState(() => editing?.job.prompt ?? '');
+  const [schedule, setSchedule] = useState<ScheduleChoice>(
+    () => initialSchedule?.choice ?? 'daily',
+  );
+  const [customExpr, setCustomExpr] = useState(() => initialSchedule?.expr ?? '');
   const [creating, setCreating] = useState(false);
   const [failed, setFailed] = useState(false);
   const [partial, setPartial] = useState(false);
@@ -69,6 +99,14 @@ export function RoutineBuilderSheet({
   // starts fresh while the expert pick persists across openings.
   const dismiss = () => {
     requestToken.current += 1;
+    if (editing) {
+      // The parent remounts the sheet for the next edit; keep the fields
+      // in place while the sheet slides away.
+      setFailed(false);
+      setCreating(false);
+      onClose();
+      return;
+    }
     setPrompt('');
     setCustomExpr('');
     setSchedule('daily');
@@ -94,8 +132,17 @@ export function RoutineBuilderSheet({
         return strings.automation.presetDistill;
       case 'custom':
         return strings.automation.customCron;
+      case 'keep':
+        return strings.automation.keepSchedule;
     }
   };
+
+  const promptEditable = editing ? isPromptEditable(editing.job) : true;
+  const scheduleOrder: ScheduleChoice[] = editing
+    ? initialSchedule?.choice === 'keep'
+      ? ['keep', ...EDIT_ORDER]
+      : EDIT_ORDER
+    : PRESET_ORDER;
 
   const customValid = isValidCronExpression(customExpr);
   const canCreate =
@@ -104,7 +151,61 @@ export function RoutineBuilderSheet({
     (schedule === 'briefings' || schedule === 'distill' || prompt.trim().length > 0) &&
     (schedule !== 'custom' || customValid);
 
+  const editPatch =
+    editing && schedule !== 'briefings' && schedule !== 'distill'
+      ? routinePatch(editing.job, {
+          name,
+          prompt,
+          trigger: triggerForChoice(schedule, customExpr),
+        })
+      : null;
+  const canSave =
+    editing !== null &&
+    !creating &&
+    editPatch !== null &&
+    (!promptEditable || prompt.trim().length > 0) &&
+    (schedule !== 'custom' || customValid);
+
+  const canSubmit = editing ? canSave : canCreate;
+
+  const save = async () => {
+    if (!editing || !editPatch || !canSave) {
+      return;
+    }
+    const token = (requestToken.current += 1);
+    const stale = () => requestToken.current !== token;
+    setCreating(true);
+    setFailed(false);
+    try {
+      const updated = await new CronApi(httpClient).update(
+        editing.agentId,
+        editing.job.id,
+        editPatch,
+      );
+      if (stale()) {
+        return;
+      }
+      haptics.notify('success');
+      editing.onSaved(updated);
+      dismiss();
+    } catch {
+      if (!stale()) {
+        setFailed(true);
+        haptics.notify('error');
+      }
+    } finally {
+      if (!stale()) {
+        setCreating(false);
+      }
+    }
+  };
+
   const create = async () => {
+    // `keep` only exists while editing.
+    if (props.mode === 'edit' || schedule === 'keep') {
+      return;
+    }
+    const { onCreated } = props;
     if (!picked || !canCreate) {
       return;
     }
@@ -185,15 +286,45 @@ export function RoutineBuilderSheet({
       visible={visible}
       onClose={dismiss}
       dismissLabel={strings.a11y.closeSheet}
-      title={strings.automation.builderTitle}
+      title={editing ? strings.automation.editTitle : strings.automation.builderTitle}
       scroll
       testID="routine-builder"
     >
       <View style={styles.body}>
-        <Text style={[styles.label, { color: t.textSecondary }]}>
-          {strings.automation.expertLabel}
-        </Text>
-        {agents.length === 0 ? (
+        {editing ? (
+          <>
+            <Text style={[styles.label, { color: t.textSecondary }]}>
+              {strings.automation.nameLabel}
+            </Text>
+            <TextInput
+              {...INPUT_TEXT_METRICS}
+              style={[
+                styles.cronField,
+                continuousCorners,
+                { backgroundColor: t.fill, color: t.textBody },
+              ]}
+              accessibilityLabel={strings.automation.nameLabel}
+              placeholder={strings.automation.namePlaceholder}
+              placeholderTextColor={t.textPlaceholder}
+              selectionColor={t.accent}
+              maxLength={ROUTINE_NAME_MAX_LENGTH}
+              multiline={false}
+              numberOfLines={1}
+              returnKeyType="done"
+              submitBehavior="blurAndSubmit"
+              editable={!creating}
+              value={name}
+              onChangeText={value => setName(value.replace(/[\r\n]+/g, ''))}
+              testID="routine-name"
+            />
+          </>
+        ) : null}
+        {editing ? null : (
+          <Text style={[styles.label, { color: t.textSecondary }]}>
+            {strings.automation.expertLabel}
+          </Text>
+        )}
+        {editing ? null : agents.length === 0 ? (
           <Text style={[styles.hint, { color: t.textTertiary }]}>{strings.chatHome.noExperts}</Text>
         ) : (
           <ListGroup>
@@ -226,7 +357,11 @@ export function RoutineBuilderSheet({
           </ListGroup>
         )}
 
-        {schedule === 'briefings' || schedule === 'distill' ? (
+        {!promptEditable ? (
+          <Text style={[styles.hint, { color: t.textSecondary }]}>
+            {strings.automation.scriptPromptHint}
+          </Text>
+        ) : schedule === 'briefings' || schedule === 'distill' ? (
           <Text style={[styles.hint, { color: t.textSecondary }]}>
             {schedule === 'distill'
               ? strings.automation.distillHint
@@ -258,7 +393,7 @@ export function RoutineBuilderSheet({
           {strings.automation.scheduleLabel}
         </Text>
         <View style={styles.chips}>
-          {PRESET_ORDER.map(choice => {
+          {scheduleOrder.map(choice => {
             const active = schedule === choice;
             return (
               <PressableScale
@@ -316,22 +451,42 @@ export function RoutineBuilderSheet({
           </>
         ) : null}
 
+        {editing?.timezone ? (
+          <Text style={[styles.note, { color: t.textTertiary }]}>
+            {strings.automation.scheduleTimezone(editing.timezone)}
+          </Text>
+        ) : null}
+
         {failed ? (
           <Text style={[styles.error, { color: t.danger }]}>
-            {partial ? strings.automation.briefingsPartialFailed : strings.automation.createFailed}
+            {editing
+              ? strings.automation.saveFailed
+              : partial
+                ? strings.automation.briefingsPartialFailed
+                : strings.automation.createFailed}
           </Text>
         ) : null}
 
         <PressableScale
           accessibilityRole="button"
-          accessibilityState={{ disabled: !canCreate }}
-          disabled={!canCreate}
-          style={[styles.create, { backgroundColor: t.accent }]}
-          onPress={() => void create()}
-          testID="routine-create"
+          accessibilityState={{ disabled: !canSubmit }}
+          disabled={!canSubmit}
+          style={[
+            styles.create,
+            { backgroundColor: t.accent },
+            !canSubmit ? styles.createDisabled : null,
+          ]}
+          onPress={() => void (editing ? save() : create())}
+          testID={editing ? 'routine-save' : 'routine-create'}
         >
           <Text style={[styles.createLabel, { color: t.textInverse }]}>
-            {creating ? strings.automation.creating : strings.automation.create}
+            {editing
+              ? creating
+                ? strings.automation.saving
+                : strings.automation.save
+              : creating
+                ? strings.automation.creating
+                : strings.automation.create}
           </Text>
         </PressableScale>
       </View>
@@ -388,6 +543,9 @@ const styles = StyleSheet.create({
   error: {
     ...typeScale.footnote,
   },
+  note: {
+    ...typeScale.footnote,
+  },
   create: {
     borderRadius: radius.card,
     ...continuousCorners,
@@ -395,6 +553,9 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     marginTop: 8,
+  },
+  createDisabled: {
+    opacity: 0.45,
   },
   createLabel: {
     ...typeScale.body,

@@ -159,7 +159,7 @@ Not in upstream 1.0.3b4 yet; served by the `feat/device-tools` branch (hub: `src
 
 ## Cron & proactive care (`cron.py`, `proactive_care.py`)
 
-- `GET/POST /api/agents/{agent_id}/cron` (POST 201: `{name?, trigger:"cron:0 9 * * *"|"interval:3600"|"date:…"|"agently:…", prompt, enabled, task_type?:"text"|"agent", ...}`); `task_type` defaults to `text` (the prompt is posted verbatim as a reminder, no model call) — instruction-style routines must send `agent` to run a real assistant turn. `GET/PATCH/DELETE …/cron/{cron_id}` (toggle via PATCH `enabled`; `task_type` patchable), `POST …/run-now` (204); `GET /api/cron/settings` → `{timezone}`; `GET …/cron/examples`.
+- `GET/POST /api/agents/{agent_id}/cron` (POST 201: `{name?, trigger:"cron:0 9 * * *"|"interval:3600"|"date:…"|"agently:…", prompt, enabled, task_type?:"text"|"agent", ...}`); `task_type` defaults to `text` (the prompt is posted verbatim as a reminder, no model call) — instruction-style routines must send `agent` to run a real assistant turn. `GET/PATCH/DELETE …/cron/{cron_id}` (PATCH is partial — send only changed fields: `enabled` toggles; `name`, `prompt`, `trigger`, `task_type` edit; blank `name` falls back to the prompt prefix; `prompt` ≤ 2000 chars, `name` ≤ 80; `task_type:"script"` jobs carry code or a workspace path in `prompt` and the app never edits that; returns the updated job), `POST …/run-now` (204); `GET /api/cron/settings` → `{timezone}`; `GET …/cron/examples`.
 - `GET/PUT /api/agents/{agent_id}/proactive-care` → `{enabled, active_hours_start, active_hours_end, min_interval_hours, max_interval_hours}`.
 
 ## Token usage (`src/octop/api/routers/usage.py`)

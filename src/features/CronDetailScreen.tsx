@@ -11,6 +11,7 @@ import { CronApi } from '@/core/api/knowledge';
 import type { AgentSummary, CronJob } from '@/core/api/types';
 import { fetchAgents, useAuth } from '@/features/auth';
 import { clearCronDetail, peekCronDetail, seedCronDetail } from '@/features/cron-handoff';
+import { RoutineBuilderSheet } from '@/features/RoutineBuilderSheet';
 import {
   useGatedLoad,
   useTransitionGate,
@@ -26,7 +27,8 @@ import { firstRouteParam } from '@/utils/route-params';
 
 /**
  * Cron routine detail — full prompt, schedule breakdown, live enable toggle,
- * run-now trigger, and delete confirmation for one scheduled job.
+ * edit (the routine builder in edit mode), run-now trigger, and delete
+ * confirmation for one scheduled job.
  */
 export function CronDetailScreen() {
   const tokens = useTokens();
@@ -53,6 +55,10 @@ export function CronDetailScreen() {
   const [failed, setFailed] = useState(false);
   const [notFound, setNotFound] = useState(false);
   const [runNowState, setRunNowState] = useState<'idle' | 'started' | 'failed'>('idle');
+  const [editOpen, setEditOpen] = useState(false);
+  // Bumped per edit so the sheet remounts and seeds its draft from the
+  // latest saved job.
+  const [editSession, setEditSession] = useState(0);
   const requestSeq = useRef(0);
 
   const fetchJob = useCallback(
@@ -162,6 +168,22 @@ export function CronDetailScreen() {
           seedCronDetail(agent, previous);
         }
       });
+  };
+
+  const openEdit = () => {
+    if (!job) {
+      return;
+    }
+    haptics.selection();
+    setEditSession(session => session + 1);
+    setEditOpen(true);
+  };
+
+  const applySaved = (updated: CronJob) => {
+    setJob(updated);
+    if (agent) {
+      seedCronDetail(agent, updated);
+    }
   };
 
   const runNow = () => {
@@ -387,6 +409,11 @@ export function CronDetailScreen() {
 
               <SettingsSection>
                 <SettingsRow
+                  title={strings.automation.edit}
+                  onPress={openEdit}
+                  testID="cron-detail-edit"
+                />
+                <SettingsRow
                   title={strings.automation.runNow}
                   value={
                     runNowState === 'started'
@@ -410,6 +437,18 @@ export function CronDetailScreen() {
           ) : null}
         </ScrollView>
       </SafeAreaView>
+      {job && editSession > 0 ? (
+        <RoutineBuilderSheet
+          key={editSession}
+          mode="edit"
+          visible={editOpen}
+          onClose={() => setEditOpen(false)}
+          agentId={agentId}
+          job={job}
+          timezone={timezone}
+          onSaved={applySaved}
+        />
+      ) : null}
     </View>
   );
 }
