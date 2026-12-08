@@ -23,6 +23,7 @@ import {
   layout,
   motion,
   radius,
+  scaleType,
   typeScale,
   useTokens,
 } from '@/theme';
@@ -69,6 +70,7 @@ export function UserBubble({
   images,
   attachmentNames,
   onPressImage,
+  textScale = 1,
 }: {
   text: string;
   /** Inline image thumbnails (preferred over filename-only chips). */
@@ -77,6 +79,8 @@ export function UserBubble({
   attachmentNames?: string[];
   /** Opens a thumbnail full screen; thumbnails are plain images without it. */
   onPressImage?: (image: BubbleImage) => void;
+  /** The reader's chat text size, as a multiplier of the reading style. */
+  textScale?: number;
 }) {
   const t = useTokens();
   const { t: strings } = useI18n();
@@ -123,7 +127,14 @@ export function UserBubble({
         </Text>
       ))}
       {text ? (
-        <Text selectable style={[styles.bubbleText, { color: t.textBody }]}>
+        <Text
+          selectable
+          style={[
+            styles.bubbleText,
+            scaleType(typeScale.reading, textScale),
+            { color: t.textBody },
+          ]}
+        >
           {text}
         </Text>
       ) : null}
@@ -139,19 +150,22 @@ export function ProcessCard({
   tools,
   thinking,
   steps,
+  defaultExpanded = false,
   onToggle,
 }: {
   tools: number;
   thinking: number;
   /** Reasoning and tool calls of the current turn; the card expands to them. */
   steps?: ProcessStep[];
+  /** Start open (the reader's "expand thinking" preference); a tap still folds it. */
+  defaultExpanded?: boolean;
   /** Reports the new state so the transcript can keep the body in view. */
   onToggle?: (expanded: boolean) => void;
 }) {
   const t = useTokens();
   const { t: strings } = useI18n();
   const reduceMotion = useReducedMotion();
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useState(defaultExpanded);
   const trace = steps ?? [];
   // No trace (history without reasoning, or a turn that only produced text):
   // the row stays a plain summary and shows no affordance it cannot honour.
@@ -163,9 +177,11 @@ export function ProcessCard({
   // The body stays mounted after the first open so collapsing can animate, and
   // its height is driven from what the content measured — that also keeps a
   // trace that grows while streaming from jumping.
-  const [mounted, setMounted] = useState(false);
+  const [mounted, setMounted] = useState(defaultExpanded);
   const contentHeight = useSharedValue(0);
-  const progress = useSharedValue(0);
+  // Already open on mount (expand-by-default with a trace): no opening
+  // animation for every card a history load brings in.
+  const progress = useSharedValue(expanded ? 1 : 0);
 
   useEffect(() => {
     const target = expanded ? 1 : 0;

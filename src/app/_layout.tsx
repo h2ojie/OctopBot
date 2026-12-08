@@ -21,6 +21,7 @@ import { AuthProvider, useAuth } from '@/features/auth';
 import { LoginScreen } from '@/features/LoginScreen';
 import { AppShellProvider, useAppShell } from '@/features/app-shell';
 import { CalendarSyncProvider } from '@/features/calendar-sync';
+import { ChatPreferencesProvider } from '@/features/chat-preferences';
 import { DeviceToolsProvider } from '@/features/device-tools';
 import { NotificationsProvider } from '@/features/notifications';
 import { SessionSocketProvider } from '@/features/session-socket';
@@ -252,7 +253,9 @@ export default function RootLayout() {
       <KeyboardProvider>
         <ThemeProvider storage={expoSecureStorage}>
           <I18nProvider storage={expoSecureStorage}>
-            <RootWithBoundary />
+            <ChatPreferencesProvider storage={expoSecureStorage}>
+              <RootWithBoundary />
+            </ChatPreferencesProvider>
           </I18nProvider>
         </ThemeProvider>
       </KeyboardProvider>

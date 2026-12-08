@@ -173,6 +173,22 @@ export const typeScale: TypeScale = {
 };
 
 /**
+ * A type style grown by `factor` — the reader's chat text size. Size and
+ * leading scale together and round to whole points; the OS font scale still
+ * applies on top when the text renders.
+ */
+export function scaleType<T extends TextStyle>(style: T, factor: number): T {
+  if (factor === 1) {
+    return style;
+  }
+  return {
+    ...style,
+    fontSize: style.fontSize === undefined ? undefined : Math.round(style.fontSize * factor),
+    lineHeight: style.lineHeight === undefined ? undefined : Math.round(style.lineHeight * factor),
+  };
+}
+
+/**
  * Motion constants shared by every animated component, so press feedback
  * and sheets feel like one system.
  */

@@ -1,0 +1,37 @@
+# Chat settings: reply haptics, expand-thinking and text size in Settings.
+# Toggles each preference and puts it back, so the flow leaves the device as
+# it found it (defaults: haptics on, thinking folded, standard text).
+# Android baseline (com.tencent.octopbot).
+appId: com.tencent.octopbot
+---
+- launchApp
+- extendedWaitUntil:
+    visible:
+      id: 'composer-input'
+    timeout: 180000
+- tapOn:
+    id: 'header-menu'
+- tapOn:
+    id: 'drawer-settings'
+- extendedWaitUntil:
+    visible:
+      id: 'settings-reply-haptics'
+    timeout: 30000
+- assertVisible:
+    id: 'settings-reply-haptics-switch'
+- assertVisible:
+    id: 'settings-expand-thinking-switch'
+- assertVisible:
+    id: 'settings-text-size'
+# Each switch flips and flips back.
+- tapOn:
+    id: 'settings-reply-haptics-switch'
+- tapOn:
+    id: 'settings-reply-haptics-switch'
+- tapOn:
+    id: 'settings-expand-thinking-switch'
+- tapOn:
+    id: 'settings-expand-thinking-switch'
+# Text size: pick the largest, then return to the default.
+- tapOn: 'Larger|更大'
+- tapOn: 'Standard|标准'
