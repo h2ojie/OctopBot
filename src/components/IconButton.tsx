@@ -16,6 +16,8 @@ interface IconButtonProps {
   size?: number;
   testID?: string;
   disabled?: boolean;
+  /** Work is in flight (a stop being confirmed, speech being transcribed). */
+  busy?: boolean;
   /**
    * On/off state for toggle buttons, announced by VoiceOver / TalkBack.
    * Leave undefined for plain actions.
@@ -31,6 +33,7 @@ export function IconButton({
   size = layout.hitTarget,
   testID,
   disabled,
+  busy,
   selected,
 }: IconButtonProps) {
   const t = useTokens();
@@ -40,7 +43,11 @@ export function IconButton({
     <PressableScale
       accessibilityRole="button"
       accessibilityLabel={label}
-      accessibilityState={selected === undefined ? undefined : { selected }}
+      accessibilityState={
+        busy || selected !== undefined
+          ? { ...(busy ? { busy: true } : {}), ...(selected !== undefined ? { selected } : {}) }
+          : undefined
+      }
       testID={testID}
       disabled={disabled}
       onPress={onPress}

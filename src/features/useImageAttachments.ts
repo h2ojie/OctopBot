@@ -16,7 +16,7 @@ import { useAuth } from '@/features/auth';
 import { useI18n } from '@/i18n/I18nProvider';
 import { pickDocuments } from '@/platform/document-picker';
 import { openAppSettings } from '@/platform/linking';
-import { MediaPickerError, pickImages } from '@/platform/media-picker';
+import { MediaPickerError, pickImages, type PickedImage } from '@/platform/media-picker';
 import { localFilePart } from '@/platform/multipart';
 
 interface PendingState {
@@ -64,6 +64,13 @@ export function useImageAttachments(agentId: string) {
     scopeRef.current = { agentId, sessionGeneration };
   }, [agentId, sessionGeneration]);
 
+  // Picked files by chip id, so a failed upload can be sent again without
+  // asking the user to pick the file a second time. The scope says which
+  // expert + login the chip belongs to, so files of replaced chips are let go.
+  const sourcesRef = useRef(
+    new Map<string, { file: PickedImage; agentId: string; generation: number }>(),
+  );
+
   const patch = useCallback(
     (targetAgent: string, generation: number, id: string, next: Partial<PendingAttachment>) => {
       setState(prev =>
@@ -96,6 +103,46 @@ export function useImageAttachments(agentId: string) {
     strings.attachments.permissionDenied,
     strings.common.cancel,
   ]);
+
+  /** Uploads one picked file into its chip; returns the alert detail on failure. */
+  const uploadOne = useCallback(
+    async (
+      scope: { agentId: string; sessionGeneration: number },
+      id: string,
+      file: PickedImage,
+    ): Promise<string | null> => {
+      const stale = () =>
+        scopeRef.current.agentId !== scope.agentId ||
+        scopeRef.current.sessionGeneration !== scope.sessionGeneration;
+      try {
+        const result = await new AgentsApi(httpClient).upload(
+          scope.agentId,
+          localFilePart({
+            uri: file.uri,
+            name: file.filename,
+            type: file.mimeType,
+          }),
+        );
+        if (!stale()) {
+          patch(scope.agentId, scope.sessionGeneration, id, {
+            status: 'ready',
+            attachment: toTurnAttachment(result, { localUri: file.uri }),
+          });
+        }
+        return null;
+      } catch (cause) {
+        // A chip removed while it uploaded gets no alert.
+        if (stale() || !sourcesRef.current.has(id)) {
+          return null;
+        }
+        patch(scope.agentId, scope.sessionGeneration, id, { status: 'failed' });
+        return cause instanceof OctopApiError && cause.message
+          ? `${file.filename}: ${cause.message}`
+          : file.filename;
+      }
+    },
+    [httpClient, patch],
+  );
 
   const pickAsync = useCallback(
     async (source: AttachSource) => {
@@ -154,43 +201,31 @@ export function useImageAttachments(agentId: string) {
             : items,
       }));
 
-      const api = new AgentsApi(httpClient);
-      const failed: string[] = [];
-      await Promise.all(
-        accepted.map(async (file, index) => {
-          const id = items[index].id;
-          try {
-            const result = await api.upload(
-              startScope.agentId,
-              localFilePart({
-                uri: file.uri,
-                name: file.filename,
-                type: file.mimeType,
-              }),
-            );
-            if (!stale()) {
-              patch(startScope.agentId, startScope.sessionGeneration, id, {
-                status: 'ready',
-                attachment: toTurnAttachment(result, { localUri: file.uri }),
-              });
-            }
-          } catch (cause) {
-            if (!stale()) {
-              const detail =
-                cause instanceof OctopApiError && cause.message
-                  ? `${file.filename}: ${cause.message}`
-                  : file.filename;
-              failed.push(detail);
-              patch(startScope.agentId, startScope.sessionGeneration, id, { status: 'failed' });
-            }
-          }
+      // Chips of another expert or login were just replaced; let their files go.
+      for (const [id, source] of sourcesRef.current) {
+        if (
+          source.agentId !== startScope.agentId ||
+          source.generation !== startScope.sessionGeneration
+        ) {
+          sourcesRef.current.delete(id);
+        }
+      }
+      accepted.forEach((file, index) =>
+        sourcesRef.current.set(items[index].id, {
+          file,
+          agentId: startScope.agentId,
+          generation: startScope.sessionGeneration,
         }),
       );
-      if (failed.length > 0) {
-        alertProblem(strings.attachments.uploadFailed(failed.join(', ')));
+      const failed = await Promise.all(
+        accepted.map((file, index) => uploadOne(startScope, items[index].id, file)),
+      );
+      const details = failed.filter((detail): detail is string => detail !== null);
+      if (details.length > 0) {
+        alertProblem(strings.attachments.uploadFailed(details.join(', ')));
       }
     },
-    [alertPermissionDenied, alertProblem, httpClient, patch, strings.attachments],
+    [alertPermissionDenied, alertProblem, httpClient, strings.attachments, uploadOne],
   );
 
   /** Fire-and-forget for UI callbacks; problems surface as alerts. */
@@ -201,11 +236,32 @@ export function useImageAttachments(agentId: string) {
     [pickAsync],
   );
 
+  /** Uploads a failed chip's file again; a no-op when the file is no longer held. */
+  const retry = useCallback(
+    (id: string) => {
+      const source = sourcesRef.current.get(id);
+      if (!source) {
+        return;
+      }
+      const { file } = source;
+      const scope = { ...scopeRef.current };
+      patch(scope.agentId, scope.sessionGeneration, id, { status: 'uploading' });
+      void uploadOne(scope, id, file).then(detail => {
+        if (detail !== null) {
+          alertProblem(strings.attachments.uploadFailed(detail));
+        }
+      });
+    },
+    [alertProblem, patch, strings.attachments, uploadOne],
+  );
+
   const remove = useCallback((id: string) => {
+    sourcesRef.current.delete(id);
     setState(prev => ({ ...prev, items: prev.items.filter(item => item.id !== id) }));
   }, []);
 
   const clear = useCallback(() => {
+    sourcesRef.current.clear();
     setState(prev => ({ ...prev, items: [] }));
   }, []);
 
@@ -213,6 +269,8 @@ export function useImageAttachments(agentId: string) {
    * composer) as ready chips — no re-upload, they live in the workspace. */
   const seed = useCallback(
     (attachments: TurnAttachment[]) => {
+      // Seeded chips replace every chip, and are already uploaded.
+      sourcesRef.current.clear();
       setState({
         agentId,
         generation: sessionGeneration,
@@ -229,5 +287,5 @@ export function useImageAttachments(agentId: string) {
     [agentId, sessionGeneration],
   );
 
-  return { pending, pick, remove, clear, seed };
+  return { pending, pick, retry, remove, clear, seed };
 }

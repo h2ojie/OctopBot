@@ -234,6 +234,7 @@ export default function ChatHomeScreen() {
     };
   }, [ready, user, httpClient, rosterAttempt]);
 
+
   const grouped = useMemo(
     () => groupExpertsByConnection(agents, strings.experts.localGroup),
     [agents, strings.experts.localGroup],
@@ -243,6 +244,7 @@ export default function ChatHomeScreen() {
   // Fetch the selected expert's quick prompts whenever the pick changes.
   useEffect(() => {
     if (!selected) {
+       
       // eslint-disable-next-line react-hooks/set-state-in-effect -- reset on the null branch only
       setPrompts([]);
       setWelcome(null);
@@ -347,9 +349,12 @@ export default function ChatHomeScreen() {
     attachments?: TurnAttachment[],
     mode: 'send' | 'draft' = 'send',
     handedOffIds?: string[],
-  ) => {
+  ): boolean => {
+    // No expert yet (still loading, failed, or none on the server): keep the
+    // draft and let the picker say why.
     if (!selected) {
-      return;
+      setPickerOpen(true);
+      return false;
     }
     // Attachments hand off in memory — never through route params.
     const hasAttachments = attachments !== undefined && attachments.length > 0;
@@ -371,6 +376,7 @@ export default function ChatHomeScreen() {
         ...(handoff ? { handoff } : { prompt: promptText }),
       },
     });
+    return true;
   };
 
   // "New conversation" on the blank chat home: reset in place and let the
@@ -514,9 +520,11 @@ export default function ChatHomeScreen() {
                     attachmentFlow.pending.filter(p => p.status === 'ready').map(p => p.id),
                   )
                 }
+                canSend={selected !== null}
                 onPickImages={selected ? attachmentFlow.pick : undefined}
                 pendingAttachments={attachmentFlow.pending}
                 onRemovePending={attachmentFlow.remove}
+                onRetryPending={attachmentFlow.retry}
               />
             </View>
           )}
