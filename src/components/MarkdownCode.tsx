@@ -1,13 +1,16 @@
 import {
+  FlatList,
   Modal,
   ScrollView,
   StyleSheet,
   Text,
   View,
+  useWindowDimensions,
   type StyleProp,
   type TextStyle,
 } from 'react-native';
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
+import { useReducedMotion } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Check, Copy, Maximize2, WrapText, X } from 'lucide-react-native';
 import Svg, { Defs, LinearGradient, Rect, Stop } from 'react-native-svg';
@@ -16,15 +19,24 @@ import { IconButton } from '@/components/IconButton';
 import { PressableScale } from '@/components/PressableScale';
 import { useI18n } from '@/i18n/I18nProvider';
 import { copyText } from '@/platform/clipboard';
+import { haptics } from '@/platform/haptics';
 import { CODE_FONT } from '@/theme/code-font';
 import { resolveSyntaxColors } from '@/theme/syntax-colors';
 import { continuousCorners, layout, radius, typeScale, useTheme } from '@/theme';
+import { codeClipHeight, codeGutterWidth, splitSpanLines } from '@/utils/code-lines';
 import { highlightToSpans, type SyntaxRole, type SyntaxSpan } from '@/utils/syntax-highlight';
 
 /** Code text metrics — near-body size, roomy leading (fences are reading text). */
-const CODE_TEXT = { fontFamily: CODE_FONT, fontSize: 14, lineHeight: 21 } as const;
+const CODE_TEXT = typeScale.codeBody;
 /** Conversation fences clip past this many lines; the viewer shows the rest. */
 const CLIP_LINES = 9;
+/** Padding around fence code, on every side. */
+const CODE_PAD = 12;
+/** Viewer gutter: space before the widest number and between it and the rule. */
+const GUTTER_LEAD = 8;
+const GUTTER_TRAIL = 10;
+/** Vertical padding of the viewer body. */
+const VIEWER_PAD = 12;
 
 /**
  * Fenced code block for chat markdown, per the Doubao benchmark: a visible
@@ -35,6 +47,7 @@ const CLIP_LINES = 9;
 export function CodeFence({ code, language }: { code: string; language?: string }) {
   const { tokens, resolvedMode } = useTheme();
   const { t: strings } = useI18n();
+  const { fontScale } = useWindowDimensions();
   const [viewerOpen, setViewerOpen] = useState(false);
   const body = code.replace(/\n$/, '');
   const spans = useMemo(() => highlightToSpans(body, language), [body, language]);
@@ -66,7 +79,20 @@ export function CodeFence({ code, language }: { code: string; language?: string 
           </IconButton>
         </View>
       </View>
-      <View style={clipped ? { maxHeight: CLIP_LINES * CODE_TEXT.lineHeight + 24 } : null}>
+      <View
+        style={
+          clipped
+            ? {
+                maxHeight: codeClipHeight(
+                  CLIP_LINES,
+                  CODE_TEXT.lineHeight,
+                  fontScale,
+                  CODE_PAD * 2,
+                ),
+              }
+            : null
+        }
+      >
         <ScrollView
           horizontal
           nestedScrollEnabled
@@ -123,6 +149,15 @@ function CopyButton({ code, size = 32 }: { code: string; size?: number }) {
   const { tokens } = useTheme();
   const { t: strings } = useI18n();
   const [copied, setCopied] = useState(false);
+
+  useEffect(() => {
+    if (!copied) {
+      return;
+    }
+    const timer = setTimeout(() => setCopied(false), 1600);
+    return () => clearTimeout(timer);
+  }, [copied]);
+
   return (
     <IconButton
       label={copied ? strings.code.copied : strings.code.copy}
@@ -132,8 +167,8 @@ function CopyButton({ code, size = 32 }: { code: string; size?: number }) {
           if (!ok) {
             return;
           }
+          haptics.selection();
           setCopied(true);
-          setTimeout(() => setCopied(false), 1600);
         });
       }}
       testID="code-copy"
@@ -148,8 +183,11 @@ function CopyButton({ code, size = 32 }: { code: string; size?: number }) {
 }
 
 /**
- * Full-screen code viewer: line-number gutter synced by a shared vertical
- * scroll, horizontal scroll or wrap by toggle, copy and close in the header.
+ * Full-screen code viewer: line-number gutter, horizontal scroll or wrap by
+ * toggle, copy and close in the header. Unwrapped, every line is one line
+ * tall, so a single gutter column shares the vertical scroll with the code.
+ * Wrapped, a line can take several rows, so each line gets its own row with
+ * its number, in a virtualized list for long files.
  */
 function CodeViewer({
   visible,
@@ -169,15 +207,27 @@ function CodeViewer({
   const { tokens } = useTheme();
   const { t: strings } = useI18n();
   const insets = useSafeAreaInsets();
+  const reduceMotion = useReducedMotion();
+  const { fontScale } = useWindowDimensions();
   const [wrap, setWrap] = useState(false);
-  const numbers = useMemo(
-    () =>
-      code
-        .split('\n')
-        .map((_, index) => index + 1)
-        .join('\n'),
-    [code],
-  );
+  const lines = useMemo(() => splitSpanLines(spans), [spans]);
+  const numbers = useMemo(() => lines.map((_, index) => index + 1).join('\n'), [lines]);
+  const gutterStyle = [
+    CODE_TEXT,
+    styles.gutter,
+    {
+      width: codeGutterWidth(
+        lines.length,
+        CODE_TEXT.fontSize,
+        fontScale,
+        GUTTER_LEAD + GUTTER_TRAIL,
+      ),
+      color: tokens.textTertiary,
+      borderRightColor: tokens.borderSubtle,
+    },
+  ];
+  // The last lines must scroll clear of the home indicator.
+  const bodyPad = [styles.viewerPad, { paddingBottom: VIEWER_PAD + insets.bottom }];
   const codeText = (
     <Text selectable style={[CODE_TEXT, { color: colors.plain }]}>
       {spans.map((span, index) => (
@@ -186,7 +236,11 @@ function CodeViewer({
     </Text>
   );
   return (
-    <Modal visible={visible} animationType="slide" onRequestClose={onClose}>
+    <Modal
+      visible={visible}
+      animationType={reduceMotion ? 'fade' : 'slide'}
+      onRequestClose={onClose}
+    >
       <View
         style={[
           styles.viewer,
@@ -207,6 +261,7 @@ function CodeViewer({
             <IconButton
               label={strings.code.wrap}
               size={36}
+              selected={wrap}
               onPress={() => setWrap(w => !w)}
               testID="code-wrap"
             >
@@ -227,25 +282,38 @@ function CodeViewer({
             </IconButton>
           </View>
         </View>
-        <ScrollView
-          style={styles.viewerBody}
-          contentContainerStyle={styles.viewerPad}
-          showsVerticalScrollIndicator={false}
-          showsHorizontalScrollIndicator={false}
-        >
-          <View style={styles.viewerRow}>
-            <Text
-              style={[
-                CODE_TEXT,
-                styles.gutter,
-                { color: tokens.textTertiary, borderRightColor: tokens.borderSubtle },
-              ]}
-            >
-              {numbers}
-            </Text>
-            {wrap ? (
-              <View style={styles.viewerCodeWrap}>{codeText}</View>
-            ) : (
+        {wrap ? (
+          <FlatList
+            style={styles.viewerBody}
+            contentContainerStyle={bodyPad}
+            data={lines}
+            keyExtractor={(_, index) => String(index)}
+            initialNumToRender={60}
+            showsVerticalScrollIndicator={false}
+            showsHorizontalScrollIndicator={false}
+            renderItem={({ item, index }) => (
+              <View style={styles.viewerLine}>
+                <Text style={gutterStyle}>{index + 1}</Text>
+                <Text
+                  selectable
+                  style={[CODE_TEXT, styles.viewerCodeWrap, { color: colors.plain }]}
+                >
+                  {item.map((span, spanIndex) => (
+                    <SyntaxChunk key={spanIndex} span={span} colors={colors} />
+                  ))}
+                </Text>
+              </View>
+            )}
+          />
+        ) : (
+          <ScrollView
+            style={styles.viewerBody}
+            contentContainerStyle={bodyPad}
+            showsVerticalScrollIndicator={false}
+            showsHorizontalScrollIndicator={false}
+          >
+            <View style={styles.viewerRow}>
+              <Text style={gutterStyle}>{numbers}</Text>
               <ScrollView
                 horizontal
                 nestedScrollEnabled
@@ -255,9 +323,9 @@ function CodeViewer({
               >
                 {codeText}
               </ScrollView>
-            )}
-          </View>
-        </ScrollView>
+            </View>
+          </ScrollView>
+        )}
       </View>
     </Modal>
   );
@@ -342,7 +410,7 @@ const styles = StyleSheet.create({
     flexShrink: 1,
   },
   codePad: {
-    padding: 12,
+    padding: CODE_PAD,
   },
   fade: {
     position: 'absolute',
@@ -381,16 +449,19 @@ const styles = StyleSheet.create({
     flex: 1,
   },
   viewerPad: {
-    paddingVertical: 12,
+    paddingTop: VIEWER_PAD,
     paddingRight: 16,
   },
   viewerRow: {
     flexDirection: 'row',
     alignItems: 'flex-start',
   },
+  viewerLine: {
+    // Stretch so the gutter rule runs unbroken down wrapped lines.
+    flexDirection: 'row',
+  },
   gutter: {
-    width: 44,
-    paddingRight: 10,
+    paddingRight: GUTTER_TRAIL,
     borderRightWidth: StyleSheet.hairlineWidth,
     textAlign: 'right',
     fontVariant: ['tabular-nums'],
@@ -401,7 +472,7 @@ const styles = StyleSheet.create({
   },
   viewerCodeWrap: {
     flex: 1,
-    paddingLeft: 12,
+    paddingLeft: CODE_PAD,
   },
   inline: {
     fontSize: typeScale.callout.fontSize,

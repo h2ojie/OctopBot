@@ -4,6 +4,7 @@ import {
   isValidElement,
   useCallback,
   useMemo,
+  useRef,
   useState,
   type ReactElement,
   type ReactNode,
@@ -16,12 +17,17 @@ import {
   type StyleProp,
   type ViewStyle,
 } from 'react-native';
+import Svg, { Defs, LinearGradient, Rect, Stop } from 'react-native-svg';
+
+import { useTheme } from '@/theme';
 
 /**
  * Markdown tables: one shared width per column (measured from the widest
  * cell) so header titles line up with the body grid, cell text wrapped, and
  * horizontal scrolling (with a transient scrollbar) only when the grid is
- * wider than the reading column. Fits-in-viewport tables stay static.
+ * wider than the reading column. A scrollable table fades out at its
+ * trailing edge until scrolled to the end, so cut-off columns read as more
+ * content. Fits-in-viewport tables stay static.
  */
 export function MarkdownTable({
   children,
@@ -30,8 +36,13 @@ export function MarkdownTable({
   children: ReactNode;
   style?: StyleProp<ViewStyle>;
 }) {
+  const { tokens } = useTheme();
   const [viewportW, setViewportW] = useState(0);
   const [contentW, setContentW] = useState(0);
+  const [atEnd, setAtEnd] = useState(false);
+  // Latest offset and widths, read by every handler: layout and content-size
+  // events can land in one batch, before state from the other is rendered.
+  const scroll = useRef({ x: 0, viewport: 0, content: 0 });
   const [measured, setMeasured] = useState<number[][]>([]);
   const colWidths = useMemo(() => {
     const cols: number[] = [];
@@ -66,27 +77,60 @@ export function MarkdownTable({
   });
   // Epsilon avoids flicker from sub-pixel layout.
   const needsScroll = viewportW > 0 && contentW > viewportW + 1;
+  const trackEnd = () => {
+    const { x, viewport, content } = scroll.current;
+    setAtEnd(x + viewport >= content - 1);
+  };
 
   return (
-    <ScrollView
-      horizontal
-      nestedScrollEnabled
-      scrollEnabled={needsScroll}
-      // Exception: tables may show a transient bar while scrolling.
-      // Everywhere else in the app keeps indicators off.
-      showsHorizontalScrollIndicator={needsScroll}
-      showsVerticalScrollIndicator={false}
-      style={styles.scroll}
-      contentContainerStyle={styles.content}
-      onLayout={event => {
-        setViewportW(event.nativeEvent.layout.width);
-      }}
-      onContentSizeChange={width => {
-        setContentW(width);
-      }}
-    >
-      <View style={style}>{grid}</View>
-    </ScrollView>
+    <View style={styles.frame}>
+      <ScrollView
+        horizontal
+        nestedScrollEnabled
+        scrollEnabled={needsScroll}
+        // Exception: tables may show a transient bar while scrolling.
+        // Everywhere else in the app keeps indicators off.
+        showsHorizontalScrollIndicator={needsScroll}
+        showsVerticalScrollIndicator={false}
+        contentContainerStyle={styles.content}
+        scrollEventThrottle={32}
+        onScroll={event => {
+          const { contentOffset, layoutMeasurement, contentSize } = event.nativeEvent;
+          scroll.current = {
+            x: contentOffset.x,
+            viewport: layoutMeasurement.width,
+            content: contentSize.width,
+          };
+          trackEnd();
+        }}
+        onLayout={event => {
+          const width = event.nativeEvent.layout.width;
+          scroll.current.viewport = width;
+          setViewportW(width);
+          trackEnd();
+        }}
+        onContentSizeChange={width => {
+          scroll.current.content = width;
+          setContentW(width);
+          trackEnd();
+        }}
+      >
+        <View style={style}>{grid}</View>
+      </ScrollView>
+      {needsScroll && !atEnd ? (
+        <View pointerEvents="none" style={styles.fade}>
+          <Svg width="100%" height="100%">
+            <Defs>
+              <LinearGradient id="tableFade" x1="0" y1="0" x2="1" y2="0">
+                <Stop offset="0" stopColor={tokens.bg} stopOpacity="0" />
+                <Stop offset="1" stopColor={tokens.bg} stopOpacity="1" />
+              </LinearGradient>
+            </Defs>
+            <Rect x="0" y="0" width="100%" height="100%" fill="url(#tableFade)" />
+          </Svg>
+        </View>
+      ) : null}
+    </View>
   );
 }
 
@@ -125,10 +169,17 @@ function mapRows(
 }
 
 const styles = StyleSheet.create({
-  scroll: {
+  frame: {
     marginVertical: 6,
   },
   content: {
     flexGrow: 0,
+  },
+  fade: {
+    position: 'absolute',
+    top: 0,
+    right: 0,
+    bottom: 0,
+    width: 32,
   },
 });

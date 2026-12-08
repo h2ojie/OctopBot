@@ -16,6 +16,11 @@ interface IconButtonProps {
   size?: number;
   testID?: string;
   disabled?: boolean;
+  /**
+   * On/off state for toggle buttons, announced by VoiceOver / TalkBack.
+   * Leave undefined for plain actions.
+   */
+  selected?: boolean;
 }
 
 /** Icon-only button with a guaranteed 44pt touch target and circular highlight on press. */
@@ -26,6 +31,7 @@ export function IconButton({
   size = layout.hitTarget,
   testID,
   disabled,
+  selected,
 }: IconButtonProps) {
   const t = useTokens();
   const slop = Math.max(0, (layout.hitTarget - size) / 2);
@@ -34,6 +40,7 @@ export function IconButton({
     <PressableScale
       accessibilityRole="button"
       accessibilityLabel={label}
+      accessibilityState={selected === undefined ? undefined : { selected }}
       testID={testID}
       disabled={disabled}
       onPress={onPress}
