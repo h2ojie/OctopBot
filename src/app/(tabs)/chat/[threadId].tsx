@@ -8,7 +8,7 @@ import {
   useState,
   type ReactNode,
 } from 'react';
-import { ActivityIndicator,
+import {
   Alert,
   AppState,
   FlatList,
@@ -34,7 +34,7 @@ import Markdown, { MarkdownIt } from 'react-native-markdown-display';
 import { ScreenHeader, TOP_EDGES } from '@/platform/screen-header';
 import { useTabBarFootprint } from '@/platform/tab-bar';
 import { ChatInput } from '@/components/ChatInput';
-import { EmptyState } from '@/components/ListStates';
+import { ChatSkeleton, EmptyState } from '@/components/ListStates';
 import { ProcessCard, SpeakerLabel, UserBubble, type BubbleImage } from '@/components/ChatPieces';
 import { CodeFence, InlineCode } from '@/components/MarkdownCode';
 import { MarkdownTable } from '@/components/MarkdownTable';
@@ -51,6 +51,12 @@ import {
 } from '@/core/api/threads';
 import type { ServerFrame, TurnAttachment } from '@/core/api/types';
 import { ChatSocket, type ChatConnectionStatus } from '@/core/chat/chat-socket';
+import {
+  historyRetryDelay,
+  hitlFromHistory,
+  normalizeHistoryPage,
+  type HistorySnapshot,
+} from '@/core/chat/history-load';
 import { emptyProcessCounts } from '@/core/chat/process-counts';
 import { createReplyHapticTracker, type ReplyHaptic } from '@/core/chat/reply-haptics';
 import { chatTextScale } from '@/core/chat-preferences';
@@ -148,6 +154,9 @@ const TOKEN_FLUSH_MS = 120;
 /** Bare URLs in replies must read as links (accent, tappable), not prose. */
 const mdParser = MarkdownIt({ typographer: true, linkify: true });
 
+/** Thrown when a reopened thread's history cannot be shown; the screen offers Retry. */
+class HistoryLoadError extends Error {}
+
 const JUMP_ENTER = FadeInDown.duration(motion.state).easing(EASE_OUT);
 const JUMP_EXIT = FadeOutDown.duration(motion.press).easing(EASE_OUT);
 const JUMP_ENTER_REDUCED = FadeIn.duration(motion.press).easing(EASE_OUT);
@@ -224,7 +233,6 @@ export default function ThreadScreen() {
     baseUrl && user && draftThreadId
       ? draftKey({ server: baseUrl, userId: user.id, agentId, threadId: draftThreadId })
       : undefined;
-  const [historyStatus, setHistoryStatus] = useState<'idle' | 'loading' | 'failed'>('idle');
   const instantScrollRef = useRef(false);
   // Screen-reader announcements only speak for the thread on screen.
   const focusedRef = useRef(navigation.isFocused());
@@ -277,6 +285,11 @@ export default function ThreadScreen() {
     }
   }, [deviceTools.pending, chat.threadId, chat.hitl, playReplyHaptic]);
   const [connection, setConnection] = useState<ChatConnectionStatus>('idle');
+  // Reopening a thread: skeleton while the history loads, inline Retry when
+  // it cannot be read (the header only reports the socket).
+  const [historyStatus, setHistoryStatus] = useState<'idle' | 'loading' | 'failed'>(() =>
+    existingThreadId ? 'loading' : 'idle',
+  );
   // Drives the jump-to-latest control; `nearBottomRef` carries the same
   // fact to autoscroll, which must not read state from a stale render.
   const [atBottom, setAtBottom] = useState(true);
@@ -287,6 +300,7 @@ export default function ThreadScreen() {
   const threadRef = useRef<string | null>(null);
   const scrollRef = useRef<FlatList<ChatTurn>>(null);
   const ensureThreadRef = useRef<(() => Promise<string | null>) | null>(null);
+  const reloadHistoryRef = useRef<(() => Promise<void>) | null>(null);
   const nearBottomRef = useRef(true);
   const contentHeightRef = useRef(0);
   const scrollEndTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -537,6 +551,15 @@ export default function ThreadScreen() {
     }
   }, [chat.stopRequested]);
 
+  // The reply that was running when the thread opened finished; history now
+  // holds its prompt and answer in place of the streamed placeholder.
+  const resumedEnded = chat.resumed?.ended === true;
+  useEffect(() => {
+    if (resumedEnded) {
+      void reloadHistoryRef.current?.();
+    }
+  }, [resumedEnded]);
+
   // An expired / rejected token ends the session instead of looping.
   useEffect(() => {
     if (connection === 'unauthorized') {
@@ -636,6 +659,14 @@ export default function ThreadScreen() {
       return;
     }
     let disposed = false;
+    let historyRetryTimer: ReturnType<typeof setTimeout> | null = null;
+    const waitHistoryRetry = (ms: number) =>
+      new Promise<void>(resolve => {
+        historyRetryTimer = setTimeout(() => {
+          historyRetryTimer = null;
+          resolve();
+        }, ms);
+      });
     const socket = new ChatSocket({
       baseUrl,
       path: `/api/agents/${agentId}/chat/ws`,
@@ -652,6 +683,65 @@ export default function ThreadScreen() {
       },
     });
     socketRef.current = socket;
+
+    const applyHistory = (threadId: string, page: HistorySnapshot) => {
+      const exchangeProcesses = exchangeProcessesFromHistory(page.messages);
+      const replay: ChatTurn[] = [];
+      for (let i = 0; i < page.messages.length; i += 1) {
+        const m = page.messages[i];
+        if (m.role !== 'user' && m.role !== 'assistant') {
+          continue;
+        }
+        const text = readableText(m.content);
+        const attachments = m.role === 'user' ? historyAttachments(agentId, m) : undefined;
+        if (!text && (attachments === undefined || attachments.length === 0)) {
+          continue;
+        }
+        const id = `hist-${replay.length}`;
+        if (m.status === 'error') {
+          replay.push({ kind: 'error', id, text: text || (attachments?.[0]?.filename ?? '') });
+        } else if (m.role === 'user') {
+          replay.push({ kind: 'user', id, text, attachments });
+        } else {
+          replay.push({ kind: 'assistant', id, text, process: exchangeProcesses.get(i) });
+        }
+      }
+      const counts = processCountsFromHistory(page.messages);
+      dispatch({
+        type: 'historyLoaded',
+        threadId,
+        turns: replay,
+        // A paused turn comes back as an answerable card (same resume path
+        // as a live `hitl_required`); no pending id means no card.
+        hitl: hitlFromHistory(page.hitlPending, {
+          hitlTitle: stringsRef.current.chat.hitlTitle,
+          hitlQuestionTitle: stringsRef.current.chat.hitlQuestionTitle,
+        }),
+        process: { ...emptyProcessCounts(), tools: counts.tools, thinking: counts.thinking },
+        trace: stepsFromHistory(page.messages),
+        turnActive: page.turnActive,
+      });
+    };
+
+    // A reply that was running when the thread opened has finished: its
+    // prompt and stored answer are in history now, so read the newest page.
+    const reloadHistory = async () => {
+      const threadId = threadRef.current;
+      if (!threadId) {
+        return;
+      }
+      try {
+        const page = normalizeHistoryPage(
+          await new ThreadsApi(httpClientRef.current).history(agentId, threadId, { limit: 50 }),
+        );
+        if (!disposed && !page.loading) {
+          applyHistory(threadId, page);
+        }
+      } catch {
+        // The streamed reply stays on screen; reopening the thread shows its prompt.
+      }
+    };
+    reloadHistoryRef.current = reloadHistory;
 
     // One thread bootstrap per (agent, session) scope; concurrent callers
     // share the in-flight promise and a failure clears it for the next try.
@@ -683,9 +773,7 @@ export default function ThreadScreen() {
       const threads = new ThreadsApi(httpClientRef.current);
       if (existingThreadId) {
         // Opening an existing conversation: replay history, then attach.
-        // Rebind the dashboard session so the next launch resumes this thread.
         const threadId = existingThreadId;
-        void threads.rebind(agentId, threadId).catch(() => undefined);
         dispatch({ type: 'threadReady', threadId });
         setHistoryStatus('loading');
         // The snapshot must be taken at (or after) settle: subscribing
@@ -699,52 +787,40 @@ export default function ThreadScreen() {
           // Quick back during the gate: skip the now-pointless request.
           return null;
         }
-        let page: Awaited<ReturnType<ThreadsApi['history']>>;
+        setHistoryStatus('loading');
+        let page: HistorySnapshot;
         try {
-          page = await threads.history(agentId, threadId, { limit: 50 });
-        } catch (error) {
-          if (!disposed) {
-            setHistoryStatus('failed');
+          page = normalizeHistoryPage(await threads.history(agentId, threadId, { limit: 50 }));
+          // A thread whose history is still being projected answers with an
+          // empty page and a retry hint: ask again (bounded) rather than
+          // presenting the conversation as empty.
+          for (let attempt = 0; ; attempt += 1) {
+            const delay = historyRetryDelay(page, attempt);
+            if (delay === null || disposed) {
+              break;
+            }
+            await waitHistoryRetry(delay);
+            if (disposed) {
+              return null;
+            }
+            page = normalizeHistoryPage(await threads.history(agentId, threadId, { limit: 50 }));
           }
-          throw error;
+        } catch {
+          if (disposed) {
+            return null;
+          }
+          throw new HistoryLoadError();
         }
         if (disposed) {
           return null;
         }
+        if (page.loading) {
+          throw new HistoryLoadError();
+        }
+        applyHistory(threadId, page);
         setHistoryStatus('idle');
         instantScrollRef.current = true;
-        const exchangeProcesses = exchangeProcessesFromHistory(page.messages);
-        const replay: ChatTurn[] = [];
-        for (let i = 0; i < page.messages.length; i += 1) {
-          const m = page.messages[i];
-          if (m.role !== 'user' && m.role !== 'assistant') {
-            continue;
-          }
-          const text = readableText(m.content);
-          const attachments = m.role === 'user' ? historyAttachments(agentId, m) : undefined;
-          if (!text && (attachments === undefined || attachments.length === 0)) {
-            continue;
-          }
-          const id = `hist-${replay.length}`;
-          if (m.status === 'error') {
-            replay.push({ kind: 'error', id, text: text || (attachments?.[0]?.filename ?? '') });
-          } else if (m.role === 'user') {
-            replay.push({ kind: 'user', id, text, attachments });
-          } else {
-            replay.push({ kind: 'assistant', id, text, process: exchangeProcesses.get(i) });
-          }
-        }
-        const counts = processCountsFromHistory(page.messages);
-        dispatch({
-          type: 'historyLoaded',
-          threadId,
-          turns: replay,
-          // History only says "pending" without a pending_id — nothing
-          // actionable to show, so fail closed (no card).
-          hitl: null,
-          process: { ...emptyProcessCounts(), tools: counts.tools, thinking: counts.thinking },
-          trace: stepsFromHistory(page.messages),
-        });
+        setHistoryStatus('idle');
         // Attach once the socket is open: the snapshot covers the stream
         // up to the fetch, and frames from here on append. The history
         // above already rendered, so a slow connect no longer blanks it.
@@ -788,9 +864,16 @@ export default function ThreadScreen() {
       if (inflight?.scope === scope) {
         return inflight.promise;
       }
-      const promise: Promise<string | null> = loadThread().catch(() => {
+      const promise: Promise<string | null> = loadThread().catch((error: unknown) => {
         if (inflight?.promise === promise) {
           inflight = null;
+        }
+        if (error instanceof HistoryLoadError) {
+          // Shown inline with Retry; the socket reports its own state.
+          if (!disposed) {
+            setHistoryStatus('failed');
+          }
+          return null;
         }
         // An auth rejection keeps its own status so the session drops.
         if (!disposed && socket.status !== 'unauthorized') {
@@ -861,9 +944,14 @@ export default function ThreadScreen() {
 
     return () => {
       disposed = true;
+      if (historyRetryTimer !== null) {
+        clearTimeout(historyRetryTimer);
+        historyRetryTimer = null;
+      }
       socket.close();
       socketRef.current = null;
       ensureThreadRef.current = null;
+      reloadHistoryRef.current = null;
     };
     // agentId / params.thread are stable for the life of this route instance.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -1180,6 +1268,12 @@ export default function ThreadScreen() {
     }
   }, []);
 
+  const retryHistory = () => {
+    haptics.selection();
+    setHistoryStatus('loading');
+    reconnect();
+  };
+
   const jumpToLatest = () => {
     haptics.impact('light');
     scrollToBottom(true);
@@ -1231,8 +1325,13 @@ export default function ThreadScreen() {
       ? { tools: traceTools, thinking: traceThinking }
       : { tools: chat.process.tools, thinking: chat.process.thinking };
   const processVisible = processCounts.tools + processCounts.thinking > 0;
+  // A reply resumed on reopen starts as an empty answer until its first token.
   const showTyping =
-    chat.streaming && (lastTurn === null || lastTurn.kind === 'user' || lastTurn.kind === 'hitl');
+    chat.streaming &&
+    (lastTurn === null ||
+      lastTurn.kind === 'user' ||
+      lastTurn.kind === 'hitl' ||
+      (lastTurn.kind === 'assistant' && !lastTurn.text));
   // Once an answer or HITL card exists, the process row belongs at the start
   // of that turn; while still streaming before text arrives, the footer shows it.
   const processInFooter =
@@ -1385,7 +1484,6 @@ export default function ThreadScreen() {
   const speakerName =
     drawerGroups.find(group => group.agentId === agentId)?.name ?? strings.chat.speakerAssistant;
 
-  const historyLoadingVisible = useDelayedFlag(historyStatus === 'loading', 300);
   const historyBanner =
     historyStatus === 'failed' ? (
       <EmptyState
@@ -1393,18 +1491,11 @@ export default function ThreadScreen() {
         title={strings.chat.historyFailed}
         hint={strings.chat.historyFailedHint}
         action={{
-          label: strings.chat.retrySend,
-          onPress: () => {
-            setHistoryStatus('loading');
-            reconnect();
-            void ensureThreadRef.current?.();
-          },
+          label: strings.chat.historyRetry,
+          onPress: retryHistory,
+          testID: 'chat-history-retry',
         }}
       />
-    ) : historyLoadingVisible ? (
-      <View style={styles.historyLoading} testID="thread-history-loading">
-        <ActivityIndicator color={tokens.textSecondary} />
-      </View>
     ) : undefined;
 
   return (
@@ -1441,6 +1532,11 @@ export default function ThreadScreen() {
               ListHeaderComponent={historyBanner}
               ItemSeparatorComponent={TurnSeparator}
               ListFooterComponent={footer ?? undefined}
+              ListEmptyComponent={
+                historyStatus === 'loading' ? (
+                  <ChatSkeleton testID="chat-history-loading" />
+                ) : undefined
+              }
               onScroll={onScroll}
               onScrollBeginDrag={onScrollBeginDrag}
               scrollEventThrottle={16}
@@ -1655,9 +1751,11 @@ const AssistantTurnItem = memo(function AssistantTurnItem({
           onToggle={onProcessToggle}
         />
       ) : null}
-      <Markdown style={mdStyles} rules={mdRules} onLinkPress={onLinkPress} markdownit={mdParser}>
-        {streaming ? `${balanceStreamingMarkdown(text)} ▍` : text}
-      </Markdown>
+      {text ? (
+        <Markdown style={mdStyles} rules={mdRules} onLinkPress={onLinkPress} markdownit={mdParser}>
+          {streaming ? `${balanceStreamingMarkdown(text)} ▍` : text}
+        </Markdown>
+      ) : null}
       {showActions ? (
         <View style={styles.replyActions}>
           <IconButton
@@ -2305,7 +2403,6 @@ const styles = StyleSheet.create({
   },
   turnSeparator: { height: 20 },
   timeSeparator: { ...typeScale.caption1, textAlign: 'center', marginBottom: 12 },
-  historyLoading: { alignItems: 'center', paddingTop: 96 },
   footer: { gap: 20, marginTop: 20 },
   aiCaption: { ...typeScale.caption1, textAlign: 'center', paddingTop: 4 },
   assistantBlock: {

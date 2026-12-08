@@ -158,6 +158,43 @@ export function SkeletonList({ rows = 4 }: { rows?: number }) {
   );
 }
 
+/**
+ * Placeholder transcript while a conversation's history loads: a prompt
+ * bubble on the trailing edge and a few answer lines below it, the shape the
+ * real rows take, so the thread does not read as empty.
+ */
+export function ChatSkeleton({ testID }: { testID?: string }) {
+  const t = useTokens();
+  const { t: strings } = useI18n();
+  const reduceMotion = useReducedMotion();
+  return (
+    <Animated.View
+      accessible
+      accessibilityRole="progressbar"
+      accessibilityLabel={strings.common.loading}
+      testID={testID}
+      style={[styles.chatSkeleton, reduceMotion ? null : pulse]}
+    >
+      {[0, 1].map(index => (
+        <View key={index} style={styles.chatSkeletonExchange}>
+          <View style={[styles.chatSkeletonBubble, { backgroundColor: t.overlaySubtle }]} />
+          <View style={styles.chatSkeletonLines}>
+            <View style={[styles.skeletonLine, { backgroundColor: t.overlaySubtle }]} />
+            <View style={[styles.skeletonLine, { backgroundColor: t.overlaySubtle }]} />
+            <View
+              style={[
+                styles.skeletonLine,
+                styles.skeletonLineShort,
+                { backgroundColor: t.overlaySubtle },
+              ]}
+            />
+          </View>
+        </View>
+      ))}
+    </Animated.View>
+  );
+}
+
 const styles = StyleSheet.create({
   empty: {
     alignItems: 'center',
@@ -249,5 +286,21 @@ const styles = StyleSheet.create({
   },
   skeletonLineShort: {
     width: '45%',
+  },
+  chatSkeleton: {
+    gap: 28,
+  },
+  chatSkeletonExchange: {
+    gap: 16,
+  },
+  chatSkeletonBubble: {
+    alignSelf: 'flex-end',
+    width: '55%',
+    height: 40,
+    borderRadius: radius.card,
+    ...continuousCorners,
+  },
+  chatSkeletonLines: {
+    gap: 10,
   },
 });

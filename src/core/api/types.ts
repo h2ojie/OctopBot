@@ -197,9 +197,25 @@ export interface HistoryPage {
   thread_id: string;
   messages: HistoryMessage[];
   has_more: boolean;
+  /** Always null on the current server; paging is by `offset`. */
   next_cursor: string | null;
+  /**
+   * The thread's history is still being projected server-side: `messages` is
+   * empty and the client should ask again after `history_retry_after_ms`.
+   */
+  history_loading?: boolean;
+  history_retry_after_ms?: number;
+  /** A turn is still streaming; re-subscribe over the chat WebSocket. */
   turn_active: boolean;
-  hitl_pending: boolean;
+  /** The open approval / question of a paused turn, or null. */
+  hitl_pending: HitlPendingPayload | null;
+}
+
+/** `hitl_pending` of a history page: what is needed to answer the pause. */
+export interface HitlPendingPayload {
+  pending_id: string;
+  action_requests?: HitlActionRequest[];
+  review_configs?: HitlReviewConfig[];
 }
 
 // ---------------------------------------------------------------------------
