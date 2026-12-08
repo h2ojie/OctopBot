@@ -4,6 +4,7 @@
  */
 
 import type { HitlRequest, ServerFrame, TurnAttachment } from '../api/types';
+import { mergeChatFiles, type ChatFile } from './chat-files';
 import {
   applyProcessFrame,
   emptyProcessCounts,
@@ -50,7 +51,14 @@ export interface HitlActionSpec {
 
 export type ChatTurn =
   | { kind: 'user'; id: string; text: string; attachments?: TurnAttachment[] }
-  | { kind: 'assistant'; id: string; text: string; process?: TurnProcess }
+  | {
+      kind: 'assistant';
+      id: string;
+      text: string;
+      process?: TurnProcess;
+      /** Files the assistant sent with this answer, drawn under the text. */
+      files?: ChatFile[];
+    }
   | {
       kind: 'error';
       id: string;
@@ -136,6 +144,12 @@ export type ChatTurnAction =
       type: 'frame';
       frame: ServerFrame;
       defaults: { hitlTitle: string; sendFailed: string; hitlQuestionTitle?: string };
+    }
+  | {
+      /** A file from a live `attachment` frame, already parsed by the screen. */
+      type: 'fileReceived';
+      file: ChatFile;
+      threadId?: string;
     }
   | { type: 'hitlDecide'; userMessage?: string }
   | { type: 'hitlFailed'; message: string; restore?: HitlPending | null }
@@ -493,6 +507,11 @@ function turnContentKey(turn: ChatTurn): string {
     const files = (turn.attachments ?? []).map(a => a.workspace_path).join(',');
     return `user:${turn.text}:${files}`;
   }
+  if (turn.kind === 'assistant' && !turn.text && turn.files && turn.files.length > 0) {
+    // A file-only answer: names match across live frames and history, keys
+    // (preview URL vs workspace path) may not.
+    return `assistant::${turn.files.map(f => f.name).join(',')}`;
+  }
   return `${turn.kind}:${turn.text}`;
 }
 
@@ -506,7 +525,58 @@ export function mergeHistoryTurns(existing: ChatTurn[], history: ChatTurn[]): Ch
   const extras = existing.filter(
     t => !seenIds.has(turnDedupeKey(t)) && !seenContent.has(turnContentKey(t)),
   );
-  return extras.length === 0 ? history : [...history, ...extras];
+  if (extras.length === 0) {
+    return history;
+  }
+  return [...withoutFilesLiveAlreadyShows(history, existing, extras), ...extras];
+}
+
+function lastWhere<T>(items: readonly T[], pred: (item: T) => boolean): T | undefined {
+  for (let i = items.length - 1; i >= 0; i -= 1) {
+    if (pred(items[i])) {
+      return items[i];
+    }
+  }
+  return undefined;
+}
+
+function lastIndexWhere<T>(items: readonly T[], pred: (item: T) => boolean): number {
+  for (let i = items.length - 1; i >= 0; i -= 1) {
+    if (pred(items[i])) {
+      return i;
+    }
+  }
+  return -1;
+}
+
+/**
+ * A reload mid-turn finds the delivery tool's row stored but not the answer,
+ * so history ends in a file-only answer while the live answer (text + the
+ * same file) is kept as an extra. Drop that history answer from the current
+ * exchange when the live answer already shows every one of its files.
+ */
+function withoutFilesLiveAlreadyShows(
+  history: ChatTurn[],
+  existing: ChatTurn[],
+  extras: ChatTurn[],
+): ChatTurn[] {
+  const live = lastWhere(existing, t => t.kind === 'assistant');
+  if (live?.kind !== 'assistant' || !live.files?.length || !extras.includes(live)) {
+    return history;
+  }
+  const liveFiles = live.files;
+  const shown = (file: ChatFile) =>
+    liveFiles.some(f => f.key === file.key || (file.name !== '' && f.name === file.name));
+  const exchangeStart = lastIndexWhere(history, t => t.kind === 'user') + 1;
+  const kept = history.filter(
+    (t, i) =>
+      i < exchangeStart ||
+      t.kind !== 'assistant' ||
+      t.text !== '' ||
+      !t.files?.length ||
+      !t.files.every(shown),
+  );
+  return kept.length === history.length ? history : kept;
 }
 
 export function reduceChatTurn(state: ChatTurnState, action: ChatTurnAction): ChatTurnState {
@@ -624,6 +694,39 @@ export function reduceChatTurn(state: ChatTurnState, action: ChatTurnAction): Ch
         idSeq: appended.idSeq,
         streaming: true,
         busy: true,
+      };
+    }
+
+    case 'fileReceived': {
+      if (action.threadId && state.threadId && action.threadId !== state.threadId) {
+        return state;
+      }
+      const last = state.turns[state.turns.length - 1];
+      if (last?.kind === 'assistant') {
+        const files = mergeChatFiles(last.files ?? [], [action.file]);
+        if (files.length === (last.files?.length ?? 0)) {
+          return state;
+        }
+        const turns = state.turns.slice();
+        turns[turns.length - 1] = { ...last, files };
+        return { ...state, turns };
+      }
+      // The file can land before any text: it opens the answer, and the
+      // tokens that follow flush into the same turn.
+      const { id, idSeq } = nextId(state, 'a');
+      return {
+        ...state,
+        idSeq,
+        turns: [
+          ...state.turns,
+          {
+            kind: 'assistant',
+            id,
+            text: '',
+            process: buildTurnProcess(state.trace, state.process),
+            files: [action.file],
+          },
+        ],
       };
     }
 

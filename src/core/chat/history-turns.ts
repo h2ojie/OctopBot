@@ -1,0 +1,78 @@
+/**
+ * Replays a history page into the transcript the thread screen draws.
+ */
+
+import { historyAttachments, readableText } from '../api/threads';
+import type { HistoryMessage } from '../api/types';
+import { chatFilesFromHistory, mergeChatFiles, type ChatFile } from './chat-files';
+import { exchangeProcessesFromHistory } from './process-steps';
+import type { ChatTurn } from './turn-reducer';
+
+/**
+ * User and assistant rows become turns; tool rows contribute only the files
+ * they delivered. A file waits for the next answer of the same exchange
+ * (a delivery tool runs before the reply that announces it); an exchange
+ * that ends without one gets a file-only answer so nothing is dropped.
+ */
+export function turnsFromHistory(agentId: string, messages: HistoryMessage[]): ChatTurn[] {
+  const exchangeProcesses = exchangeProcessesFromHistory(messages);
+  const turns: ChatTurn[] = [];
+  let pending: ChatFile[] = [];
+  // Index of this exchange's latest answer, for files that follow it.
+  let answerIndex = -1;
+
+  const flush = () => {
+    if (pending.length === 0) {
+      return;
+    }
+    const answer = answerIndex >= 0 ? turns[answerIndex] : undefined;
+    if (answer?.kind === 'assistant') {
+      turns[answerIndex] = { ...answer, files: mergeChatFiles(answer.files ?? [], pending) };
+    } else {
+      turns.push({ kind: 'assistant', id: `hist-${turns.length}`, text: '', files: pending });
+    }
+    pending = [];
+  };
+
+  for (let i = 0; i < messages.length; i += 1) {
+    const m = messages[i];
+    if (m.role === 'tool') {
+      // Team rooms tag each member's rows; their files live in that member's workspace.
+      pending = mergeChatFiles(pending, chatFilesFromHistory(m, m.agent_id ?? agentId));
+      continue;
+    }
+    if (m.role !== 'user' && m.role !== 'assistant') {
+      continue;
+    }
+    if (m.role === 'user') {
+      flush();
+      answerIndex = -1;
+    } else {
+      pending = mergeChatFiles(pending, chatFilesFromHistory(m, m.agent_id ?? agentId));
+    }
+    const text = readableText(m.content);
+    const attachments = m.role === 'user' ? historyAttachments(agentId, m) : undefined;
+    const hasFiles = m.role === 'assistant' && pending.length > 0 && m.status !== 'error';
+    if (!text && (attachments === undefined || attachments.length === 0) && !hasFiles) {
+      continue;
+    }
+    const id = `hist-${turns.length}`;
+    if (m.status === 'error') {
+      turns.push({ kind: 'error', id, text: text || (attachments?.[0]?.filename ?? '') });
+    } else if (m.role === 'user') {
+      turns.push({ kind: 'user', id, text, attachments });
+    } else {
+      turns.push({
+        kind: 'assistant',
+        id,
+        text,
+        process: exchangeProcesses.get(i),
+        ...(pending.length > 0 ? { files: pending } : {}),
+      });
+      pending = [];
+      answerIndex = turns.length - 1;
+    }
+  }
+  flush();
+  return turns;
+}

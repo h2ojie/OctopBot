@@ -83,10 +83,17 @@ Server → client (broadcast frames carry `thread_id`):
 - Streaming: `token {content}` (text delta), `reasoning {content}` (thinking delta), `tool_call_chunk {name, args, index, display_name}`, `tool_result {name, id, output, artifact?, display_name}`, `state_update {node}`.
 - `hitl_required {request:{pending_id, action_requests?, review_configs?, …}}` — turn pauses; resume via SSE below. Action requests include tool confirmation and `ask_user_question` (questions with options); review configs specify `allowed_decisions` (`approve`, `reject`, `respond`, `edit`).
 - `done {duration_ms?, conversation_mode?, pending_plan_path?, hitl_paused?, team_member_continuing?}` — errors are always followed by `done`.
-- `error {message, error_code?}`, `thread_title {title}`, `attachment {kind, mime_type, data(base64), filename?}`.
+- `error {message, error_code?}`, `thread_title {title}`, `attachment {kind, url?, preview_url?, path?, mime_type?, filename?, data?}` (see Files the assistant sends).
 - Steering: `steer.ack/queued/drained/discarded/removed/queue_snapshot` (mid-turn steering, 1.0.2b8+).
 
 **Busy-thread rules**: `delivery:"auto"` while busy → steer (requires `client_pending_id` + `expected_turn_id`, else `steer.rejected`); `follow_up` while busy → rejected; new steers rejected while an HITL card is pending.
+
+### Files the assistant sends
+
+Only delivery tools push files (`send_file`, `send_file_to_user`, `generate_image`, `generate_video`, `generate_3d`, `desktop_screenshot`, `mobile_screenshot` — `MEDIA_PUSH_TOOL_BASES` in `infra/gateway/media/tool_media.py`). The web console shows pictures in a preview group, video inline, and other files as a download card (`ToolMediaStrip` / `MessageFileCard`). The app shows pictures inline (tap for a full-screen viewer) and everything else, including video and audio, as a card that downloads with the session token and opens in the system viewer.
+
+- **Live**: an `attachment` frame next to the delivery tool's `tool_result`. Workspace shape: `{kind:"image"|"video"|"audio"|"file", url, preview_url, path?, filename?, mime_type?}`. `url` is server-relative and JWT-protected: `/api/agents/{id}/media/preview?source=…` for pictures, video and audio, `/api/agents/{id}/workspace/download?path=…` for other files. A `kind:"file"` frame is downloaded through `workspace/download?path=<path>` whenever `path` is present, because the preview endpoint serves images and video only. Inline shape when the file could not be copied into the workspace: `{kind, mime_type, data(base64), filename?}`.
+- **History**: the same files come back as content blocks `{type, workspace_path, filename?, media_type?}` on the tool row and on assistant rows that stored outbound attachments. The app hangs them under the answer of that exchange. In team rooms the row's `agent_id` names the workspace. Pictures, video and audio load through `media/preview`; other files through `workspace/download`. SVG is offered as a file, not drawn inline.
 
 ## HITL resume — SSE (`src/octop/api/routers/chat/routes.py`, `sse.py`)
 

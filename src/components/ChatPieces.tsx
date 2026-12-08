@@ -13,6 +13,7 @@ import { PressableScale } from '@/components/PressableScale';
 import { EXPERT_ICONS } from '@/components/expert-icons';
 import { IconArrowRight, IconChevronSmall, IconGlobe } from '@/components/icons';
 import { useI18n } from '@/i18n/I18nProvider';
+import type { FileSource } from '@/platform/file-opener';
 import { RemoteImage } from '@/platform/remote-image';
 import { CODE_FONT } from '@/theme/code-font';
 import {
@@ -32,6 +33,8 @@ export interface BubbleImage {
   uri: string;
   headers?: Record<string, string>;
   label: string;
+  /** Server copy the full-screen viewer can share; absent for local picks. */
+  source?: FileSource;
 }
 
 /** Suggestion pill per design: white surface, radius 8, trailing arrow — 44pt tall.
@@ -65,30 +68,48 @@ export function UserBubble({
   text,
   images,
   attachmentNames,
+  onPressImage,
 }: {
   text: string;
   /** Inline image thumbnails (preferred over filename-only chips). */
   images?: BubbleImage[];
   /** Non-image filenames (or image fallback when no resolvable URI). */
   attachmentNames?: string[];
+  /** Opens a thumbnail full screen; thumbnails are plain images without it. */
+  onPressImage?: (image: BubbleImage) => void;
 }) {
   const t = useTokens();
+  const { t: strings } = useI18n();
   const hasImages = images !== undefined && images.length > 0;
   return (
     <View style={[styles.bubble, { backgroundColor: t.overlaySubtle }]}>
       {hasImages ? (
         <View style={styles.bubbleImages} testID="chat-bubble-images">
-          {images.map((image, index) => (
-            <RemoteImage
-              key={`${image.uri}-${index}`}
-              uri={image.uri}
-              headers={image.headers}
-              accessibilityLabel={image.label}
-              testID={`chat-bubble-image-${index}`}
-              style={styles.bubbleThumb}
-              contentFit="cover"
-            />
-          ))}
+          {images.map((image, index) => {
+            const thumb = (
+              <RemoteImage
+                uri={image.uri}
+                headers={image.headers}
+                accessibilityLabel={onPressImage ? undefined : image.label}
+                testID={`chat-bubble-image-${index}`}
+                style={styles.bubbleThumb}
+                contentFit="cover"
+              />
+            );
+            return onPressImage ? (
+              <PressableScale
+                key={`${image.uri}-${index}`}
+                accessibilityRole="imagebutton"
+                accessibilityLabel={image.label}
+                accessibilityHint={strings.chat.imageOpenHint}
+                onPress={() => onPressImage(image)}
+              >
+                {thumb}
+              </PressableScale>
+            ) : (
+              <View key={`${image.uri}-${index}`}>{thumb}</View>
+            );
+          })}
         </View>
       ) : null}
       {attachmentNames?.map((name, index) => (

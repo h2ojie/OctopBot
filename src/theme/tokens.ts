@@ -60,6 +60,26 @@ export interface ThemeTokens {
   shadow: string;
   /** Lift under pills and chips (design: black 3%, y 4, radius 20). */
   shadowSoft: string;
+  /**
+   * File-card glyph: a sheet of paper whose bottom band names the type.
+   * Band colors follow the type's own convention (PDF red, Word blue, …);
+   * the label on the band is `fileBandInk`. The glyph is decoration — the
+   * type is also spelled out in the card's text.
+   */
+  filePaper: string;
+  fileFold: string;
+  fileBandInk: string;
+  fileBandPdf: string;
+  fileBandWord: string;
+  fileBandSheet: string;
+  fileBandSlides: string;
+  fileBandArchive: string;
+  fileBandOther: string;
+  /** Full-screen photo viewer: black in both modes, as in Photos. */
+  mediaBackdrop: string;
+  /** Glyphs over a photo, and the dimmed disc behind them. */
+  mediaControl: string;
+  mediaControlFill: string;
 }
 
 export const spacing = {
@@ -197,6 +217,18 @@ export const lightTokens: ThemeTokens = {
   successSoft: 'rgba(43,154,102,0.12)',
   shadow: 'rgba(0,0,0,0.05)',
   shadowSoft: 'rgba(0,0,0,0.03)',
+  filePaper: '#FFFFFF',
+  fileFold: '#DCDDE1',
+  fileBandInk: '#FFFFFF',
+  fileBandPdf: '#E5484D',
+  fileBandWord: '#2F6FEB',
+  fileBandSheet: '#1F9D55',
+  fileBandSlides: '#E5661A',
+  fileBandArchive: '#8E4EC6',
+  fileBandOther: '#7D808C',
+  mediaBackdrop: '#000000',
+  mediaControl: '#FFFFFF',
+  mediaControlFill: 'rgba(28,28,30,0.55)',
 };
 
 export const darkTokens: ThemeTokens = {
@@ -228,6 +260,18 @@ export const darkTokens: ThemeTokens = {
   successSoft: 'rgba(76,195,138,0.16)',
   shadow: 'rgba(0,0,0,0.40)',
   shadowSoft: 'rgba(0,0,0,0.30)',
+  filePaper: '#E9EAEE',
+  fileFold: '#BFC2CA',
+  fileBandInk: '#FFFFFF',
+  fileBandPdf: '#E5484D',
+  fileBandWord: '#2F6FEB',
+  fileBandSheet: '#1F9D55',
+  fileBandSlides: '#E5661A',
+  fileBandArchive: '#8E4EC6',
+  fileBandOther: '#7D808C',
+  mediaBackdrop: '#000000',
+  mediaControl: '#FFFFFF',
+  mediaControlFill: 'rgba(28,28,30,0.55)',
 };
 
 /** Style helpers so components never hardcode token values. */

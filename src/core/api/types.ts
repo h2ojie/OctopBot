@@ -156,7 +156,19 @@ export type ContentBlock =
       output: unknown;
       artifact?: unknown;
       error_code?: string;
-    };
+    }
+  | HistoryFileBlock;
+
+/**
+ * A file a delivery tool sent, kept on tool / assistant history rows next to
+ * the text (`_append_history_attachments` in the server's chat serializer).
+ */
+export interface HistoryFileBlock {
+  type: 'image' | 'file' | 'video' | 'audio';
+  workspace_path: string;
+  filename?: string;
+  media_type?: string;
+}
 
 /** History UI metadata for files the user attached on a prior turn. */
 export interface InboundAttachmentMeta {
@@ -303,6 +315,26 @@ export type ClientFrame =
     }
   | { type: 'device_tool_result'; call_id: string; output?: unknown; error?: string };
 
+/**
+ * A file the assistant sent during a turn. Workspace files arrive as a
+ * JWT-protected `url` (`workspace/download` or `media/preview`) with an
+ * optional `path`; files the server could not copy into the workspace
+ * arrive inline as base64 `data` (`tool_media.py`, `ws_channel.py`).
+ */
+export interface AttachmentFrame {
+  type: 'attachment';
+  kind: 'image' | 'video' | 'audio' | 'file' | string;
+  url?: string;
+  preview_url?: string;
+  path?: string;
+  data?: string;
+  mime_type?: string;
+  filename?: string;
+  alt_text?: string;
+  thread_id?: string;
+  turn_id?: string;
+}
+
 export type ServerFrame =
   | { type: 'turn.started'; turn_id: string; seq: number; phase: string; thread_id?: string }
   | { type: 'turn.resumed'; thread_id?: string }
@@ -354,7 +386,7 @@ export type ServerFrame =
     }
   | { type: 'error'; message: string; error_code?: string; thread_id?: string }
   | { type: 'thread_title'; thread_id: string; title: string }
-  | { type: 'attachment'; kind: string; mime_type: string; data: string; filename?: string }
+  | AttachmentFrame
   | { type: 'pong' }
   | { type: 'turn_status'; thread_id: string; active: boolean }
   | {

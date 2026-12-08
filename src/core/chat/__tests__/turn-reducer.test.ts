@@ -578,3 +578,89 @@ describe('interactive HITL question cards', () => {
     expect(state.hitl?.process).toMatchObject({ tools: 1, thinking: 1 });
   });
 });
+
+describe('fileReceived', () => {
+  const pdf = {
+    key: 'path:outbound/plan.pdf',
+    name: 'plan.pdf',
+    kind: 'pdf' as const,
+    url: '/api/agents/main/workspace/download?path=outbound%2Fplan.pdf',
+  };
+
+  it('opens an answer when the file lands before any text, and tokens join it', () => {
+    let state = reduceChatTurn(initialChatTurnState(), { type: 'threadReady', threadId: 't-1' });
+    state = reduceChatTurn(state, { type: 'userSend', text: 'plan' });
+    state = reduceChatTurn(state, { type: 'fileReceived', file: pdf, threadId: 't-1' });
+    state = reduceChatTurn(state, { type: 'flushTokens', delta: 'Here it is.' });
+    expect(state.turns).toHaveLength(2);
+    const answer = state.turns[1];
+    expect(answer.kind).toBe('assistant');
+    if (answer.kind !== 'assistant') {
+      return;
+    }
+    expect(answer.text).toBe('Here it is.');
+    expect(answer.files).toEqual([pdf]);
+  });
+
+  it('adds to the streaming answer and skips a repeat of the same file', () => {
+    let state = reduceChatTurn(initialChatTurnState(), { type: 'threadReady', threadId: 't-1' });
+    state = reduceChatTurn(state, { type: 'flushTokens', delta: 'Sending' });
+    state = reduceChatTurn(state, { type: 'fileReceived', file: pdf });
+    const once = state;
+    state = reduceChatTurn(state, { type: 'fileReceived', file: pdf });
+    expect(state).toBe(once);
+    const answer = state.turns[0];
+    expect(answer.kind === 'assistant' && answer.files?.length).toBe(1);
+  });
+
+  it('drops a file for another thread', () => {
+    let state = reduceChatTurn(initialChatTurnState(), { type: 'threadReady', threadId: 't-1' });
+    state = reduceChatTurn(state, { type: 'fileReceived', file: pdf, threadId: 't-2' });
+    expect(state.turns).toHaveLength(0);
+  });
+
+  it('dedupes live answers with files against history by text, then by file name', () => {
+    const fromHistory = { ...pdf, key: 'path:other-key' };
+    const live: ChatTurn[] = [
+      { kind: 'assistant', id: 'a-1', text: 'Here it is.', files: [pdf] },
+      { kind: 'assistant', id: 'a-2', text: '', files: [pdf] },
+    ];
+    const history: ChatTurn[] = [
+      { kind: 'assistant', id: 'hist-0', text: 'Here it is.', files: [fromHistory] },
+      { kind: 'assistant', id: 'hist-1', text: '', files: [fromHistory] },
+    ];
+    expect(mergeHistoryTurns(live, history)).toBe(history);
+    const other: ChatTurn[] = [{ kind: 'assistant', id: 'hist-0', text: '' }];
+    expect(mergeHistoryTurns(live.slice(1), other)).toHaveLength(2);
+  });
+
+  it('shows a file once when history reloads between the delivery and the answer', () => {
+    const fromHistory = { ...pdf, key: 'path:other-key', delivery: 'msg-2' };
+    const earlier = { ...fromHistory, delivery: 'msg-0' };
+    const live: ChatTurn[] = [
+      { kind: 'user', id: 'u-1', text: 'make a plan' },
+      { kind: 'assistant', id: 'a-1', text: 'Here it', files: [pdf] },
+    ];
+    const history: ChatTurn[] = [
+      { kind: 'user', id: 'hist-0', text: 'last time' },
+      { kind: 'assistant', id: 'hist-1', text: '', files: [earlier] },
+      { kind: 'user', id: 'hist-2', text: 'make a plan' },
+      { kind: 'assistant', id: 'hist-3', text: '', files: [fromHistory] },
+    ];
+    expect(mergeHistoryTurns(live, history).map(t => t.id)).toEqual([
+      'hist-0',
+      'hist-1',
+      'hist-2',
+      'a-1',
+    ]);
+    const otherFile = { ...fromHistory, key: 'path:x.pdf', name: 'x.pdf' };
+    const kept = [...history.slice(0, 3), { ...history[3], files: [otherFile] } as ChatTurn];
+    expect(mergeHistoryTurns(live, kept).map(t => t.id)).toEqual([
+      'hist-0',
+      'hist-1',
+      'hist-2',
+      'hist-3',
+      'a-1',
+    ]);
+  });
+});

@@ -34,7 +34,15 @@ import Markdown, { MarkdownIt } from 'react-native-markdown-display';
 import { ScreenHeader, TOP_EDGES } from '@/platform/screen-header';
 import { useTabBarFootprint } from '@/platform/tab-bar';
 import { ChatInput } from '@/components/ChatInput';
+import {
+  AssistantFiles,
+  FileCard,
+  fileSourceFor,
+  type FileAccess,
+  type ViewerImage,
+} from '@/components/ChatFiles';
 import { ProcessCard, UserBubble, type BubbleImage } from '@/components/ChatPieces';
+import { ImageViewer } from '@/components/ImageViewer';
 import { CodeFence, InlineCode } from '@/components/MarkdownCode';
 import { MarkdownTable } from '@/components/MarkdownTable';
 import { IconButton } from '@/components/IconButton';
@@ -42,20 +50,18 @@ import { PressableScale } from '@/components/PressableScale';
 import { TypingDots } from '@/components/TypingDots';
 import { mediaPreviewPath } from '@/core/api/attachments';
 import { ChatApi, type HitlDecision } from '@/core/api/chat';
-import {
-  historyAttachments,
-  processCountsFromHistory,
-  readableText,
-  ThreadsApi,
-} from '@/core/api/threads';
+import { processCountsFromHistory, ThreadsApi } from '@/core/api/threads';
 import type { ServerFrame, TurnAttachment } from '@/core/api/types';
 import { ChatSocket, type ChatConnectionStatus } from '@/core/chat/chat-socket';
 import { emptyProcessCounts } from '@/core/chat/process-counts';
 import {
-  exchangeProcessesFromHistory,
-  stepsFromHistory,
-  type ProcessStep,
-} from '@/core/chat/process-steps';
+  chatFileFromFrame,
+  chatFileFromUserAttachment,
+  serverUrl,
+  type ChatFile,
+} from '@/core/chat/chat-files';
+import { turnsFromHistory } from '@/core/chat/history-turns';
+import { stepsFromHistory, type ProcessStep } from '@/core/chat/process-steps';
 import {
   endsStopWait,
   initialChatTurnState,
@@ -196,6 +202,21 @@ export default function ThreadScreen() {
   }, [handoff]);
 
   const [chat, dispatch] = useReducer(reduceChatTurn, undefined, initialChatTurnState);
+  // Files are fetched with the session token; the scope keeps each account's
+  // cached copies apart on a shared device.
+  const fileAccess = useMemo<FileAccess | null>(
+    () =>
+      baseUrl && token
+        ? {
+            baseUrl,
+            headers: { Authorization: `Bearer ${token}` },
+            scope: `${baseUrl}\n${user?.id ?? ''}`,
+          }
+        : null,
+    [baseUrl, token, user?.id],
+  );
+  const [viewerImage, setViewerImage] = useState<ViewerImage | null>(null);
+  const closeViewer = useCallback(() => setViewerImage(null), []);
   // Inline device-tool approval: the presence node parks the call and this
   // thread renders the approval card in its transcript (never a popup).
   useEffect(() => {
@@ -517,6 +538,13 @@ export default function ThreadScreen() {
       }
       // Buffered text lands before any terminal / structural frame.
       flushTokens();
+      if (frame.type === 'attachment') {
+        const file = foreign ? null : chatFileFromFrame(frame, agentId);
+        if (file) {
+          dispatch({ type: 'fileReceived', file, threadId: threadRef.current ?? undefined });
+        }
+        return;
+      }
       if (!foreign && endsStopWait(frame)) {
         // Disarm the stop watchdog here, not only in the state-watching
         // effect: while a blurred screen is frozen the effect cannot run,
@@ -619,27 +647,7 @@ export default function ThreadScreen() {
         if (disposed) {
           return null;
         }
-        const exchangeProcesses = exchangeProcessesFromHistory(page.messages);
-        const replay: ChatTurn[] = [];
-        for (let i = 0; i < page.messages.length; i += 1) {
-          const m = page.messages[i];
-          if (m.role !== 'user' && m.role !== 'assistant') {
-            continue;
-          }
-          const text = readableText(m.content);
-          const attachments = m.role === 'user' ? historyAttachments(agentId, m) : undefined;
-          if (!text && (attachments === undefined || attachments.length === 0)) {
-            continue;
-          }
-          const id = `hist-${replay.length}`;
-          if (m.status === 'error') {
-            replay.push({ kind: 'error', id, text: text || (attachments?.[0]?.filename ?? '') });
-          } else if (m.role === 'user') {
-            replay.push({ kind: 'user', id, text, attachments });
-          } else {
-            replay.push({ kind: 'assistant', id, text, process: exchangeProcesses.get(i) });
-          }
-        }
+        const replay = turnsFromHistory(agentId, page.messages);
         const counts = processCountsFromHistory(page.messages);
         dispatch({
           type: 'historyLoaded',
@@ -1143,8 +1151,8 @@ export default function ThreadScreen() {
             text={item.text}
             attachments={item.attachments}
             agentId={agentId}
-            baseUrl={baseUrl}
-            token={token}
+            access={fileAccess}
+            onOpenImage={setViewerImage}
           />
         );
       case 'error': {
@@ -1209,6 +1217,9 @@ export default function ThreadScreen() {
             process={item.process}
             onProcessToggle={onProcessToggle}
             onRegenerate={prompt ? () => retrySend(prompt.text, prompt.attachments) : undefined}
+            files={item.files}
+            fileAccess={fileAccess}
+            onOpenImage={setViewerImage}
           />
         );
       }
@@ -1334,6 +1345,9 @@ export default function ThreadScreen() {
           </View>
         </KeyboardInsetView>
       </SafeAreaView>
+      {viewerImage ? (
+        <ImageViewer key={viewerImage.uri} image={viewerImage} onClose={closeViewer} />
+      ) : null}
     </View>
   );
 }
@@ -1369,19 +1383,18 @@ const UserTurnItem = memo(function UserTurnItem({
   text,
   attachments,
   agentId,
-  baseUrl,
-  token,
+  access,
+  onOpenImage,
 }: {
   text: string;
   attachments?: TurnAttachment[];
   agentId: string;
-  baseUrl: string | null;
-  token: string | null;
+  access: FileAccess | null;
+  onOpenImage: (image: ViewerImage) => void;
 }) {
   const images: BubbleImage[] = [];
   const names: string[] = [];
-  const authHeaders =
-    token !== null && token.length > 0 ? { Authorization: `Bearer ${token}` } : undefined;
+  const files: ChatFile[] = [];
   for (const attachment of attachments ?? []) {
     const label = attachment.filename ?? attachment.workspace_path;
     if (attachment.type === 'image') {
@@ -1390,27 +1403,53 @@ const UserTurnItem = memo(function UserTurnItem({
         images.push({ uri: local, label });
         continue;
       }
-      if (baseUrl) {
+      if (access) {
         const relative =
           attachment.url ??
           mediaPreviewPath(agentId, attachment.workspace_path, attachment.media_type);
         const path = relative.startsWith('/') ? relative : `/${relative}`;
+        const file: ChatFile = {
+          key: `path:${attachment.workspace_path}`,
+          name: attachment.filename ?? '',
+          kind: 'image',
+          url: path,
+          ...(attachment.media_type ? { mime: attachment.media_type } : {}),
+        };
         images.push({
-          uri: `${baseUrl}${path}`,
-          headers: authHeaders,
+          uri: serverUrl(access.baseUrl, path),
+          headers: access.headers,
           label,
+          source: fileSourceFor(file, access),
         });
         continue;
       }
     }
-    names.push(label);
+    const file = access ? chatFileFromUserAttachment(agentId, attachment) : null;
+    if (file) {
+      files.push(file);
+    } else {
+      names.push(label);
+    }
   }
+  const showBubble = text.length > 0 || images.length > 0 || names.length > 0;
   return (
-    <UserBubble
-      text={text}
-      images={images.length > 0 ? images : undefined}
-      attachmentNames={names.length > 0 ? names : undefined}
-    />
+    <View style={styles.userTurn}>
+      {showBubble ? (
+        <UserBubble
+          text={text}
+          images={images.length > 0 ? images : undefined}
+          attachmentNames={names.length > 0 ? names : undefined}
+          onPressImage={onOpenImage}
+        />
+      ) : null}
+      {access && files.length > 0 ? (
+        <View style={styles.userFiles}>
+          {files.map(file => (
+            <FileCard key={file.key} file={file} access={access} />
+          ))}
+        </View>
+      ) : null}
+    </View>
   );
 });
 
@@ -1423,6 +1462,9 @@ const AssistantTurnItem = memo(function AssistantTurnItem({
   process,
   onProcessToggle,
   onRegenerate,
+  files,
+  fileAccess,
+  onOpenImage,
 }: {
   text: string;
   streaming: boolean;
@@ -1434,6 +1476,10 @@ const AssistantTurnItem = memo(function AssistantTurnItem({
   onProcessToggle?: (expanded: boolean) => void;
   /** Re-asks the same prompt; only the newest answer offers it. */
   onRegenerate?: () => void;
+  /** Files the assistant sent with this answer. */
+  files?: ChatFile[];
+  fileAccess: FileAccess | null;
+  onOpenImage: (image: ViewerImage) => void;
 }) {
   const { tokens: t } = useTheme();
   const { t: strings } = useI18n();
@@ -1470,9 +1516,14 @@ const AssistantTurnItem = memo(function AssistantTurnItem({
           onToggle={onProcessToggle}
         />
       ) : null}
-      <Markdown style={mdStyles} rules={mdRules} onLinkPress={onLinkPress} markdownit={mdParser}>
-        {streaming ? `${balanceStreamingMarkdown(text)} ▍` : text}
-      </Markdown>
+      {text || streaming ? (
+        <Markdown style={mdStyles} rules={mdRules} onLinkPress={onLinkPress} markdownit={mdParser}>
+          {streaming ? `${balanceStreamingMarkdown(text)} ▍` : text}
+        </Markdown>
+      ) : null}
+      {files && files.length > 0 && fileAccess ? (
+        <AssistantFiles files={files} access={fileAccess} onOpenImage={onOpenImage} />
+      ) : null}
       {showActions ? (
         <View style={styles.replyActions}>
           <IconButton
@@ -2104,6 +2155,16 @@ const styles = StyleSheet.create({
   aiCaption: { ...typeScale.caption1, textAlign: 'center', paddingTop: 4 },
   assistantBlock: {
     alignSelf: 'stretch',
+  },
+  userTurn: {
+    alignSelf: 'stretch',
+    gap: 8,
+  },
+  userFiles: {
+    alignSelf: 'flex-end',
+    width: '82%',
+    maxWidth: 320,
+    gap: 8,
   },
   // The copy glyph sits on the message's leading edge, pulled left by half its
   // padding so the icon — not the 44pt target — lines up with the prose.
