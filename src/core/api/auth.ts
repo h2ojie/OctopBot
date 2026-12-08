@@ -1,5 +1,5 @@
 import type { HttpClient } from './http';
-import type { HealthStatus, LoginResult, MfaChallenge, OctopUser } from './types';
+import type { CaptchaConfig, HealthStatus, LoginResult, MfaChallenge, OctopUser } from './types';
 
 export type LoginResponse = LoginResult | MfaChallenge;
 
@@ -16,6 +16,11 @@ export class AuthApi {
     return this.http.get('/api/health', { anonymous: true });
   }
 
+  /** Active login captcha. Anonymous. A missing route is the caller's to treat as the slider. */
+  captcha(): Promise<CaptchaConfig> {
+    return this.http.get('/api/auth/captcha', { anonymous: true });
+  }
+
   login(username: string, password: string, captchaToken?: string): Promise<LoginResponse> {
     return this.http.post(
       '/api/auth/login',
@@ -25,8 +30,12 @@ export class AuthApi {
   }
 
   /** Completes the MFA challenge from `login()` with the chosen factor payload. */
-  verifyMfa(mfaToken: string, factor: Record<string, unknown>): Promise<LoginResult> {
-    return this.http.post('/api/auth/mfa/verify', { mfa_token: mfaToken, ...factor });
+  verifyMfa(mfaToken: string, factor: Record<string, unknown>): Promise<LoginResponse> {
+    return this.http.post(
+      '/api/auth/mfa/verify',
+      { mfa_token: mfaToken, ...factor },
+      { anonymous: true },
+    );
   }
 
   me(): Promise<OctopUser> {

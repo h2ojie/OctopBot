@@ -14,7 +14,7 @@ import { AuthApi, isMfaChallenge } from '@/core/api/auth';
 import { OctopApiError } from '@/core/api/errors';
 import { HttpClient } from '@/core/api/http';
 import { normalizeBaseUrl } from '@/core/api/urls';
-import type { AgentSummary, OctopUser } from '@/core/api/types';
+import type { AgentSummary, LoginResult, MfaChallenge, OctopUser } from '@/core/api/types';
 import { AgentsApi } from '@/core/api/agents';
 import { resetChatEntry } from '@/features/chat-entry';
 import { canListBridgeExperts, fetchBridgeRoster, mergeAgentRosters } from '@/core/bridge/roster';
@@ -33,7 +33,19 @@ interface AuthContextValue {
   clearSessionExpired: () => void;
   /** Drop the active session (socket 4001 / explicit invalidate). */
   dropSession: () => void;
-  login: (rawBaseUrl: string, username: string, password: string) => Promise<void>;
+  login: (
+    rawBaseUrl: string,
+    username: string,
+    password: string,
+    captchaToken?: string,
+  ) => Promise<void>;
+  /** Finish a password login that came back as an MFA challenge. */
+  completeMfa: (
+    rawBaseUrl: string,
+    mfaToken: string,
+    method: 'totp' | 'recovery',
+    code: string,
+  ) => Promise<void>;
   logout: () => Promise<void>;
   /** Updates password; HttpClient persists any slid token automatically. */
   changePassword: (oldPassword: string, newPassword: string) => Promise<void>;
@@ -59,13 +71,52 @@ export class LoginFlowError extends Error {
       | 'cors'
       | 'offline'
       | 'bad_credentials'
+      | 'captcha_failed'
       | 'mfa_required'
+      | 'mfa_invalid'
+      | 'locked'
       | 'setup'
       | 'unknown',
     message: string,
   ) {
     super(message);
   }
+}
+
+export class MfaRequiredError extends LoginFlowError {
+  readonly challenge: MfaChallenge;
+
+  constructor(challenge: MfaChallenge) {
+    super('mfa_required', 'mfa required');
+    this.challenge = challenge;
+  }
+}
+
+function anonymousClient(base: string): HttpClient {
+  return new HttpClient({
+    baseUrl: base,
+    getToken: () => Promise.resolve(null),
+    onTokenRenewed: () => Promise.resolve(),
+    onUnauthorized: () => undefined,
+  });
+}
+
+function throwLoginError(error: unknown): never {
+  if (error instanceof OctopApiError) {
+    if (error.code === 'AUTH_FAILED') {
+      throw new LoginFlowError('bad_credentials', 'wrong username or password');
+    }
+    if (error.code === 'CAPTCHA_FAILED' || error.code === 'CAPTCHA_REQUIRED') {
+      throw new LoginFlowError('captcha_failed', 'captcha failed');
+    }
+    if (error.code === 'LOGIN_LOCKED') {
+      throw new LoginFlowError('locked', 'login locked');
+    }
+    if (error.code === 'MFA_INVALID') {
+      throw new LoginFlowError('mfa_invalid', 'mfa invalid');
+    }
+  }
+  throw error;
 }
 
 export function AuthProvider({
@@ -231,45 +282,8 @@ export function AuthProvider({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [storage]);
 
-  const login = useMemo<AuthContextValue['login']>(
-    () => async (rawBaseUrl, username, password) => {
-      let base: string;
-      try {
-        base = normalizeBaseUrl(rawBaseUrl);
-      } catch {
-        throw new LoginFlowError('invalid_url', 'invalid server URL');
-      }
-      const client = new HttpClient({
-        baseUrl: base,
-        getToken: () => Promise.resolve(null),
-        onTokenRenewed: () => Promise.resolve(),
-        onUnauthorized: () => undefined,
-      });
-      const api = new AuthApi(client);
-      try {
-        await api.health();
-      } catch (error) {
-        if (error instanceof OctopApiError && error.code === 'NETWORK_ERROR') {
-          const failure = await classifyFetchFailure(`${base}/api/health`);
-          throw new LoginFlowError(failure, `cannot reach server (${failure})`);
-        }
-        if (error instanceof OctopApiError && error.isSetupRequired) {
-          throw new LoginFlowError('setup', 'server needs first-run setup');
-        }
-        throw error;
-      }
-      let result;
-      try {
-        result = await api.login(username, password);
-      } catch (error) {
-        if (error instanceof OctopApiError && error.code === 'AUTH_FAILED') {
-          throw new LoginFlowError('bad_credentials', 'wrong username or password');
-        }
-        throw error;
-      }
-      if (isMfaChallenge(result)) {
-        throw new LoginFlowError('mfa_required', 'mfa challenge not supported yet');
-      }
+  const commitSession = useCallback(
+    async (base: string, result: LoginResult) => {
       // New generation before publishing credentials so in-flight renewals
       // from a previous session cannot overwrite this login.
       bumpSessionGeneration();
@@ -287,6 +301,63 @@ export function AuthProvider({
       setSessionExpired(false);
     },
     [storage, bumpSessionGeneration],
+  );
+
+  const login = useMemo<AuthContextValue['login']>(
+    () => async (rawBaseUrl, username, password, captchaToken) => {
+      let base: string;
+      try {
+        base = normalizeBaseUrl(rawBaseUrl);
+      } catch {
+        throw new LoginFlowError('invalid_url', 'invalid server URL');
+      }
+      const api = new AuthApi(anonymousClient(base));
+      try {
+        await api.health();
+      } catch (error) {
+        if (error instanceof OctopApiError && error.code === 'NETWORK_ERROR') {
+          const failure = await classifyFetchFailure(`${base}/api/health`);
+          throw new LoginFlowError(failure, `cannot reach server (${failure})`);
+        }
+        if (error instanceof OctopApiError && error.isSetupRequired) {
+          throw new LoginFlowError('setup', 'server needs first-run setup');
+        }
+        throw error;
+      }
+      let result;
+      try {
+        result = await api.login(username, password, captchaToken);
+      } catch (error) {
+        throwLoginError(error);
+      }
+      if (isMfaChallenge(result)) {
+        throw new MfaRequiredError(result);
+      }
+      await commitSession(base, result);
+    },
+    [commitSession],
+  );
+
+  const completeMfa = useMemo<AuthContextValue['completeMfa']>(
+    () => async (rawBaseUrl, mfaToken, method, code) => {
+      let base: string;
+      try {
+        base = normalizeBaseUrl(rawBaseUrl);
+      } catch {
+        throw new LoginFlowError('invalid_url', 'invalid server URL');
+      }
+      let result;
+      try {
+        result = await new AuthApi(anonymousClient(base)).verifyMfa(mfaToken, { method, code });
+      } catch (error) {
+        throwLoginError(error);
+      }
+      if (isMfaChallenge(result)) {
+        throw new LoginFlowError('mfa_invalid', 'mfa invalid');
+      }
+      await commitSession(base, result);
+    },
+    [commitSession],
   );
 
   const logout = useMemo<AuthContextValue['logout']>(
@@ -374,6 +445,7 @@ export function AuthProvider({
       clearSessionExpired,
       dropSession,
       login,
+      completeMfa,
       logout,
       changePassword,
       httpClient,
@@ -388,6 +460,7 @@ export function AuthProvider({
       clearSessionExpired,
       dropSession,
       login,
+      completeMfa,
       logout,
       changePassword,
       httpClient,

@@ -37,11 +37,16 @@ describe('AuthApi.login', () => {
       }),
     );
 
-    const response = await api.login('user', 'pass');
+    const response = await api.login('user', 'pass', 'captcha-token');
 
     const init = (globalThis.fetch as jest.Mock).mock.calls[0][1] as RequestInit;
     const headers = init.headers as Record<string, string>;
     expect(headers.Authorization).toBeUndefined();
+    expect(JSON.parse(String(init.body))).toEqual({
+      username: 'user',
+      password: 'pass',
+      captcha_token: 'captcha-token',
+    });
     expect(isMfaChallenge(response)).toBe(true);
     if (isMfaChallenge(response)) {
       expect(response.mfa_token).toBe('challenge');

@@ -28,6 +28,16 @@ appId: com.tencent.octopbot
 - eraseText: 120
 - inputText: ${OCTOP_PASS}
 - hideKeyboard
+# Default server check is the slider. Drag it to the end before Sign in enables.
+- extendedWaitUntil:
+    visible:
+      id: 'slide-captcha-track'
+    timeout: 15000
+- swipe:
+    from:
+      id: 'slide-captcha-thumb'
+    direction: RIGHT
+    duration: 600
 - tapOn:
     id: 'login-submit'
 - extendedWaitUntil:

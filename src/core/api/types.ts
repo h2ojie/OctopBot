@@ -34,6 +34,15 @@ export interface MfaChallenge {
   locale: string | null;
 }
 
+/** `GET /api/auth/captcha`. `slider` is the local drag control and has no site key. */
+export interface CaptchaConfig {
+  provider: string;
+  site_key?: string | null;
+}
+
+/** Second factors the server can ask for after the password. */
+export type MfaMethod = 'totp' | 'webauthn' | 'recovery';
+
 // ---------------------------------------------------------------------------
 // Agents, teams, experts
 // ---------------------------------------------------------------------------

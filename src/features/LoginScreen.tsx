@@ -1,6 +1,6 @@
 import { ActivityIndicator, Alert, Image, StyleSheet, Text, TextInput, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { useEffect, useRef, useState, type ComponentRef } from 'react';
+import { useCallback, useEffect, useRef, useState, type ComponentRef } from 'react';
 import Animated, { FadeIn, useReducedMotion } from 'react-native-reanimated';
 import { ChevronLeft, Eye, EyeOff } from 'lucide-react-native';
 
@@ -8,7 +8,10 @@ import { IconButton } from '@/components/IconButton';
 import { PressableHighlight } from '@/components/PressableHighlight';
 import { PressableScale } from '@/components/PressableScale';
 import { AuthApi } from '@/core/api/auth';
+import type { CaptchaConfig, MfaChallenge } from '@/core/api/types';
 import { OctopApiError } from '@/core/api/errors';
+import { defaultMfaStep, knownMfaMethods, type MfaStep } from '@/core/auth/mfa';
+import { captchaNeedsToken } from '@/core/captcha/widget';
 import { HttpClient } from '@/core/api/http';
 import { cleartextAckStorageKey, isCleartext, normalizeBaseUrl } from '@/core/api/urls';
 import {
@@ -19,7 +22,8 @@ import {
   type ServerEntry,
 } from '@/core/servers';
 import { type SecureStorage } from '@/platform/secure-storage';
-import { LoginFlowError, useAuth } from '@/features/auth';
+import { LoginCaptcha, type LoginCaptchaHandle } from '@/features/LoginCaptcha';
+import { LoginFlowError, MfaRequiredError, useAuth } from '@/features/auth';
 import { useI18n } from '@/i18n/I18nProvider';
 import { ActionSheet } from '@/platform/action-sheet';
 import { haptics } from '@/platform/haptics';
@@ -28,7 +32,7 @@ import { classifyFetchFailure } from '@/platform/network-failure';
 import { KeyboardAwareScrollView } from '@/platform/keyboard';
 import { EASE_OUT, continuousCorners, layout, motion, radius, typeScale, useTheme } from '@/theme';
 
-type Step = 'server' | 'credentials';
+type Step = 'server' | 'credentials' | 'mfa';
 
 const STEP_ENTER = FadeIn.duration(motion.state).easing(EASE_OUT);
 
@@ -64,9 +68,10 @@ function probeClient(baseUrl: string): HttpClient {
 export function LoginScreen({ storage }: { storage?: SecureStorage }) {
   const { tokens, resolvedMode } = useTheme();
   const { t: strings } = useI18n();
-  const { login, baseUrl, sessionExpired, clearSessionExpired } = useAuth();
+  const { login, completeMfa, baseUrl, sessionExpired, clearSessionExpired } = useAuth();
   const reduceMotion = useReducedMotion();
   const passwordRef = useRef<ComponentRef<typeof TextInput>>(null);
+  const captchaRef = useRef<LoginCaptchaHandle>(null);
 
   // A known server means the address step is already done.
   const [step, setStep] = useState<Step>(baseUrl ? 'credentials' : 'server');
@@ -80,6 +85,72 @@ export function LoginScreen({ storage }: { storage?: SecureStorage }) {
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [captcha, setCaptcha] = useState<{
+    epoch: number;
+    url: string;
+    config: CaptchaConfig;
+  } | null>(null);
+  const [captchaErrorEpoch, setCaptchaErrorEpoch] = useState<number | null>(null);
+  const [captchaReadyKey, setCaptchaReadyKey] = useState<string | null>(null);
+  const [captchaReset, setCaptchaReset] = useState(0);
+  const [captchaEpoch, setCaptchaEpoch] = useState(0);
+  const [mfa, setMfa] = useState<MfaChallenge | null>(null);
+  const [mfaStep, setMfaStep] = useState<MfaStep>('totp');
+  const [mfaCode, setMfaCode] = useState('');
+
+  const captchaConfig =
+    step === 'credentials' && captcha && captcha.epoch === captchaEpoch && captcha.url === url
+      ? captcha.config
+      : null;
+  const captchaKey = captchaConfig
+    ? `${url}:${captchaEpoch}:${captchaReset}:${captchaConfig.provider}:${captchaConfig.site_key ?? ''}`
+    : '';
+  const captchaReady = captchaReadyKey === captchaKey && captchaKey !== '';
+  const captchaError =
+    step === 'credentials' && captchaErrorEpoch === captchaEpoch && captchaConfig === null;
+
+  const onCaptchaReady = useCallback(
+    (ready: boolean) => {
+      setCaptchaReadyKey(ready ? captchaKey : null);
+    },
+    [captchaKey],
+  );
+
+  useEffect(() => {
+    if (step !== 'credentials') {
+      return;
+    }
+    let cancelled = false;
+    const epoch = captchaEpoch;
+    const requestUrl = url;
+    void new AuthApi(probeClient(requestUrl))
+      .captcha()
+      .then(config => {
+        if (!cancelled) {
+          setCaptchaErrorEpoch(null);
+          setCaptcha({
+            epoch,
+            url: requestUrl,
+            config: config.provider ? config : { provider: 'slider' },
+          });
+        }
+      })
+      .catch((e: unknown) => {
+        if (cancelled) {
+          return;
+        }
+        // Older servers have no captcha route; the slider is the default there.
+        if (e instanceof OctopApiError && e.status === 404) {
+          setCaptchaErrorEpoch(null);
+          setCaptcha({ epoch, url: requestUrl, config: { provider: 'slider' } });
+          return;
+        }
+        setCaptchaErrorEpoch(epoch);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [step, url, captchaEpoch]);
 
   useEffect(() => {
     if (!storage) {
@@ -167,24 +238,54 @@ export function LoginScreen({ storage }: { storage?: SecureStorage }) {
   };
 
   const submit = () => {
-    if (busy) {
+    if (busy || !captchaConfig || !captchaReady) {
       return;
     }
     setError(null);
     const user = username.trim();
     const run = () => {
       setBusy(true);
-      void login(url, user, password)
-        .then(() => haptics.notify('success'))
-        .catch((e: unknown) => {
+      void (async () => {
+        try {
+          const captchaResult = await captchaRef.current?.getToken();
+          if (captchaResult?.dismissed) {
+            return;
+          }
+          const token = captchaResult?.token;
+          if (captchaConfig && captchaNeedsToken(captchaConfig.provider) && !token) {
+            haptics.notify('error');
+            setError(strings.login.errors.captcha_failed);
+            setCaptchaReset(key => key + 1);
+            return;
+          }
+          await login(url, user, password, token);
+          haptics.notify('success');
+        } catch (e: unknown) {
+          if (e instanceof MfaRequiredError) {
+            setMfa(e.challenge);
+            setMfaStep(defaultMfaStep(e.challenge.methods));
+            setMfaCode('');
+            setError(null);
+            setCaptchaReset(key => key + 1);
+            setStep('mfa');
+            return;
+          }
           haptics.notify('error');
+          if (
+            e instanceof LoginFlowError &&
+            (e.code === 'captcha_failed' || e.code === 'bad_credentials')
+          ) {
+            setCaptchaReset(key => key + 1);
+          }
           setError(
             e instanceof LoginFlowError
               ? strings.login.errors[e.code]
               : strings.login.errors.unknown,
           );
-        })
-        .finally(() => setBusy(false));
+        } finally {
+          setBusy(false);
+        }
+      })();
     };
     if (!isCleartext(url)) {
       run();
@@ -234,8 +335,40 @@ export function LoginScreen({ storage }: { storage?: SecureStorage }) {
     }
     setError(null);
     setPassword('');
+    setMfa(null);
     setStep('server');
   };
+
+  const backToCredentials = () => {
+    if (busy) {
+      return;
+    }
+    setError(null);
+    setMfa(null);
+    setMfaCode('');
+    setStep('credentials');
+  };
+
+  const submitMfa = () => {
+    if (busy || !mfa || mfaStep === 'passkey' || !mfaCode.trim()) {
+      return;
+    }
+    setError(null);
+    setBusy(true);
+    const method = mfaStep === 'recovery' ? 'recovery' : 'totp';
+    void completeMfa(url, mfa.mfa_token, method, mfaCode.trim())
+      .then(() => haptics.notify('success'))
+      .catch((e: unknown) => {
+        haptics.notify('error');
+        setError(
+          e instanceof LoginFlowError ? strings.login.errors[e.code] : strings.login.errors.unknown,
+        );
+      })
+      .finally(() => setBusy(false));
+  };
+
+  const canSignIn = Boolean(username.trim() && password && captchaConfig && captchaReady && !busy);
+  const mfaMethods = mfa ? knownMfaMethods(mfa.methods) : [];
 
   const displayError = error ?? (sessionExpired ? strings.login.errors.session_expired : null);
   const stepEntering = reduceMotion ? undefined : STEP_ENTER;
@@ -259,7 +392,161 @@ export function LoginScreen({ storage }: { storage?: SecureStorage }) {
           <Image source={BRAND_LOGO[resolvedMode]} style={styles.brandLogo} resizeMode="contain" />
         </View>
 
-        {step === 'server' ? (
+        {step === 'mfa' && mfa ? (
+          <Animated.View key="mfa" entering={stepEntering} style={styles.form}>
+            <View style={styles.stepHead}>
+              <IconButton
+                label={strings.login.mfaBack}
+                testID="login-mfa-back"
+                onPress={backToCredentials}
+              >
+                <ChevronLeft size={26} color={tokens.textBody} />
+              </IconButton>
+              <Text style={[styles.serverValue, { color: tokens.textSecondary }]} numberOfLines={1}>
+                {mfa.user_hint || url}
+              </Text>
+            </View>
+            <Text
+              accessibilityRole="header"
+              style={[styles.title, styles.titleInset, { color: tokens.textPrimary }]}
+            >
+              {strings.login.mfaTitle}
+            </Text>
+            <Text style={[styles.subtitle, { color: tokens.textSecondary }]}>
+              {mfaStep === 'passkey'
+                ? strings.login.mfaHintPasskey
+                : mfaStep === 'recovery'
+                  ? strings.login.mfaHintRecovery
+                  : strings.login.mfaHintTotp}
+            </Text>
+            {mfaStep === 'passkey' ? (
+              <Text style={[typeScale.subheadline, { color: tokens.textSecondary }]}>
+                {strings.login.mfaPasskeyUnavailable}
+              </Text>
+            ) : (
+              <>
+                <Text style={[styles.label, { color: tokens.textSecondary }]}>
+                  {mfaStep === 'recovery' ? strings.login.mfaRecovery : strings.login.mfaCode}
+                </Text>
+                <TextInput
+                  {...INPUT_TEXT_METRICS}
+                  value={mfaCode}
+                  onChangeText={setMfaCode}
+                  testID="login-mfa-code"
+                  accessibilityLabel={
+                    mfaStep === 'recovery' ? strings.login.mfaRecovery : strings.login.mfaCode
+                  }
+                  autoCapitalize="none"
+                  autoCorrect={false}
+                  autoFocus
+                  keyboardType={mfaStep === 'totp' ? 'number-pad' : 'default'}
+                  autoComplete={mfaStep === 'totp' ? 'one-time-code' : 'off'}
+                  textContentType={mfaStep === 'totp' ? 'oneTimeCode' : 'none'}
+                  returnKeyType="go"
+                  onSubmitEditing={submitMfa}
+                  selectionColor={tokens.accent}
+                  style={[
+                    styles.field,
+                    {
+                      backgroundColor: tokens.overlaySubtle,
+                      borderColor: tokens.borderStrong,
+                      color: tokens.textBody,
+                    },
+                  ]}
+                />
+                <PressableScale
+                  accessibilityRole="button"
+                  accessibilityLabel={busy ? strings.login.mfaVerifying : strings.login.mfaVerify}
+                  accessibilityState={{ busy, disabled: busy || !mfaCode.trim() }}
+                  testID="login-mfa-submit"
+                  disabled={busy || !mfaCode.trim()}
+                  onPress={submitMfa}
+                  style={[
+                    styles.primary,
+                    {
+                      backgroundColor: !mfaCode.trim() || busy ? tokens.fill : tokens.accent,
+                    },
+                  ]}
+                >
+                  {busy ? <ActivityIndicator size="small" color={tokens.textSecondary} /> : null}
+                  <Text
+                    style={[
+                      styles.primaryText,
+                      {
+                        color: !mfaCode.trim() || busy ? tokens.textTertiary : tokens.textInverse,
+                      },
+                    ]}
+                  >
+                    {busy ? strings.login.mfaVerifying : strings.login.mfaVerify}
+                  </Text>
+                </PressableScale>
+              </>
+            )}
+            {displayError ? (
+              <Text
+                accessibilityRole="alert"
+                accessibilityLiveRegion="polite"
+                style={[styles.error, { color: tokens.danger }]}
+              >
+                {displayError}
+              </Text>
+            ) : null}
+            {mfaMethods.includes('totp') && mfaStep !== 'totp' ? (
+              <PressableScale
+                accessibilityRole="button"
+                accessibilityLabel={strings.login.mfaUseTotp}
+                scaleTo={1}
+                dimTo={0.6}
+                onPress={() => {
+                  setMfaStep('totp');
+                  setMfaCode('');
+                  setError(null);
+                }}
+                style={styles.secondary}
+              >
+                <Text style={[styles.secondaryText, { color: tokens.accent }]}>
+                  {strings.login.mfaUseTotp}
+                </Text>
+              </PressableScale>
+            ) : null}
+            {mfaMethods.includes('recovery') && mfaStep !== 'recovery' ? (
+              <PressableScale
+                accessibilityRole="button"
+                accessibilityLabel={strings.login.mfaUseRecovery}
+                scaleTo={1}
+                dimTo={0.6}
+                onPress={() => {
+                  setMfaStep('recovery');
+                  setMfaCode('');
+                  setError(null);
+                }}
+                style={styles.secondary}
+              >
+                <Text style={[styles.secondaryText, { color: tokens.accent }]}>
+                  {strings.login.mfaUseRecovery}
+                </Text>
+              </PressableScale>
+            ) : null}
+            {mfaMethods.includes('webauthn') && mfaStep !== 'passkey' ? (
+              <PressableScale
+                accessibilityRole="button"
+                accessibilityLabel={strings.login.mfaUsePasskey}
+                scaleTo={1}
+                dimTo={0.6}
+                onPress={() => {
+                  setMfaStep('passkey');
+                  setMfaCode('');
+                  setError(null);
+                }}
+                style={styles.secondary}
+              >
+                <Text style={[styles.secondaryText, { color: tokens.accent }]}>
+                  {strings.login.mfaUsePasskey}
+                </Text>
+              </PressableScale>
+            ) : null}
+          </Animated.View>
+        ) : step === 'server' ? (
           <Animated.View key="server" entering={stepEntering} style={styles.form}>
             <Text accessibilityRole="header" style={[styles.title, { color: tokens.textPrimary }]}>
               {strings.login.serverTitle}
@@ -487,17 +774,60 @@ export function LoginScreen({ storage }: { storage?: SecureStorage }) {
               </View>
             </View>
 
+            {captchaConfig ? (
+              <LoginCaptcha
+                key={captchaKey}
+                ref={captchaRef}
+                config={captchaConfig}
+                baseUrl={url}
+                onReadyChange={onCaptchaReady}
+              />
+            ) : captchaError ? (
+              <View>
+                <Text accessibilityRole="alert" style={[styles.error, { color: tokens.danger }]}>
+                  {strings.login.captchaLoadFailed}
+                </Text>
+                <PressableScale
+                  accessibilityRole="button"
+                  accessibilityLabel={strings.login.captchaRetry}
+                  testID="login-captcha-retry"
+                  scaleTo={1}
+                  dimTo={0.6}
+                  onPress={() => setCaptchaEpoch(epoch => epoch + 1)}
+                  style={styles.secondary}
+                >
+                  <Text style={[styles.secondaryText, { color: tokens.accent }]}>
+                    {strings.login.captchaRetry}
+                  </Text>
+                </PressableScale>
+              </View>
+            ) : (
+              <Text style={[typeScale.footnote, { color: tokens.textTertiary }]}>
+                {strings.login.captchaLoading}
+              </Text>
+            )}
+
             <PressableScale
               accessibilityRole="button"
               accessibilityLabel={busy ? strings.login.signingIn : strings.login.signIn}
-              accessibilityState={{ busy, disabled: busy }}
+              accessibilityState={{ busy, disabled: !canSignIn }}
               testID="login-submit"
-              disabled={busy}
+              disabled={!canSignIn}
               onPress={submit}
-              style={[styles.primary, { backgroundColor: tokens.accent, opacity: busy ? 0.6 : 1 }]}
+              style={[styles.primary, { backgroundColor: canSignIn ? tokens.accent : tokens.fill }]}
             >
-              {busy ? <ActivityIndicator size="small" color={tokens.textInverse} /> : null}
-              <Text style={[styles.primaryText, { color: tokens.textInverse }]}>
+              {busy ? (
+                <ActivityIndicator
+                  size="small"
+                  color={canSignIn ? tokens.textInverse : tokens.textSecondary}
+                />
+              ) : null}
+              <Text
+                style={[
+                  styles.primaryText,
+                  { color: canSignIn ? tokens.textInverse : tokens.textTertiary },
+                ]}
+              >
                 {busy ? strings.login.signingIn : strings.login.signIn}
               </Text>
             </PressableScale>
