@@ -25,6 +25,7 @@ import { DeviceToolsProvider } from '@/features/device-tools';
 import { NotificationsProvider } from '@/features/notifications';
 import { SessionSocketProvider } from '@/features/session-socket';
 import { registerLastAgentStore } from '@/features/last-agent-store';
+import { registerDraftStorage } from '@/features/composer-drafts';
 import { I18nProvider, useI18n } from '@/i18n/I18nProvider';
 import { NATIVE_HEADERS } from '@/platform/screen-header';
 import { expoSecureStorage } from '@/platform/secure-store';
@@ -240,6 +241,11 @@ export default function RootLayout() {
   registerLastAgentStore(
     () => expoSecureStorage.get('chat.lastAgentId'),
     id => expoSecureStorage.set('chat.lastAgentId', id),
+  );
+  // Unsent composer drafts outlive a restart; registration is idempotent.
+  registerDraftStorage(
+    key => expoSecureStorage.get(key),
+    (key, value) => expoSecureStorage.set(key, value),
   );
   return (
     <GestureHandlerRootView style={{ flex: 1 }}>

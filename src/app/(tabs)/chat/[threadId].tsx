@@ -34,49 +34,29 @@ import Markdown, { MarkdownIt } from 'react-native-markdown-display';
 import { ScreenHeader, TOP_EDGES } from '@/platform/screen-header';
 import { useTabBarFootprint } from '@/platform/tab-bar';
 import { ChatInput } from '@/components/ChatInput';
-import { QueuedDrafts } from '@/components/QueuedDrafts';
-import {
-  AssistantFiles,
-  FileCard,
-  fileSourceFor,
-  type FileAccess,
-  type ViewerImage,
-} from '@/components/ChatFiles';
 import { ProcessCard, UserBubble, type BubbleImage } from '@/components/ChatPieces';
-import { ImageViewer } from '@/components/ImageViewer';
 import { CodeFence, InlineCode } from '@/components/MarkdownCode';
 import { MarkdownTable } from '@/components/MarkdownTable';
 import { IconButton } from '@/components/IconButton';
 import { PressableScale } from '@/components/PressableScale';
 import { TypingDots } from '@/components/TypingDots';
 import { mediaPreviewPath } from '@/core/api/attachments';
-import { ChatApi, ResumeStreamInterrupted, type HitlDecision } from '@/core/api/chat';
-import { processCountsFromHistory, ThreadsApi } from '@/core/api/threads';
+import { ChatApi, type HitlDecision } from '@/core/api/chat';
+import {
+  historyAttachments,
+  processCountsFromHistory,
+  readableText,
+  ThreadsApi,
+} from '@/core/api/threads';
 import type { ServerFrame, TurnAttachment } from '@/core/api/types';
 import { ChatSocket, type ChatConnectionStatus } from '@/core/chat/chat-socket';
-import {
-  initialMessageQueueState,
-  MESSAGE_QUEUE_LIMIT,
-  nextQueuedMessage,
-  reduceMessageQueue,
-  shouldQueue,
-} from '@/core/chat/message-queue';
-import {
-  initialSteerSession,
-  reduceSteer,
-  steerCanWithdraw,
-  type SteerNotice,
-} from '@/core/chat/steer';
-import { chatSocketProbe } from '@/core/chat/handshake-probe';
 import { emptyProcessCounts } from '@/core/chat/process-counts';
+import { draftKey } from '@/core/drafts';
 import {
-  chatFileFromFrame,
-  chatFileFromUserAttachment,
-  serverUrl,
-  type ChatFile,
-} from '@/core/chat/chat-files';
-import { turnsFromHistory } from '@/core/chat/history-turns';
-import { stepsFromHistory, type ProcessStep } from '@/core/chat/process-steps';
+  exchangeProcessesFromHistory,
+  stepsFromHistory,
+  type ProcessStep,
+} from '@/core/chat/process-steps';
 import {
   endsStopWait,
   initialChatTurnState,
@@ -98,7 +78,6 @@ import { useI18n } from '@/i18n/I18nProvider';
 import { copyText } from '@/platform/clipboard';
 import { haptics } from '@/platform/haptics';
 import { KeyboardInsetView } from '@/platform/keyboard';
-import { streamingFetch } from '@/platform/streaming-fetch';
 import { confirmOpenAppActionUrl, confirmOpenHttpUrl } from '@/platform/linking';
 import { EASE_OUT, continuousCorners, layout, motion, radius, typeScale, useTheme } from '@/theme';
 import { balanceStreamingMarkdown } from '@/utils/streaming-markdown';
@@ -122,12 +101,8 @@ type MdRules = Record<string, MdRule>;
 
 /** Stop waits this long for a terminal frame before surfacing an error. */
 const STOP_TIMEOUT_MS = 45_000;
-/**
- * A HITL resume stream is abandoned after this long without a byte. The
- * server sends no keep-alives, so this has to outlast one long tool call;
- * a turn that keeps streaming may run as long as it needs.
- */
-const HITL_IDLE_TIMEOUT_MS = 180_000;
+/** A HITL resume request is abandoned after this long. */
+const HITL_TIMEOUT_MS = 120_000;
 /** The server rejects a resume message longer than this. */
 const HITL_MESSAGE_MAX = 8000;
 /** Tool name of the interactive-question action request. */
@@ -161,8 +136,6 @@ const JUMP_ENTER = FadeInDown.duration(motion.state).easing(EASE_OUT);
 const JUMP_EXIT = FadeOutDown.duration(motion.press).easing(EASE_OUT);
 const JUMP_ENTER_REDUCED = FadeIn.duration(motion.press).easing(EASE_OUT);
 const JUMP_EXIT_REDUCED = FadeOut.duration(motion.press).easing(EASE_OUT);
-const NOTICE_ENTER = FadeIn.duration(motion.state).easing(EASE_OUT);
-const NOTICE_EXIT = FadeOut.duration(motion.press).easing(EASE_OUT);
 
 /**
  * 主聊天 — a real chat turn over the WebSocket contract: create thread,
@@ -224,39 +197,12 @@ export default function ThreadScreen() {
   }, [handoff]);
 
   const [chat, dispatch] = useReducer(reduceChatTurn, undefined, initialChatTurnState);
-  // Drafts typed while a reply runs. They live and die with this screen.
-  const [queue, dispatchQueue] = useReducer(
-    reduceMessageQueue,
-    undefined,
-    initialMessageQueueState,
-  );
-  const queueRef = useRef(queue);
-  const flushingIdRef = useRef<string | null>(null);
-  const [steer, setSteer] = useState(initialSteerSession);
-  const steerRef = useRef(steer);
-  useEffect(() => {
-    queueRef.current = queue;
-    steerRef.current = steer;
-  }, [queue, steer]);
-  const [restore, setRestore] = useState<{ token: number; text: string } | null>(null);
-  const restoreSeqRef = useRef(0);
-  // Filled in an effect once the steer handlers exist. Frames arrive after paint.
-  const outboundRef = useRef<(frame: ServerFrame) => void>(() => undefined);
-  // Files are fetched with the session token; the scope keeps each account's
-  // cached copies apart on a shared device.
-  const fileAccess = useMemo<FileAccess | null>(
-    () =>
-      baseUrl && token
-        ? {
-            baseUrl,
-            headers: { Authorization: `Bearer ${token}` },
-            scope: `${baseUrl}\n${user?.id ?? ''}`,
-          }
-        : null,
-    [baseUrl, token, user?.id],
-  );
-  const [viewerImage, setViewerImage] = useState<ViewerImage | null>(null);
-  const closeViewer = useCallback(() => setViewerImage(null), []);
+  // Unsent composer text is kept per conversation once the thread has an id.
+  const draftThreadId = existingThreadId ?? chat.threadId;
+  const composerDraftKey =
+    baseUrl && user && draftThreadId
+      ? draftKey({ server: baseUrl, userId: user.id, agentId, threadId: draftThreadId })
+      : undefined;
   // Inline device-tool approval: the presence node parks the call and this
   // thread renders the approval card in its transcript (never a popup).
   useEffect(() => {
@@ -282,7 +228,6 @@ export default function ThreadScreen() {
   const threadRef = useRef<string | null>(null);
   const scrollRef = useRef<FlatList<ChatTurn>>(null);
   const ensureThreadRef = useRef<(() => Promise<string | null>) | null>(null);
-  const reloadHistoryRef = useRef<(() => void) | null>(null);
   const nearBottomRef = useRef(true);
   const contentHeightRef = useRef(0);
   const scrollEndTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -585,13 +530,6 @@ export default function ThreadScreen() {
       }
       // Buffered text lands before any terminal / structural frame.
       flushTokens();
-      if (frame.type === 'attachment') {
-        const file = foreign ? null : chatFileFromFrame(frame, agentId);
-        if (file) {
-          dispatch({ type: 'fileReceived', file, threadId: threadRef.current ?? undefined });
-        }
-        return;
-      }
       if (!foreign && endsStopWait(frame)) {
         // Disarm the stop watchdog here, not only in the state-watching
         // effect: while a blurred screen is frozen the effect cannot run,
@@ -612,9 +550,6 @@ export default function ThreadScreen() {
           sendFailed: stringsRef.current.chat.sendFailed,
         },
       });
-      if (!foreign) {
-        outboundRef.current(frame);
-      }
     },
     [flushTokens, notifyReply, agentId],
   );
@@ -635,10 +570,6 @@ export default function ThreadScreen() {
       baseUrl,
       path: `/api/agents/${agentId}/chat/ws`,
       tokenFactory: () => Promise.resolve(tokenRef.current),
-      // An expired token or a missing expert closes before accept, which
-      // arrives as a codeless 1006. Ask over HTTP so we sign out or stop
-      // instead of retrying a handshake that cannot succeed.
-      probeRejection: chatSocketProbe(() => httpClientRef.current, agentId),
       onFrame: frame => {
         if (!disposed) {
           handleFrame(frame);
@@ -647,7 +578,6 @@ export default function ThreadScreen() {
       onStatus: status => {
         if (!disposed) {
           setConnection(status);
-          dispatchQueue({ type: 'connection', status });
         }
       },
     });
@@ -657,32 +587,6 @@ export default function ThreadScreen() {
     // share the in-flight promise and a failure clears it for the next try.
     const scope = `${agentId}:${sessionGeneration}`;
     let inflight: { scope: string; promise: Promise<string | null> } | null = null;
-
-    const reloadHistory = (threadId: string): Promise<boolean> =>
-      new ThreadsApi(httpClientRef.current).history(agentId, threadId, { limit: 50 }).then(page => {
-        if (disposed || threadRef.current !== threadId) {
-          return false;
-        }
-        const replay = turnsFromHistory(agentId, page.messages);
-        const counts = processCountsFromHistory(page.messages);
-        dispatch({
-          type: 'historyLoaded',
-          threadId,
-          turns: replay,
-          // History only says "pending" without a pending_id — nothing
-          // actionable to show, so fail closed (no card).
-          hitl: null,
-          process: { ...emptyProcessCounts(), tools: counts.tools, thinking: counts.thinking },
-          trace: stepsFromHistory(page.messages),
-        });
-        return true;
-      });
-    reloadHistoryRef.current = () => {
-      const threadId = threadRef.current;
-      if (threadId) {
-        void reloadHistory(threadId).catch(() => undefined);
-      }
-    };
 
     const loadThread = async (): Promise<string | null> => {
       // Start the handshake but do not block the history replay on it: a
@@ -728,7 +632,27 @@ export default function ThreadScreen() {
         if (disposed) {
           return null;
         }
-        const replay = turnsFromHistory(agentId, page.messages);
+        const exchangeProcesses = exchangeProcessesFromHistory(page.messages);
+        const replay: ChatTurn[] = [];
+        for (let i = 0; i < page.messages.length; i += 1) {
+          const m = page.messages[i];
+          if (m.role !== 'user' && m.role !== 'assistant') {
+            continue;
+          }
+          const text = readableText(m.content);
+          const attachments = m.role === 'user' ? historyAttachments(agentId, m) : undefined;
+          if (!text && (attachments === undefined || attachments.length === 0)) {
+            continue;
+          }
+          const id = `hist-${replay.length}`;
+          if (m.status === 'error') {
+            replay.push({ kind: 'error', id, text: text || (attachments?.[0]?.filename ?? '') });
+          } else if (m.role === 'user') {
+            replay.push({ kind: 'user', id, text, attachments });
+          } else {
+            replay.push({ kind: 'assistant', id, text, process: exchangeProcesses.get(i) });
+          }
+        }
         const counts = processCountsFromHistory(page.messages);
         dispatch({
           type: 'historyLoaded',
@@ -783,24 +707,16 @@ export default function ThreadScreen() {
       if (inflight?.scope === scope) {
         return inflight.promise;
       }
-      const promise: Promise<string | null> = loadThread()
-        .then(threadId => {
-          // A retried load must not leave the "closed" set by an earlier failure.
-          if (threadId && !disposed) {
-            setConnection(socket.status);
-          }
-          return threadId;
-        })
-        .catch(() => {
-          if (inflight?.promise === promise) {
-            inflight = null;
-          }
-          // An auth rejection keeps its own status so the session drops.
-          if (!disposed && socket.status !== 'unauthorized') {
-            setConnection('closed');
-          }
-          return null;
-        });
+      const promise: Promise<string | null> = loadThread().catch(() => {
+        if (inflight?.promise === promise) {
+          inflight = null;
+        }
+        // An auth rejection keeps its own status so the session drops.
+        if (!disposed && socket.status !== 'unauthorized') {
+          setConnection('closed');
+        }
+        return null;
+      });
       inflight = { scope, promise };
       return promise;
     };
@@ -864,7 +780,6 @@ export default function ThreadScreen() {
       socket.close();
       socketRef.current = null;
       ensureThreadRef.current = null;
-      reloadHistoryRef.current = null;
     };
     // agentId / params.thread are stable for the life of this route instance.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -931,14 +846,6 @@ export default function ThreadScreen() {
     return () => subscription.remove();
   }, [ackThreadRead, navigation]);
 
-  const reconnect = () => {
-    haptics.selection();
-    socketRef.current?.reconnect();
-    if (threadRef.current || existingThreadId) {
-      void ensureThreadRef.current?.();
-    }
-  };
-
   const scrollToBottom = useCallback((animated = true, knownHeight?: number) => {
     nearBottomRef.current = true;
     setAtBottom(true);
@@ -963,10 +870,6 @@ export default function ThreadScreen() {
     // The user now has a reason to want notifications (an answer is coming)
     // — the one-shot permission ask belongs here, not at launch.
     askPermissionInContext();
-    // A send is a request to be connected: a socket that gave up starts over.
-    if (socketRef.current?.status === 'closed') {
-      socketRef.current.reconnect();
-    }
     void (async () => {
       const threadId = await ensureThreadRef.current?.();
       const socket = socketRef.current;
@@ -991,9 +894,6 @@ export default function ThreadScreen() {
         retryText: text,
         retryAttachments: attachments,
       });
-      // The rest of the queue waits until the socket is back, instead of
-      // failing one draft after another into a dead link.
-      dispatchQueue({ type: 'deliveryFailed' });
     })();
   };
 
@@ -1016,234 +916,19 @@ export default function ThreadScreen() {
       stopTimerRef.current = null;
       if (chatRef.current.stopRequested) {
         dispatch({ type: 'stopTimedOut', message: stringsRef.current.chat.stopTimedOut });
-        // The reply is released locally; the server may still hold the turn.
-        // Ask again so an inactive turn_status can release the queue.
-        dispatchQueue({ type: 'turnAbandoned' });
-        const openThread = threadRef.current;
-        if (openThread) {
-          socketRef.current?.subscribe(openThread);
-        }
       }
     }, STOP_TIMEOUT_MS);
   };
 
-  const sendRef = useRef(send);
-  useEffect(() => {
-    sendRef.current = send;
-  });
-
-  const submitComposer = (
-    text: string,
-    attachments?: TurnAttachment[],
-    clearChips = true,
-  ): boolean => {
-    // Queueing does not call send(), but a parked draft still needs the link
-    // back so it can leave once the reply ends.
-    if (socketRef.current?.status === 'closed') {
-      socketRef.current.reconnect();
-    }
-    if (shouldQueue(queueRef.current, chatRef.current.busy)) {
-      if (queueRef.current.items.length >= MESSAGE_QUEUE_LIMIT) {
-        haptics.notify('error');
-        Alert.alert(stringsRef.current.chat.queueFull);
-        return false;
-      }
-      dispatchQueue({ type: 'enqueue', text, attachments });
-      if (clearChips) {
-        attachmentFlow.clear();
-      }
-      return true;
-    }
+  const sendWithAttachments = (text: string, attachments?: TurnAttachment[]) => {
     send(text, attachments);
-    if (clearChips) {
-      attachmentFlow.clear();
-    }
-    return true;
+    // Chips were uploaded for this turn; the composer starts fresh.
+    attachmentFlow.clear();
   };
 
   const retrySend = (text: string, attachments?: TurnAttachment[]) => {
-    if (
-      shouldQueue(queueRef.current, chatRef.current.busy) &&
-      queueRef.current.items.length >= MESSAGE_QUEUE_LIMIT
-    ) {
-      haptics.notify('error');
-      Alert.alert(stringsRef.current.chat.queueFull);
-      return;
-    }
     dispatch({ type: 'clearRetry', retryText: text });
-    submitComposer(text, attachments, false);
-  };
-
-  // One parked draft per idle edge, oldest first. `done` is not idle —
-  // nextQueuedMessage waits for turn.ended.
-  useEffect(() => {
-    const next = nextQueuedMessage(queue, chat.busy);
-    if (!next || flushingIdRef.current === next.id) {
-      if (!next) {
-        flushingIdRef.current = null;
-      }
-      return;
-    }
-    flushingIdRef.current = next.id;
-    dispatchQueue({ type: 'sent', id: next.id });
-    sendRef.current(next.text, next.attachments);
-  }, [queue, chat.busy]);
-
-  const applySteerNotice = (notice: SteerNotice) => {
-    switch (notice.kind) {
-      case 'committed':
-        return;
-      case 'release':
-        dispatch({ type: 'steerReleased' });
-        return;
-      case 'drop':
-        if (notice.clientPendingIds.length > 0) {
-          dispatch({ type: 'steerDropped', clientPendingIds: notice.clientPendingIds });
-        }
-        return;
-      case 'settled':
-        dispatch({
-          type: 'steerSettled',
-          text: notice.text,
-          messageId: notice.messageId,
-          attachments: notice.attachments,
-        });
-        return;
-      case 'restore':
-        dispatch({ type: 'steerDropped', clientPendingIds: [notice.clientPendingId] });
-        if (notice.attachments && notice.attachments.length > 0) {
-          attachmentFlow.seed(notice.attachments);
-        }
-        restoreSeqRef.current += 1;
-        setRestore({ token: restoreSeqRef.current, text: notice.text });
-        return;
-      case 'alreadyDrained':
-        Alert.alert(stringsRef.current.chat.steerAlreadyDrained);
-        return;
-    }
-  };
-
-  useEffect(() => {
-    // The socket calls this after paint. Refreshing it here keeps the latest
-    // queue and steer handlers without putting the socket in this effect.
-    outboundRef.current = (frame: ServerFrame) => {
-      dispatchQueue({ type: 'frame', frame });
-      const result = reduceSteer(steerRef.current, { type: 'frame', frame });
-      if (result.state !== steerRef.current) {
-        steerRef.current = result.state;
-        setSteer(result.state);
-      }
-      for (const notice of result.notices) {
-        applySteerNotice(notice);
-      }
-    };
-  });
-
-  const cancelQueued = (id: string) => {
-    haptics.impact('light');
-    dispatchQueue({ type: 'cancel', id });
-  };
-
-  const editQueued = (id: string) => {
-    const item = queueRef.current.items.find(entry => entry.id === id);
-    if (!item) {
-      return;
-    }
-    haptics.selection();
-    dispatchQueue({ type: 'cancel', id });
-    if (item.attachments && item.attachments.length > 0) {
-      attachmentFlow.seed(item.attachments);
-    }
-    restoreSeqRef.current += 1;
-    setRestore({ token: restoreSeqRef.current, text: item.text });
-  };
-
-  const steerQueued = (id: string) => {
-    const item = queueRef.current.items.find(entry => entry.id === id);
-    const threadId = threadRef.current;
-    const socket = socketRef.current;
-    if (!item || !threadId || !socket) {
-      return;
-    }
-    haptics.impact('light');
-    const result = reduceSteer(steerRef.current, {
-      type: 'commit',
-      text: item.text,
-      attachments: item.attachments,
-    });
-    const committed = result.notices.find(notice => notice.kind === 'committed');
-    if (!committed || committed.kind !== 'committed') {
-      return;
-    }
-    steerRef.current = result.state;
-    setSteer(result.state);
-    dispatchQueue({ type: 'sent', id: item.id });
-    dispatch({
-      type: 'steerInserted',
-      clientPendingId: committed.clientPendingId,
-      text: item.text,
-      attachments: item.attachments,
-    });
-    const turnId = result.state.activeTurnId;
-    const sent = socket.sendUserTurn({
-      text: item.text,
-      thread_id: threadId,
-      attachments: item.attachments,
-      delivery: 'auto',
-      client_pending_id: committed.clientPendingId,
-      ...(turnId ? { expected_turn_id: turnId } : {}),
-    });
-    if (sent) {
-      return;
-    }
-    // The socket was down. Put the draft back; a normal send would fail the same way.
-    dispatch({ type: 'steerDropped', clientPendingIds: [committed.clientPendingId] });
-    const rolled = reduceSteer(steerRef.current, {
-      type: 'dropPending',
-      clientPendingId: committed.clientPendingId,
-    });
-    steerRef.current = rolled.state;
-    setSteer(rolled.state);
-    dispatchQueue({ type: 'prepend', text: item.text, attachments: item.attachments });
-  };
-
-  const withdrawSteer = (clientPendingId: string) => {
-    const session = steerRef.current;
-    const pending = session.pending.find(item => item.clientPendingId === clientPendingId);
-    const threadId = threadRef.current;
-    if (!pending || !threadId) {
-      return;
-    }
-    if (!steerCanWithdraw(session, clientPendingId)) {
-      Alert.alert(stringsRef.current.chat.steerPendingAck);
-      return;
-    }
-    haptics.impact('light');
-    const marked = reduceSteer(session, {
-      type: 'withdrawing',
-      clientPendingId,
-      value: true,
-    });
-    steerRef.current = marked.state;
-    setSteer(marked.state);
-    const sent = socketRef.current?.sendFrame({
-      type: 'steer_remove',
-      thread_id: threadId,
-      turn_id: session.activeTurnId ?? '',
-      client_pending_id: pending.clientPendingId,
-      pending_id: pending.pendingId,
-    });
-    if (sent) {
-      return;
-    }
-    const unmarked = reduceSteer(steerRef.current, {
-      type: 'withdrawing',
-      clientPendingId,
-      value: false,
-    });
-    steerRef.current = unmarked.state;
-    setSteer(unmarked.state);
-    Alert.alert(stringsRef.current.chat.steerPendingAck);
+    send(text, attachments);
   };
 
   const decideHitl = (answer: HitlAnswer) => {
@@ -1298,7 +983,11 @@ export default function ThreadScreen() {
     dispatch({ type: 'hitlDecide', userMessage: answer.message });
     const controller = new AbortController();
     hitlAbortRef.current = controller;
-    const run = { sawTerminal: false, sawError: false };
+    const run = { timedOut: false, sawTerminal: false };
+    const timeout = setTimeout(() => {
+      run.timedOut = true;
+      controller.abort();
+    }, HITL_TIMEOUT_MS);
     void (async () => {
       try {
         await new ChatApi(httpClientRef.current).resumeHitl(
@@ -1316,16 +1005,9 @@ export default function ThreadScreen() {
             ) {
               run.sawTerminal = true;
             }
-            if (frame.type === 'error') {
-              run.sawError = true;
-            }
             handleFrame(frame);
           },
-          {
-            signal: controller.signal,
-            fetch: streamingFetch,
-            idleTimeoutMs: HITL_IDLE_TIMEOUT_MS,
-          },
+          { signal: controller.signal },
         );
         if (controller.signal.aborted) {
           return;
@@ -1334,39 +1016,19 @@ export default function ThreadScreen() {
           // Stream closed without a terminal frame — release the busy state.
           handleFrame({ type: 'turn_status', thread_id: threadId, active: false });
         }
-        if (run.sawError) {
-          // The pause expired or the resume failed: the error is on screen
-          // and no card comes back. Re-read the thread so it shows what happened.
-          reloadHistoryRef.current?.();
-        }
-      } catch (error) {
-        // Unmount aborts silently.
-        if (controller.signal.aborted) {
-          return;
-        }
-        if (error instanceof ResumeStreamInterrupted) {
-          if (run.sawTerminal) {
-            // The turn already ended; only the connection close was messy.
-            return;
-          }
-          // The server already resolved the pause, so the card must not come
-          // back. The rest of the turn lands in the thread history.
+      } catch {
+        // Unmount aborts silently; a timeout or network error surfaces.
+        if (!controller.signal.aborted || run.timedOut) {
+          // Restore the pending so the same pause can be retried — the answer
+          // is not lost with the failed request.
           dispatch({
             type: 'hitlFailed',
-            message: stringsRef.current.chat.hitlInterrupted,
-            restore: null,
+            message: stringsRef.current.chat.hitlFailed,
+            restore: pending ?? null,
           });
-          reloadHistoryRef.current?.();
-          return;
         }
-        // The request never reached the server's resume: restore the pending
-        // so the same pause can be retried — the answer is not lost.
-        dispatch({
-          type: 'hitlFailed',
-          message: stringsRef.current.chat.hitlFailed,
-          restore: pending ?? null,
-        });
       } finally {
+        clearTimeout(timeout);
         if (hitlAbortRef.current === controller) {
           hitlAbortRef.current = null;
         }
@@ -1494,12 +1156,8 @@ export default function ThreadScreen() {
             text={item.text}
             attachments={item.attachments}
             agentId={agentId}
-            access={fileAccess}
-            onOpenImage={setViewerImage}
-            withdrawLabel={item.steerPending ? strings.chat.steerWithdraw : undefined}
-            onWithdraw={
-              item.steerPending ? () => withdrawSteer(item.id.slice('steer:'.length)) : undefined
-            }
+            baseUrl={baseUrl}
+            token={token}
           />
         );
       case 'error': {
@@ -1564,9 +1222,6 @@ export default function ThreadScreen() {
             process={item.process}
             onProcessToggle={onProcessToggle}
             onRegenerate={prompt ? () => retrySend(prompt.text, prompt.attachments) : undefined}
-            files={item.files}
-            fileAccess={fileAccess}
-            onOpenImage={setViewerImage}
           />
         );
       }
@@ -1673,59 +1328,26 @@ export default function ThreadScreen() {
             ) : null}
           </View>
           <View style={styles.inputWrap}>
-            <QueuedDrafts
-              items={queue.items}
-              title={strings.chat.queued}
-              steerLabel={strings.chat.steer}
-              editLabel={strings.chat.steerEdit}
-              cancelLabel={strings.chat.queuedCancel}
-              onSteer={steerQueued}
-              onEdit={editQueued}
-              onCancel={cancelQueued}
-            />
-            {connection === 'closed' && connectionIssue ? (
-              <Animated.View
-                entering={reduceMotion ? undefined : NOTICE_ENTER}
-                exiting={reduceMotion ? undefined : NOTICE_EXIT}
-                style={[
-                  styles.reconnectBar,
-                  { backgroundColor: tokens.overlaySubtle, borderColor: tokens.borderSubtle },
-                ]}
-              >
-                <Text style={[styles.reconnectText, { color: tokens.textSecondary }]}>
-                  {strings.chat.disconnected}
-                </Text>
-                <PressableScale
-                  accessibilityRole="button"
-                  accessibilityLabel={strings.chat.reconnect}
-                  testID="chat-reconnect"
-                  onPress={reconnect}
-                  style={[styles.errorAction, { backgroundColor: tokens.surface }]}
-                >
-                  <Text style={[styles.errorActionLabel, { color: tokens.textPrimary }]}>
-                    {strings.chat.reconnect}
-                  </Text>
-                </PressableScale>
-              </Animated.View>
-            ) : null}
             <ChatInput
-              onSend={submitComposer}
+              onSend={sendWithAttachments}
               onPickImages={attachmentFlow.pick}
               pendingAttachments={attachmentFlow.pending}
               onRemovePending={attachmentFlow.remove}
               onStop={stop}
               streaming={chat.streaming || chat.stopRequested}
               initialText={draftText ?? undefined}
-              restoreToken={restore?.token ?? 0}
-              restoreText={restore?.text ?? ''}
-              canSend={connection !== 'unauthorized'}
+              draftKey={composerDraftKey}
+              canSend={
+                !chat.busy &&
+                (connection === 'open' ||
+                  connection === 'connecting' ||
+                  connection === 'reconnecting' ||
+                  connection === 'idle')
+              }
             />
           </View>
         </KeyboardInsetView>
       </SafeAreaView>
-      {viewerImage ? (
-        <ImageViewer key={viewerImage.uri} image={viewerImage} onClose={closeViewer} />
-      ) : null}
     </View>
   );
 }
@@ -1761,23 +1383,19 @@ const UserTurnItem = memo(function UserTurnItem({
   text,
   attachments,
   agentId,
-  access,
-  onOpenImage,
-  withdrawLabel,
-  onWithdraw,
+  baseUrl,
+  token,
 }: {
   text: string;
   attachments?: TurnAttachment[];
   agentId: string;
-  access: FileAccess | null;
-  onOpenImage: (image: ViewerImage) => void;
-  withdrawLabel?: string;
-  onWithdraw?: () => void;
+  baseUrl: string | null;
+  token: string | null;
 }) {
-  const { tokens: t } = useTheme();
   const images: BubbleImage[] = [];
   const names: string[] = [];
-  const files: ChatFile[] = [];
+  const authHeaders =
+    token !== null && token.length > 0 ? { Authorization: `Bearer ${token}` } : undefined;
   for (const attachment of attachments ?? []) {
     const label = attachment.filename ?? attachment.workspace_path;
     if (attachment.type === 'image') {
@@ -1786,64 +1404,27 @@ const UserTurnItem = memo(function UserTurnItem({
         images.push({ uri: local, label });
         continue;
       }
-      if (access) {
+      if (baseUrl) {
         const relative =
           attachment.url ??
           mediaPreviewPath(agentId, attachment.workspace_path, attachment.media_type);
         const path = relative.startsWith('/') ? relative : `/${relative}`;
-        const file: ChatFile = {
-          key: `path:${attachment.workspace_path}`,
-          name: attachment.filename ?? '',
-          kind: 'image',
-          url: path,
-          ...(attachment.media_type ? { mime: attachment.media_type } : {}),
-        };
         images.push({
-          uri: serverUrl(access.baseUrl, path),
-          headers: access.headers,
+          uri: `${baseUrl}${path}`,
+          headers: authHeaders,
           label,
-          source: fileSourceFor(file, access),
         });
         continue;
       }
     }
-    const file = access ? chatFileFromUserAttachment(agentId, attachment) : null;
-    if (file) {
-      files.push(file);
-    } else {
-      names.push(label);
-    }
+    names.push(label);
   }
-  const showBubble = text.length > 0 || images.length > 0 || names.length > 0;
   return (
-    <View style={styles.userTurn}>
-      {showBubble ? (
-        <UserBubble
-          text={text}
-          images={images.length > 0 ? images : undefined}
-          attachmentNames={names.length > 0 ? names : undefined}
-          onPressImage={onOpenImage}
-        />
-      ) : null}
-      {access && files.length > 0 ? (
-        <View style={styles.userFiles}>
-          {files.map(file => (
-            <FileCard key={file.key} file={file} access={access} />
-          ))}
-        </View>
-      ) : null}
-      {onWithdraw && withdrawLabel ? (
-        <PressableScale
-          accessibilityRole="button"
-          accessibilityLabel={withdrawLabel}
-          testID="chat-steer-withdraw"
-          onPress={onWithdraw}
-          style={styles.withdraw}
-        >
-          <Text style={[styles.withdrawLabel, { color: t.accent }]}>{withdrawLabel}</Text>
-        </PressableScale>
-      ) : null}
-    </View>
+    <UserBubble
+      text={text}
+      images={images.length > 0 ? images : undefined}
+      attachmentNames={names.length > 0 ? names : undefined}
+    />
   );
 });
 
@@ -1856,9 +1437,6 @@ const AssistantTurnItem = memo(function AssistantTurnItem({
   process,
   onProcessToggle,
   onRegenerate,
-  files,
-  fileAccess,
-  onOpenImage,
 }: {
   text: string;
   streaming: boolean;
@@ -1870,10 +1448,6 @@ const AssistantTurnItem = memo(function AssistantTurnItem({
   onProcessToggle?: (expanded: boolean) => void;
   /** Re-asks the same prompt; only the newest answer offers it. */
   onRegenerate?: () => void;
-  /** Files the assistant sent with this answer. */
-  files?: ChatFile[];
-  fileAccess: FileAccess | null;
-  onOpenImage: (image: ViewerImage) => void;
 }) {
   const { tokens: t } = useTheme();
   const { t: strings } = useI18n();
@@ -1910,14 +1484,9 @@ const AssistantTurnItem = memo(function AssistantTurnItem({
           onToggle={onProcessToggle}
         />
       ) : null}
-      {text || streaming ? (
-        <Markdown style={mdStyles} rules={mdRules} onLinkPress={onLinkPress} markdownit={mdParser}>
-          {streaming ? `${balanceStreamingMarkdown(text)} ▍` : text}
-        </Markdown>
-      ) : null}
-      {files && files.length > 0 && fileAccess ? (
-        <AssistantFiles files={files} access={fileAccess} onOpenImage={onOpenImage} />
-      ) : null}
+      <Markdown style={mdStyles} rules={mdRules} onLinkPress={onLinkPress} markdownit={mdParser}>
+        {streaming ? `${balanceStreamingMarkdown(text)} ▍` : text}
+      </Markdown>
       {showActions ? (
         <View style={styles.replyActions}>
           <IconButton
@@ -2550,25 +2119,6 @@ const styles = StyleSheet.create({
   assistantBlock: {
     alignSelf: 'stretch',
   },
-  userTurn: {
-    alignSelf: 'stretch',
-    gap: 8,
-  },
-  userFiles: {
-    alignSelf: 'flex-end',
-    width: '82%',
-    maxWidth: 320,
-    gap: 8,
-  },
-  withdraw: {
-    alignSelf: 'flex-end',
-    minHeight: layout.hitTarget,
-    justifyContent: 'center',
-    paddingHorizontal: 4,
-  },
-  withdrawLabel: {
-    ...typeScale.footnote,
-  },
   // The copy glyph sits on the message's leading edge, pulled left by half its
   // padding so the icon — not the 44pt target — lines up with the prose.
   replyActions: {
@@ -2588,19 +2138,6 @@ const styles = StyleSheet.create({
     borderWidth: StyleSheet.hairlineWidth,
   },
   errorText: { ...typeScale.subheadline },
-  reconnectBar: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 10,
-    marginBottom: 8,
-    paddingVertical: 6,
-    paddingLeft: 14,
-    paddingRight: 6,
-    borderRadius: radius.pill,
-    ...continuousCorners,
-    borderWidth: StyleSheet.hairlineWidth,
-  },
-  reconnectText: { ...typeScale.subheadline, flex: 1 },
   errorAction: {
     alignSelf: 'flex-start',
     minHeight: layout.hitTarget,

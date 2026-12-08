@@ -1,0 +1,46 @@
+# Composer drafts: unsent text survives leaving a thread and an app restart,
+# and clears once sent. Needs a signed-in session (seed one with
+# octopbot://dev-session?url=…&token=… when needed).
+appId: com.tencent.octopbot
+---
+- launchApp
+- runFlow: subflows/home-resume.yaml
+# Home composer: type, restart, the text is still there.
+- tapOn:
+    id: 'composer-input'
+- inputText: 'draft kept on home'
+- hideKeyboard
+# Drafts are written after a short pause or when the app backgrounds.
+- pressKey: Home
+- stopApp
+- launchApp
+- runFlow: subflows/home-resume.yaml
+- assertVisible: 'draft kept on home'
+# Sending clears the home draft and opens the thread.
+- tapOn:
+    id: 'composer-send'
+- extendedWaitUntil:
+    visible:
+      id: 'composer-voice'
+    timeout: 120000
+# Thread composer: type, leave the thread, reopen it from the drawer.
+- tapOn:
+    id: 'composer-input'
+- inputText: 'draft kept in thread'
+- hideKeyboard
+- back
+- runFlow: subflows/home-resume.yaml
+- assertNotVisible: 'draft kept on home'
+- tapOn:
+    id: 'header-menu'
+- extendedWaitUntil:
+    visible:
+      id: 'drawer-tasks'
+    timeout: 15000
+# The thread just used is the newest row of its expert's group.
+- tapOn:
+    id: 'drawer-thread-.*'
+    index: 0
+- extendedWaitUntil:
+    visible: 'draft kept in thread'
+    timeout: 30000

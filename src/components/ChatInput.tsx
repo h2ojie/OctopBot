@@ -9,12 +9,13 @@ import { IconMic } from '@/components/icons';
 import { AttachButton } from '@/platform/attach-button';
 import type { AttachSource, PendingAttachment } from '@/core/api/attachments';
 import type { TurnAttachment } from '@/core/api/types';
+import { composerDrafts } from '@/features/composer-drafts';
 import { useVoiceInput } from '@/features/useVoiceInput';
 import { useI18n } from '@/i18n/I18nProvider';
 import { INPUT_TEXT_METRICS } from '@/platform/font-metrics';
 import { haptics } from '@/platform/haptics';
 import { RemoteImage } from '@/platform/remote-image';
-import { EASE_OUT, continuousCorners, layout, motion, radius, typeScale, useTokens } from '@/theme';
+import { EASE_OUT, continuousCorners, motion, radius, typeScale, useTokens } from '@/theme';
 import { SYSTEM_CHROME } from '@/platform/system-chrome';
 
 interface ChatInputProps {
@@ -22,11 +23,7 @@ interface ChatInputProps {
    * Composing state swaps the stop/send button (per design). Attachments
    * are the already-uploaded chips; omitted for a text-only send.
    */
-  /**
-   * Return false to keep the draft in the field (the queue is full).
-   * Anything else clears the field.
-   */
-  onSend?: (text: string, attachments?: TurnAttachment[]) => void | boolean;
+  onSend?: (text: string, attachments?: TurnAttachment[]) => void;
   /** Leading + opens a source chooser, then calls this. Omit to hide the button. */
   onPickImages?: (source: AttachSource) => void;
   /** Chips above the field; the screen owns upload state. */
@@ -34,11 +31,6 @@ interface ChatInputProps {
   onRemovePending?: (id: string) => void;
   /** Shown while a turn is streaming — cancels the active turn. */
   onStop?: () => void;
-  /**
-   * A reply is running. The field stays editable and send still sends (the
-   * screen queues the draft). Stop takes the trailing slot while the field
-   * is empty and sits beside send once something is typed.
-   */
   streaming?: boolean;
   /** When false the send glyph is dimmed; the field still accepts text. */
   canSend?: boolean;
@@ -46,11 +38,11 @@ interface ChatInputProps {
    * focuses it so the user can complete the prompt before sending. */
   initialText?: string;
   /**
-   * Puts text back into the field. `token` changes on every restore so the
-   * same words can return twice.
+   * Conversation slot for the unsent text (`@/core/drafts` key). The field
+   * starts from the saved draft, keeps it updated, and clears it on send.
+   * Omit for a composer whose text should not outlive the screen.
    */
-  restoreToken?: number;
-  restoreText?: string;
+  draftKey?: string;
 }
 
 // Module scope: layout-animation builders are not rebuilt per render. Only
@@ -83,29 +75,42 @@ export function ChatInput({
   pendingAttachments,
   onRemovePending,
   initialText,
-  restoreToken = 0,
-  restoreText = '',
+  draftKey,
 }: ChatInputProps) {
   const t = useTokens();
   const { t: strings } = useI18n();
   const reduceMotion = useReducedMotion();
-  const [text, setText] = useState(initialText ?? '');
-  const [appliedRestore, setAppliedRestore] = useState(0);
+  const [text, setText] = useState(
+    () => initialText ?? (draftKey ? composerDrafts.get(draftKey) : ''),
+  );
+  // Set once the user (or a seed) has put text in the field, so a draft that
+  // finishes loading late never overwrites it.
+  const edited = useRef(initialText !== undefined);
   const baseBeforeVoice = useRef('');
-  // A withdrawn or edited draft comes back through a new token. Adjusting
-  // state during render is how a prop change resets the field without an effect.
-  if (restoreToken !== appliedRestore) {
-    setAppliedRestore(restoreToken);
-    if (restoreToken !== 0) {
-      setText(restoreText);
+
+  const updateText = (next: string) => {
+    edited.current = true;
+    setText(next);
+    if (draftKey) {
+      composerDrafts.set(draftKey, next);
     }
-  }
+  };
+
+  // Cold start: stored drafts may still be loading when the composer mounts.
   useEffect(() => {
-    if (restoreToken === 0) {
-      return;
+    if (!draftKey || composerDrafts.hydrated()) {
+      return undefined;
     }
-    baseBeforeVoice.current = restoreText;
-  }, [restoreToken, restoreText]);
+    let cancelled = false;
+    void composerDrafts.whenHydrated().then(() => {
+      if (!cancelled && !edited.current) {
+        setText(composerDrafts.get(draftKey));
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [draftKey]);
   const pending = pendingAttachments ?? [];
   const hasPending = pending.length > 0;
   const uploading = pending.some(item => item.status === 'uploading');
@@ -118,7 +123,7 @@ export function ChatInput({
   const mergeVoice = (spoken: string, interim: boolean) => {
     const base = baseBeforeVoice.current;
     const joined = base ? `${base}${base.endsWith(' ') || !spoken ? '' : ' '}${spoken}` : spoken;
-    setText(joined);
+    updateText(joined);
     if (!interim) {
       baseBeforeVoice.current = joined;
     }
@@ -137,16 +142,16 @@ export function ChatInput({
   });
 
   const submit = () => {
-    if (!composing || !canSend || !attachmentsReady || voice.busy) {
+    if (!composing || !canSend || !attachmentsReady || streaming || voice.busy) {
       return;
     }
     haptics.impact('light');
     const ready = pending.flatMap(item => (item.attachment ? [item.attachment] : []));
-    const accepted = onSend?.(text.trim(), ready.length > 0 ? ready : undefined);
-    if (accepted === false) {
-      return;
-    }
+    onSend?.(text.trim(), ready.length > 0 ? ready : undefined);
     setText('');
+    if (draftKey) {
+      composerDrafts.clear(draftKey);
+    }
     baseBeforeVoice.current = '';
   };
 
@@ -163,9 +168,7 @@ export function ChatInput({
   const swapEntering = reduceMotion ? undefined : SWAP_IN;
 
   const trailing = (() => {
-    // While a reply runs, typed text still gets a send button; stop moves
-    // beside it so cancelling stays one tap away.
-    if (streaming && (!composing || voice.busy)) {
+    if (streaming) {
       return (
         <Animated.View key="stop" entering={swapEntering}>
           <IconButton
@@ -199,19 +202,7 @@ export function ChatInput({
     }
     if (composing) {
       return (
-        <Animated.View key="send" entering={swapEntering} style={styles.trailingPair}>
-          {streaming ? (
-            <IconButton
-              label={strings.a11y.stop}
-              testID="composer-stop"
-              size={GLYPH_FRAME}
-              onPress={stop}
-            >
-              <View style={[styles.sendDisc, { backgroundColor: t.fill }]}>
-                <StopGlyph color={t.textPrimary} />
-              </View>
-            </IconButton>
-          ) : null}
+        <Animated.View key="send" entering={swapEntering}>
           <IconButton
             label={strings.a11y.send}
             testID="composer-send"
@@ -285,7 +276,9 @@ export function ChatInput({
         </ScrollView>
       ) : null}
       <View style={styles.bar}>
-        {onPickImages ? <AttachButton onPick={onPickImages} disabled={voice.busy} /> : null}
+        {onPickImages ? (
+          <AttachButton onPick={onPickImages} disabled={streaming || voice.busy} />
+        ) : null}
         <View
           style={[
             styles.inputWrap,
@@ -305,19 +298,17 @@ export function ChatInput({
                 ? strings.voice.listening
                 : voice.transcribing
                   ? strings.voice.transcribing
-                  : streaming
-                    ? strings.chat.queuePlaceholder
-                    : strings.chatHome.inputPlaceholder
+                  : strings.chatHome.inputPlaceholder
             }
             placeholderTextColor={t.textPlaceholder}
             selectionColor={t.accent}
             value={text}
-            onChangeText={setText}
+            onChangeText={updateText}
             multiline
             returnKeyType="send"
             submitBehavior="submit"
             autoFocus={!!initialText}
-            editable={!voice.busy}
+            editable={!streaming && !voice.busy}
             onSubmitEditing={submit}
             testID="composer-input"
           />
@@ -459,13 +450,6 @@ const styles = StyleSheet.create({
     minHeight: 48,
     paddingHorizontal: 10,
     paddingVertical: 10,
-  },
-  trailingPair: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    // Each 28pt glyph is padded to a 44pt target with hitSlop; this gap keeps
-    // the two targets from overlapping.
-    gap: layout.hitTarget - GLYPH_FRAME,
   },
   trailingSlot: {
     // On the system composer the field is a filled 44pt pill with a 28pt glyph

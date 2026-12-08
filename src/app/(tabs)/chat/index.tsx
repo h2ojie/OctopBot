@@ -17,6 +17,7 @@ import { RiseIn } from '@/components/RiseIn';
 import type { AgentSummary, TurnAttachment } from '@/core/api/types';
 import { AgentsApi } from '@/core/api/agents';
 import { classifyLoadError, type LoadErrorKind } from '@/core/api/load-error';
+import { homeDraftKey } from '@/core/drafts';
 import { ThreadsApi } from '@/core/api/threads';
 import { groupExpertsByConnection } from '@/core/bridge/roster';
 import { pickPreferredThread } from '@/core/chat/preferred-thread';
@@ -31,6 +32,7 @@ import {
   wantsBlankChat,
 } from '@/features/chat-entry';
 import { putChatHandoff } from '@/features/chat-handoff';
+import { composerDrafts } from '@/features/composer-drafts';
 import { readLastAgentId, writeLastAgentId } from '@/features/last-agent-store';
 import { useImageAttachments } from '@/features/useImageAttachments';
 import { useI18n } from '@/i18n/I18nProvider';
@@ -55,7 +57,7 @@ export default function ChatHomeScreen() {
   const tokens = useTokens();
   const { t: strings, locale } = useI18n();
   const { openDrawer } = useAppShell();
-  const { httpClient, user, ready } = useAuth();
+  const { httpClient, user, ready, baseUrl } = useAuth();
   const router = useRouter();
   const tabBarFootprint = useTabBarFootprint();
 
@@ -74,6 +76,14 @@ export default function ChatHomeScreen() {
   // Bumped by "new conversation": this screen already is a blank chat, so it
   // resets and replays its entrance in place instead of pushing an empty page.
   const [freshKey, setFreshKey] = useState(0);
+  // The blank-chat composer keeps its unsent text across restarts; starting a
+  // new conversation discards it along with the staged chips.
+  const draftKey = baseUrl && user ? homeDraftKey(baseUrl, user.id) : undefined;
+  const discardDraft = useCallback(() => {
+    if (draftKey) {
+      composerDrafts.clear(draftKey);
+    }
+  }, [draftKey]);
   // Hide the welcome until we know there is no conversation to resume, so
   // launch does not flash a new chat and then jump.
   const [holdForResume, setHoldForResume] = useState(true);
@@ -97,6 +107,7 @@ export default function ChatHomeScreen() {
           );
         }
         clearAttachments();
+        discardDraft();
         setFreshKey(key => key + 1);
         return;
       }
@@ -178,7 +189,7 @@ export default function ChatHomeScreen() {
       return () => {
         cancelled = true;
       };
-    }, [clearAttachments, ready, user, httpClient, router]),
+    }, [clearAttachments, discardDraft, ready, user, httpClient, router]),
   );
 
   // Load roster, restore the last-used expert (falls back to `main`).
@@ -370,6 +381,7 @@ export default function ChatHomeScreen() {
     settledBlankAgent.current = selected?.agent_id ?? settledBlankAgent.current;
     setHoldForResume(false);
     attachmentFlow.clear();
+    discardDraft();
     setFreshKey(key => key + 1);
   };
 
@@ -492,6 +504,7 @@ export default function ChatHomeScreen() {
               <ChatInput
                 // A new conversation starts with an empty composer.
                 key={freshKey}
+                draftKey={draftKey}
                 onSend={(text, attachments) =>
                   startChat(
                     text,
