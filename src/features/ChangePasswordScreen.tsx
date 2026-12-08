@@ -5,14 +5,40 @@ import { useRouter } from 'expo-router';
 
 import { ScreenHeader, TOP_EDGES } from '@/platform/screen-header';
 import { PressableScale } from '@/components/PressableScale';
-import { OctopApiError } from '@/core/api/errors';
+import {
+  checkNewPassword,
+  classifyPasswordChangeError,
+  type NewPasswordProblem,
+  type PasswordChangeFailure,
+} from '@/core/auth-errors';
 import { useAuth } from '@/features/auth';
 import { useI18n } from '@/i18n/I18nProvider';
+import type { Dict } from '@/i18n/strings';
 import { haptics } from '@/platform/haptics';
 import { KeyboardAwareScrollView } from '@/platform/keyboard';
 import { continuousCorners, layout, radius, typeScale, useTokens } from '@/theme';
 
-const MIN_LEN = 8;
+function problemMessage(
+  problem: NewPasswordProblem | PasswordChangeFailure,
+  strings: Dict,
+): string {
+  switch (problem) {
+    case 'same_as_old':
+      return strings.password.sameAsOld;
+    case 'too_short':
+      return strings.password.tooShort;
+    case 'needs_letter_and_digit':
+      return strings.password.needsLetterAndDigit;
+    case 'bad_old':
+      return strings.password.badOld;
+    case 'too_weak':
+      return strings.password.tooWeak;
+    case 'not_set':
+      return strings.password.notSet;
+    case 'unknown':
+      return strings.password.failed;
+  }
+}
 
 /** Account password update — pushed from 我的. */
 export function ChangePasswordScreen() {
@@ -50,8 +76,10 @@ export function ChangePasswordScreen() {
   const submit = async () => {
     // Validation lands inline under the fields, like sign-in — an alert
     // would interrupt for something the form itself can say (feedback.md).
-    if (newPassword.length < MIN_LEN) {
-      setError(strings.password.tooShort);
+    // Same rules as the server, so most rejections never need a round trip.
+    const problem = checkNewPassword(newPassword, oldPassword);
+    if (problem) {
+      setError(problemMessage(problem, strings));
       return;
     }
     if (newPassword !== confirm) {
@@ -68,8 +96,7 @@ export function ChangePasswordScreen() {
       ]);
     } catch (cause) {
       haptics.notify('error');
-      const badOld = cause instanceof OctopApiError && cause.code === 'AUTH_FAILED';
-      setError(badOld ? strings.password.badOld : strings.password.failed);
+      setError(problemMessage(classifyPasswordChangeError(cause), strings));
     } finally {
       setBusy(false);
     }
@@ -121,8 +148,10 @@ export function ChangePasswordScreen() {
             textContentType="newPassword"
             accessibilityLabel={strings.password.newPassword}
             testID="password-new"
+            accessibilityHint={strings.password.rule}
             style={fieldStyle}
           />
+          <Text style={[styles.hint, { color: tokens.textTertiary }]}>{strings.password.rule}</Text>
           <Text style={[styles.label, { color: tokens.textTertiary }]}>
             {strings.password.confirmPassword}
           </Text>
@@ -205,6 +234,9 @@ const styles = StyleSheet.create({
     ...continuousCorners,
     paddingHorizontal: 16,
     paddingVertical: 12,
+  },
+  hint: {
+    ...typeScale.footnote,
   },
   error: {
     ...typeScale.footnote,

@@ -25,6 +25,7 @@ import { type SecureStorage } from '@/platform/secure-storage';
 import { LoginCaptcha, type LoginCaptchaHandle } from '@/features/LoginCaptcha';
 import { LoginFlowError, MfaRequiredError, useAuth } from '@/features/auth';
 import { useI18n } from '@/i18n/I18nProvider';
+import type { Dict } from '@/i18n/strings';
 import { ActionSheet } from '@/platform/action-sheet';
 import { haptics } from '@/platform/haptics';
 import { INPUT_TEXT_METRICS } from '@/platform/font-metrics';
@@ -52,6 +53,17 @@ function probeClient(baseUrl: string): HttpClient {
     onTokenRenewed: () => Promise.resolve(),
     onUnauthorized: () => undefined,
   });
+}
+
+/** Copy for a failed sign-in; a lockout names the wait when the server does. */
+function loginErrorMessage(error: unknown, strings: Dict): string {
+  if (!(error instanceof LoginFlowError)) {
+    return strings.login.errors.unknown;
+  }
+  if (error.code === 'locked' && error.minutes !== null) {
+    return strings.login.errors.lockedMinutes(error.minutes);
+  }
+  return strings.login.errors[error.code];
 }
 
 /**
@@ -231,7 +243,16 @@ export function LoginScreen({ storage }: { storage?: SecureStorage }) {
         e instanceof OctopApiError && e.code === 'NETWORK_ERROR'
           ? await classifyFetchFailure(`${base}/api/health`)
           : null;
-      setError(failure ? strings.login.errors[failure] : strings.login.errors.invalid_url);
+      // A 5xx is the server (or a proxy in front of it) failing, not a
+      // wrong address.
+      const serverDown = e instanceof OctopApiError && e.status >= 500;
+      setError(
+        failure
+          ? strings.login.errors[failure]
+          : serverDown
+            ? strings.login.errors.unavailable
+            : strings.login.errors.invalid_url,
+      );
     } finally {
       setChecking(false);
     }
@@ -273,15 +294,11 @@ export function LoginScreen({ storage }: { storage?: SecureStorage }) {
           haptics.notify('error');
           if (
             e instanceof LoginFlowError &&
-            (e.code === 'captcha_failed' || e.code === 'bad_credentials')
+            (e.code === 'captcha_failed' || e.code === 'captcha' || e.code === 'bad_credentials')
           ) {
             setCaptchaReset(key => key + 1);
           }
-          setError(
-            e instanceof LoginFlowError
-              ? strings.login.errors[e.code]
-              : strings.login.errors.unknown,
-          );
+          setError(loginErrorMessage(e, strings));
         } finally {
           setBusy(false);
         }

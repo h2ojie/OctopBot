@@ -11,6 +11,7 @@ import {
 } from 'react';
 
 import { AuthApi, isMfaChallenge, sendLogout } from '@/core/api/auth';
+import { classifyLoginError } from '@/core/auth-errors';
 import { OctopApiError } from '@/core/api/errors';
 import { HttpClient } from '@/core/api/http';
 import { normalizeBaseUrl } from '@/core/api/urls';
@@ -72,12 +73,17 @@ export class LoginFlowError extends Error {
       | 'offline'
       | 'bad_credentials'
       | 'captcha_failed'
+      | 'captcha'
       | 'mfa_required'
       | 'mfa_invalid'
       | 'locked'
+      | 'disabled'
       | 'setup'
+      | 'unavailable'
       | 'unknown',
     message: string,
+    /** For `locked`: minutes until sign-in opens again, when the server says. */
+    readonly minutes: number | null = null,
   ) {
     super(message);
   }
@@ -102,21 +108,19 @@ function anonymousClient(base: string): HttpClient {
 }
 
 function throwLoginError(error: unknown): never {
-  if (error instanceof OctopApiError) {
-    if (error.code === 'AUTH_FAILED') {
-      throw new LoginFlowError('bad_credentials', 'wrong username or password');
-    }
-    if (error.code === 'CAPTCHA_FAILED' || error.code === 'CAPTCHA_REQUIRED') {
-      throw new LoginFlowError('captcha_failed', 'captcha failed');
-    }
-    if (error.code === 'LOGIN_LOCKED') {
-      throw new LoginFlowError('locked', 'login locked');
-    }
-    if (error.code === 'MFA_INVALID') {
-      throw new LoginFlowError('mfa_invalid', 'mfa invalid');
-    }
+  if (error instanceof OctopApiError && error.code === 'MFA_INVALID') {
+    throw new LoginFlowError('mfa_invalid', 'mfa invalid');
   }
-  throw error;
+  // Health is open even on a server with no users yet, so setup, lockout
+  // and account state only surface here (or on MFA verify).
+  const failure = classifyLoginError(error);
+  // Tip captcha UI keys off captcha_failed; map both captcha kinds to it.
+  const code = failure.kind === 'captcha' ? 'captcha_failed' : failure.kind;
+  throw new LoginFlowError(
+    code,
+    `sign-in failed (${failure.kind})`,
+    failure.kind === 'locked' ? failure.minutes : null,
+  );
 }
 
 export function AuthProvider({
