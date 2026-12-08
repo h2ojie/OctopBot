@@ -25,7 +25,9 @@ export class BridgeApi {
     return this.http.get('/api/bridge/connections');
   }
 
-  listAgents(connectionId: string): Promise<unknown[]> {
-    return this.http.get(`/api/bridge/connections/${encodeURIComponent(connectionId)}/agents`);
+  listAgents(connectionId: string, signal?: AbortSignal): Promise<unknown[]> {
+    return this.http.get(`/api/bridge/connections/${encodeURIComponent(connectionId)}/agents`, {
+      signal,
+    });
   }
 }

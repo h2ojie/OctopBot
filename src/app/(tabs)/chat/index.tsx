@@ -36,6 +36,7 @@ import { composerDrafts } from '@/features/composer-drafts';
 import { readLastAgentId, writeLastAgentId } from '@/features/last-agent-store';
 import { useImageAttachments } from '@/features/useImageAttachments';
 import { useI18n } from '@/i18n/I18nProvider';
+import { remoteExpertTag } from '@/utils/remote-expert';
 import { haptics } from '@/platform/haptics';
 import { KeyboardInsetView } from '@/platform/keyboard';
 import { continuousCorners, layout, typeScale, useReadableGutters, useTokens } from '@/theme';
@@ -282,6 +283,8 @@ export default function ChatHomeScreen() {
     setRosterAttempt(attempt => attempt + 1);
   };
 
+  const selectedTag = selected ? remoteExpertTag(selected, strings.experts.remoteTag) : undefined;
+
   const pickAgent = useCallback(
     (agent: AgentSummary) => {
       haptics.selection();
@@ -441,11 +444,9 @@ export default function ChatHomeScreen() {
                 home screen behind it. */}
                 <PressableScale
                   accessibilityRole="button"
-                  accessibilityLabel={
-                    selected
-                      ? `${strings.a11y.selectExpert}, ${selected.name}`
-                      : strings.a11y.selectExpert
-                  }
+                  accessibilityLabel={[strings.a11y.selectExpert, selected?.name, selectedTag]
+                  .filter(Boolean)
+                  .join(', ')}
                   testID="select-expert"
                   style={[
                     styles.selector,
@@ -470,6 +471,15 @@ export default function ChatHomeScreen() {
                       >
                         {selected.name}
                       </Text>
+                      {selectedTag ? (
+                        <Text
+                          style={[styles.selectorTag, { color: tokens.textTertiary }]}
+                          numberOfLines={1}
+                          ellipsizeMode="tail"
+                        >
+                          {selectedTag}
+                        </Text>
+                      ) : null}
                     </>
                   ) : (
                     <Text
@@ -554,6 +564,7 @@ export default function ChatHomeScreen() {
                 <ListGroup key={group.key} header={showGroupHeaders ? group.label : undefined}>
                   {group.agents.map((agent, index) => (
                     <ListRow
+                    tag={remoteExpertTag(agent, strings.experts.remoteTag)}
                       key={agent.agent_id}
                       title={agent.name}
                       subtitle={agent.description ?? undefined}
@@ -650,6 +661,10 @@ const styles = StyleSheet.create({
     ...typeScale.callout,
     fontWeight: '500',
     maxWidth: 260,
+  },
+  selectorTag: {
+    ...typeScale.caption1,
+    flexShrink: 1,
   },
   sheetBody: {
     paddingHorizontal: layout.screenMargin,

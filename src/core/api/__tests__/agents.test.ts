@@ -41,4 +41,11 @@ describe('AgentsApi request shapes', () => {
       '/api/agents/a1/read',
     ]);
   });
+
+  it('percent-encodes bridge shadow ids in the path', async () => {
+    const { http, calls } = fakeHttp();
+    await new AgentsApi(http).welcome('bridge:c1:main');
+    expect(calls[0].path).toBe('/api/agents/bridge%3Ac1%3Amain/chat/welcome');
+  });
+
 });

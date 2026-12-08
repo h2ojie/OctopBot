@@ -1,5 +1,6 @@
 import { turnAttachmentsFromInbound } from './attachments';
 import type { HttpClient } from './http';
+import { agentPath } from './paths';
 import type {
   ContentBlock,
   ConversationMode,
@@ -93,11 +94,11 @@ export class ThreadsApi {
   constructor(private readonly http: HttpClient) {}
 
   list(agentId: string, limit = 50): Promise<ThreadSummary[]> {
-    return this.http.get(`/api/agents/${agentId}/threads?limit=${limit}`);
+    return this.http.get(`${agentPath(agentId)}/threads?limit=${limit}`);
   }
 
   create(agentId: string): Promise<CreatedThread> {
-    return this.http.post(`/api/agents/${agentId}/threads`);
+    return this.http.post(`${agentPath(agentId)}/threads`);
   }
 
   history(agentId: string, threadId: string, query: HistoryQuery = {}): Promise<HistoryPage> {
@@ -109,20 +110,20 @@ export class ThreadsApi {
       params.set('cursor', query.cursor);
     }
     const qs = params.toString();
-    return this.http.get(`/api/agents/${agentId}/threads/${threadId}/history${qs ? `?${qs}` : ''}`);
+    return this.http.get(`${agentPath(agentId)}/threads/${encodeURIComponent(threadId)}/history${qs ? `?${qs}` : ''}`);
   }
 
   update(agentId: string, threadId: string, patch: ThreadUpdate): Promise<ThreadSummary> {
-    return this.http.patch(`/api/agents/${agentId}/threads/${threadId}`, patch);
+    return this.http.patch(`${agentPath(agentId)}/threads/${encodeURIComponent(threadId)}`, patch);
   }
 
   remove(agentId: string, threadId: string): Promise<void> {
     // 409 THREAD_TURN_ACTIVE while a turn is streaming — callers surface a retry.
-    return this.http.delete(`/api/agents/${agentId}/threads/${threadId}`);
+    return this.http.delete(`${agentPath(agentId)}/threads/${encodeURIComponent(threadId)}`);
   }
 
   markRead(agentId: string, threadId: string): Promise<void> {
-    return this.http.post(`/api/agents/${agentId}/threads/${threadId}/read`);
+    return this.http.post(`${agentPath(agentId)}/threads/${encodeURIComponent(threadId)}/read`);
   }
 
   /**
@@ -130,17 +131,17 @@ export class ThreadsApi {
    * launch reopens it. Matches the web console's `PATCH …/session`.
    */
   rebind(agentId: string, threadId: string): Promise<{ session_key: string; thread_id: string }> {
-    return this.http.patch(`/api/agents/${agentId}/session`, { thread_id: threadId });
+    return this.http.patch(`${agentPath(agentId)}/session`, { thread_id: threadId });
   }
 
   cancel(agentId: string, threadId: string): Promise<{ thread_id: string; cancelled: boolean }> {
-    return this.http.post(`/api/agents/${agentId}/threads/${threadId}/cancel`);
+    return this.http.post(`${agentPath(agentId)}/threads/${encodeURIComponent(threadId)}/cancel`);
   }
 
   /** DELETE without throwing — cleanup paths tolerate missing threads. */
   async removeQuietly(agentId: string, threadId: string): Promise<void> {
     try {
-      await this.http.delete(`/api/agents/${agentId}/threads/${threadId}`);
+      await this.http.delete(`${agentPath(agentId)}/threads/${encodeURIComponent(threadId)}`);
     } catch {
       // cleanup only
     }

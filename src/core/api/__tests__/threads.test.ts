@@ -47,6 +47,18 @@ describe('ThreadsApi request shapes', () => {
     expect(calls[6].body).toEqual({ thread_id: 't1' });
     expect(calls[3].body).toEqual({ pinned: true });
   });
+
+  it('percent-encodes bridge shadow ids in the path', async () => {
+    const { http, calls } = fakeHttp();
+    const api = new ThreadsApi(http);
+    await api.list('bridge:c1:main');
+    await api.history('bridge:c1:main', 't1');
+    expect(calls.map(c => c.path)).toEqual([
+      '/api/agents/bridge%3Ac1%3Amain/threads?limit=50',
+      '/api/agents/bridge%3Ac1%3Amain/threads/t1/history',
+    ]);
+  });
+
 });
 
 describe('composeUserTurn', () => {

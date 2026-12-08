@@ -38,6 +38,7 @@ import {
   typeScale,
   useTokens,
 } from '@/theme';
+import { remoteExpertTag } from '@/utils/remote-expert';
 
 /** A touch that travels further than this (pt) is a drag, not a tap. */
 const TAP_SLOP = 10;
@@ -102,6 +103,9 @@ export interface DrawerTaskGroup {
   iconName?: string | null;
   iconUrl?: string | null;
   color?: string | null;
+  /** Expert on a peer Octop reached through a bridge link. */
+  bridge?: boolean;
+  bridgeConnectionName?: string;
 }
 
 /** The Today surface is removed until the server grows the APIs it needs
@@ -308,7 +312,7 @@ export function AppDrawer({
               showsHorizontalScrollIndicator={false}
             >
               {groups.map(group => {
-                const expanded = collapsed[group.name] ?? group.expanded;
+                const expanded = collapsed[group.agentId] ?? group.expanded;
                 const showAll = revealed[group.agentId] ?? false;
                 const visible = showAll ? group.items : group.items.slice(0, THREAD_PREVIEW);
                 const hidden = group.items.length - visible.length;
@@ -325,7 +329,7 @@ export function AppDrawer({
                       expanded={expanded}
                       unreadCount={groupUnread}
                       onPress={() => {
-                        setCollapsed(prev => ({ ...prev, [group.name]: !expanded }));
+                        setCollapsed(prev => ({ ...prev, [group.agentId]: !expanded }));
                         if (!expanded) {
                           onGroupPress(group);
                         }
@@ -410,11 +414,16 @@ function GroupRow({
   onPress: () => void;
 }) {
   const t = useTokens();
+  const { t: strings } = useI18n();
+  const tag = remoteExpertTag(
+    { bridge: group.bridge, bridge_connection_name: group.bridgeConnectionName },
+    strings.experts.remoteTag,
+  );
   const tap = useTap(onPress);
   return (
     <PressableHighlight
       accessibilityRole="button"
-      accessibilityLabel={group.name}
+      accessibilityLabel={tag ? `${group.name}, ${tag}` : group.name}
       accessibilityState={{ expanded }}
       testID={`drawer-group-${group.agentId}`}
       highlightInset="flush"
@@ -437,6 +446,11 @@ function GroupRow({
       >
         {group.name}
       </Text>
+      {tag ? (
+        <Text style={[styles.groupTag, { color: t.textTertiary }]} numberOfLines={1}>
+          {tag}
+        </Text>
+      ) : null}
       {unreadCount > 0 ? <UnreadBadge count={unreadCount} /> : null}
       <Chevron expanded={expanded} color={t.textTertiary} />
     </PressableHighlight>
@@ -546,6 +560,11 @@ const styles = StyleSheet.create({
     ...continuousCorners,
     paddingHorizontal: 12,
     paddingVertical: 8,
+  },
+  groupTag: {
+    ...typeScale.caption1,
+    flexShrink: 1,
+    maxWidth: '45%',
   },
   groupName: {
     flex: 1,

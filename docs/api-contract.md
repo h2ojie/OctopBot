@@ -45,6 +45,10 @@ Session restore: on launch the app checks a stored token with `GET /api/auth/me`
 
 `GET/POST /api/teams`, `GET/PATCH/DELETE /api/teams/{team_id}`. A team chats through the same `/api/agents/{team_id}/chat/ws`; member messages carry `agent_id`, wrap-up carries `team_wrapup`.
 
+
+## Bridge links (`src/octop/api/routers/bridge.py`)
+
+The app's roster = local `GET /api/agents?scope=mine` first, then the experts of each `connected` link in connection order, deduplicated by `agent_id` (first wins). The local list failing still fails the roster; a bridge failure never does. Each link's agent list gets a short client-side timeout (6 s, `BRIDGE_AGENTS_TIMEOUT_MS`) — the server waits much longer for a slow peer — and a link that misses it is skipped like a failed one.
 ## Experts & hub (`src/octop/api/routers/experts.py`)
 
 - `GET /api/experts` (bundled), `GET /api/experts/{expert_id}`.

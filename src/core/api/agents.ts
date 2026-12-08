@@ -1,4 +1,5 @@
 import type { HttpClient } from './http';
+import { agentPath } from './paths';
 import type { AgentStatus, AgentSummary, AgentWelcome, UploadResult } from './types';
 
 export type AgentScope = 'mine' | 'all';
@@ -11,28 +12,28 @@ export class AgentsApi {
   }
 
   get(agentId: string): Promise<AgentSummary> {
-    return this.http.get(`/api/agents/${agentId}`);
+    return this.http.get(agentPath(agentId));
   }
 
   status(agentId: string): Promise<AgentStatus> {
-    return this.http.get(`/api/agents/${agentId}/status`);
+    return this.http.get(`${agentPath(agentId)}/status`);
   }
 
   start(agentId: string): Promise<void> {
-    return this.http.post(`/api/agents/${agentId}/start`);
+    return this.http.post(`${agentPath(agentId)}/start`);
   }
 
   stop(agentId: string): Promise<void> {
-    return this.http.post(`/api/agents/${agentId}/stop`);
+    return this.http.post(`${agentPath(agentId)}/stop`);
   }
 
   markRead(agentId: string): Promise<void> {
-    return this.http.post(`/api/agents/${agentId}/read`);
+    return this.http.post(`${agentPath(agentId)}/read`);
   }
 
   /** Per-expert welcome payload: greeting, quick prompts, routine examples. */
   welcome(agentId: string): Promise<AgentWelcome> {
-    return this.http.get(`/api/agents/${agentId}/chat/welcome`);
+    return this.http.get(`${agentPath(agentId)}/chat/welcome`);
   }
 
   /**
@@ -46,7 +47,7 @@ export class AgentsApi {
   ): Promise<UploadResult> {
     const form = new FormData();
     form.append('file', file);
-    return this.http.postForm(`/api/agents/${agentId}/upload`, form, {
+    return this.http.postForm(`${agentPath(agentId)}/upload`, form, {
       signal: options.signal,
       // Large images on slow uplinks need more than the 60s default.
       timeoutMs: options.timeoutMs ?? 180_000,
@@ -60,7 +61,7 @@ export class AgentsApi {
   /** DELETE without throwing — cleanup paths tolerate missing agents. */
   async deleteAgentQuietly(agentId: string): Promise<void> {
     try {
-      await this.http.delete(`/api/agents/${agentId}`);
+      await this.http.delete(agentPath(agentId));
     } catch {
       // cleanup only
     }

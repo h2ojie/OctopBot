@@ -121,6 +121,8 @@ export function AppShellProvider({ children }: { children: ReactNode }) {
                 iconName: agent.icon_name,
                 iconUrl: agent.icon_url,
                 color: agent.color,
+                bridge: agent.bridge,
+                bridgeConnectionName: agent.bridge_connection_name ?? undefined,
               };
             })
             .filter(group => group.items.length > 0),
@@ -180,6 +182,8 @@ export function AppShellProvider({ children }: { children: ReactNode }) {
             iconName?: string | null;
             iconUrl?: string | null;
             color?: string | null;
+            bridge?: boolean;
+            bridgeConnectionName?: string;
           } | null = null;
           if (!known) {
             const agents = await fetchAgents(httpClient, user).catch(() => []);
@@ -192,6 +196,8 @@ export function AppShellProvider({ children }: { children: ReactNode }) {
               iconName: agent.icon_name,
               iconUrl: agent.icon_url,
               color: agent.color,
+                bridge: agent.bridge,
+                bridgeConnectionName: agent.bridge_connection_name ?? undefined,
             };
           }
           if (activeUserIdRef.current !== forUserId || !isCurrentThreadsReply(ticket)) {
@@ -221,6 +227,8 @@ export function AppShellProvider({ children }: { children: ReactNode }) {
                 iconName: meta.iconName,
                 iconUrl: meta.iconUrl,
                 color: meta.color,
+                bridge: meta.bridge,
+                bridgeConnectionName: meta.bridgeConnectionName,
               },
             ];
           });

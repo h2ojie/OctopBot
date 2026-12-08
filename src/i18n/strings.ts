@@ -464,6 +464,8 @@ const zh = {
     retry: '重试',
     localGroup: '本机',
     errorTitle: '无法加载专家',
+    // Experts reached through a connected bridge link to another Octop.
+    remoteTag: (connection: string) => (connection ? `远端 · ${connection}` : '远端'),
   },
   usage: {
     title: 'Token 统计',
@@ -1037,6 +1039,8 @@ const en: Dict = {
     retry: 'Try again',
     localGroup: 'This instance',
     errorTitle: 'Could not load experts',
+    // Experts reached through a connected bridge link to another Octop.
+    remoteTag: (connection: string) => (connection ? `Remote · ${connection}` : 'Remote'),
   },
   usage: {
     title: 'Token usage',

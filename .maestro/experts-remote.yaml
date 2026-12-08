@@ -1,0 +1,47 @@
+# Remote experts: a server with a connected bridge link to another Octop
+# lists the peer's experts after the local ones, marked "Remote · {link}",
+# and a tap opens a chat with that expert. Requires a bridge link in the
+# connected state on the server (set it up in the web console first).
+appId: com.tencent.octopbot
+---
+- launchApp
+- runFlow:
+    file: subflows/home-resume.yaml
+
+# Experts tab — remote rows carry the shadow id and the remote tag.
+- tapOn:
+    id: 'tab-experts'
+- extendedWaitUntil:
+    visible:
+      id: 'experts-list'
+    timeout: 30000
+- scrollUntilVisible:
+    element:
+      id: 'expert-bridge:.*'
+    direction: DOWN
+    timeout: 30000
+- assertVisible: '(远端|Remote) · .*'
+
+# The chat-home picker offers the same remote experts.
+- tapOn:
+    id: 'expert-bridge:.*'
+- extendedWaitUntil:
+    visible:
+      id: 'composer-input'
+    timeout: 30000
+- tapOn:
+    id: 'select-expert'
+- extendedWaitUntil:
+    visible:
+      id: 'expert-sheet'
+    timeout: 15000
+- scrollUntilVisible:
+    element:
+      id: 'expert-option-bridge:.*'
+    direction: DOWN
+    timeout: 20000
+- tapOn:
+    id: 'expert-option-bridge:.*'
+- assertNotVisible:
+    id: 'expert-sheet'
+- assertVisible: '.*(远端|Remote).*'

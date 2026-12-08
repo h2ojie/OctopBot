@@ -22,6 +22,7 @@ import { haptics } from '@/platform/haptics';
 import { layout, useTokens, useReadableGutters } from '@/theme';
 import { groupExpertsByConnection } from '@/core/bridge/roster';
 import { filterAgents } from '@/utils/filter-agents';
+import { remoteExpertTag } from '@/utils/remote-expert';
 
 /**
  * 专家 — the live expert roster as an inset-grouped list: avatar, name,
@@ -144,6 +145,7 @@ export default function ExpertsScreen() {
                 const muted = agent.state !== 'running';
                 return (
                   <ListRow
+                    tag={remoteExpertTag(agent, strings.experts.remoteTag)}
                     key={agent.agent_id}
                     title={agent.name}
                     subtitle={agent.description ?? undefined}

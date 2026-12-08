@@ -1,4 +1,5 @@
 import type { HttpClient } from './http';
+import { agentPath } from './paths';
 import type { CronJob, CronTaskType, CronTrigger, KnowledgeBase, KnowledgeDocument } from './types';
 
 /**
@@ -89,26 +90,26 @@ export class CronApi {
   }
 
   list(agentId: string): Promise<CronJob[]> {
-    return this.http.get(`/api/agents/${agentId}/cron`);
+    return this.http.get(`${agentPath(agentId)}/cron`);
   }
 
   get(agentId: string, cronId: string): Promise<CronJob> {
-    return this.http.get(`/api/agents/${agentId}/cron/${cronId}`);
+    return this.http.get(`${agentPath(agentId)}/cron/${cronId}`);
   }
 
   create(agentId: string, draft: CronJobDraft): Promise<CronJob> {
-    return this.http.post(`/api/agents/${agentId}/cron`, draft);
+    return this.http.post(`${agentPath(agentId)}/cron`, draft);
   }
 
   update(agentId: string, cronId: string, patch: Partial<CronJobDraft>): Promise<CronJob> {
-    return this.http.patch(`/api/agents/${agentId}/cron/${cronId}`, patch);
+    return this.http.patch(`${agentPath(agentId)}/cron/${cronId}`, patch);
   }
 
   remove(agentId: string, cronId: string): Promise<void> {
-    return this.http.delete(`/api/agents/${agentId}/cron/${cronId}`);
+    return this.http.delete(`${agentPath(agentId)}/cron/${cronId}`);
   }
 
   runNow(agentId: string, cronId: string): Promise<void> {
-    return this.http.post(`/api/agents/${agentId}/cron/${cronId}/run-now`);
+    return this.http.post(`${agentPath(agentId)}/cron/${cronId}/run-now`);
   }
 }

@@ -53,6 +53,8 @@ interface ListRowProps {
   leading?: ReactNode;
   /** Trailing secondary text, e.g. a status word. */
   value?: string;
+  /** Short trailing caption, e.g. where a remote expert lives. */
+  tag?: string;
   /** Trailing element before the chevron, e.g. a status dot and label. */
   accessory?: ReactNode;
   /** Navigation row: a disclosure chevron. */
@@ -80,6 +82,7 @@ export function ListRow({
   subtitle,
   leading,
   value,
+  tag,
   accessory,
   disclosure,
   selected,
@@ -100,7 +103,7 @@ export function ListRow({
         ? ('button' as const)
         : ('text' as const),
     accessibilityState: isChoice ? { selected } : undefined,
-    accessibilityLabel: value ? `${title}, ${value}` : title,
+    accessibilityLabel: [title, tag, value].filter(Boolean).join(', '),
     accessibilityHint,
     testID,
   };
@@ -132,6 +135,11 @@ export function ListRow({
             </Text>
           ) : null}
         </View>
+        {tag ? (
+          <Text style={[styles.tag, { color: t.textTertiary }]} numberOfLines={1}>
+            {tag}
+          </Text>
+        ) : null}
         {value ? (
           <Text style={[styles.value, { color: t.textSecondary }]} numberOfLines={1}>
             {value}
@@ -222,6 +230,12 @@ const styles = StyleSheet.create({
   value: {
     ...typeScale.body,
     flexShrink: 1,
+  },
+  tag: {
+    ...typeScale.caption1,
+    flexShrink: 1,
+    // A long link name truncates instead of squeezing the title away.
+    maxWidth: '40%',
   },
   separator: {
     height: StyleSheet.hairlineWidth,

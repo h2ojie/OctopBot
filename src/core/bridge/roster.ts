@@ -2,6 +2,9 @@ import { BridgeApi, type BridgeConnection } from '@/core/api/bridge';
 import type { HttpClient } from '@/core/api/http';
 import type { AgentKind, AgentSummary } from '@/core/api/types';
 
+/** How long one link's agent list may take before it is skipped. */
+export const BRIDGE_AGENTS_TIMEOUT_MS = 6_000;
+
 export interface BridgeViewer {
   role?: string | null;
   permissions?: readonly string[] | null;
@@ -145,11 +148,25 @@ export async function fetchBridgeRoster(http: HttpClient): Promise<AgentSummary[
   const batches = await Promise.all(
     connected.map(async connection => {
       try {
-        const rows = await api.listAgents(connection.connection_id);
-        return rows.flatMap(row => {
-          const mapped = mapBridgeAgent(row, connection);
-          return mapped ? [mapped] : [];
-        });
+        const controller = new AbortController();
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        try {
+          const rows = await Promise.race([
+            api.listAgents(connection.connection_id, controller.signal),
+            new Promise<never>((_, reject) => {
+              timer = setTimeout(() => {
+                controller.abort();
+                reject(new Error('bridge link timed out'));
+              }, BRIDGE_AGENTS_TIMEOUT_MS);
+            }),
+          ]);
+          return rows.flatMap(row => {
+            const mapped = mapBridgeAgent(row, connection);
+            return mapped ? [mapped] : [];
+          });
+        } finally {
+          clearTimeout(timer);
+        }
       } catch {
         return [];
       }
