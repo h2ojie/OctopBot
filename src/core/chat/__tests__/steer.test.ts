@@ -106,7 +106,7 @@ describe('reduceSteer', () => {
   });
 
   it('keeps a drained steer in the transcript and says so when withdrawal is too late', () => {
-    let state = { ...committed(), activeTurnId: 'turn-1' };
+    let state: SteerSession = { ...committed(), activeTurnId: 'turn-1' };
     state = reduceSteer(state, { type: 'withdrawing', clientPendingId: 's-1', value: true }).state;
     const late = apply(state, {
       type: 'steer.ack',
