@@ -38,6 +38,8 @@ interface BottomSheetProps {
   onClose: () => void;
   /** Fired once the sheet has finished sliding off screen. */
   onDismissed?: () => void;
+  /** Fired once the modal is presented, e.g. to focus a field inside it. */
+  onShow?: () => void;
   /** Screen-reader label for the dismiss layer. */
   dismissLabel: string;
   /** Sheet heading, centered above the content like a system sheet. */
@@ -78,6 +80,7 @@ export function BottomSheet({
   visible,
   onClose,
   onDismissed,
+  onShow,
   dismissLabel,
   title,
   subtitle,
@@ -280,6 +283,7 @@ export function BottomSheet({
       statusBarTranslucent
       // Hardware back reaches the sheet, not the screen behind it.
       onRequestClose={onClose}
+      onShow={onShow}
     >
       {/* A Modal is its own native root on Android; the drag needs a root
           view inside it, not the one behind the modal. */}

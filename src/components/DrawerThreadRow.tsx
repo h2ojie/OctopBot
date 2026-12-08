@@ -15,7 +15,14 @@ interface DrawerThreadRowProps {
   title: string;
   onOpen: () => void;
   onPin: () => void;
+  /**
+   * Asks for the rename prompt. The drawer owns it, so a list that refilters
+   * underneath cannot take it away mid-edit.
+   */
+  onRename: () => void;
   onDelete: () => void;
+  /** The long-press menu is about to open (the drawer drops the search keyboard). */
+  onActionsOpen: () => void;
 }
 
 /**
@@ -24,7 +31,15 @@ interface DrawerThreadRowProps {
  * title disappearing behind them, and a menu is one consistent gesture on every
  * platform.
  */
-export function DrawerThreadRow({ thread, title, onOpen, onPin, onDelete }: DrawerThreadRowProps) {
+export function DrawerThreadRow({
+  thread,
+  title,
+  onOpen,
+  onPin,
+  onRename,
+  onDelete,
+  onActionsOpen,
+}: DrawerThreadRowProps) {
   const t = useTokens();
   const { t: strings } = useI18n();
   const [actionsOpen, setActionsOpen] = useState(false);
@@ -57,6 +72,7 @@ export function DrawerThreadRow({ thread, title, onOpen, onPin, onDelete }: Draw
         onPress={onOpen}
         onLongPress={() => {
           haptics.selection();
+          onActionsOpen();
           setActionsOpen(true);
         }}
         delayLongPress={350}
@@ -81,6 +97,13 @@ export function DrawerThreadRow({ thread, title, onOpen, onPin, onDelete }: Draw
             onPress: () => {
               haptics.selection();
               onPin();
+            },
+          },
+          {
+            label: strings.drawer.rename,
+            // Deferred like delete: the prompt must not race the sheet out.
+            onPress: () => {
+              setTimeout(onRename, 0);
             },
           },
           {

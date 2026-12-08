@@ -15,18 +15,23 @@ import {
   useAppShell,
 } from '@/features/app-shell-context';
 import { useI18n } from '@/i18n/I18nProvider';
+import { threadActivityTime } from '@/utils/drawer-threads';
 
 export type { DrawerRoute };
 export { useAppShell };
 
 function mapThread(
-  t: Pick<ThreadSummary, 'thread_id' | 'title' | 'pinned' | 'unread_count'>,
+  t: Pick<
+    ThreadSummary,
+    'thread_id' | 'title' | 'pinned' | 'unread_count' | 'last_active' | 'created_at'
+  >,
 ): DrawerThread {
   return {
     threadId: t.thread_id,
     title: t.title?.trim() ?? '',
     pinned: t.pinned,
     unreadCount: t.unread_count ?? 0,
+    lastActive: threadActivityTime(t),
   };
 }
 
@@ -374,6 +379,44 @@ export function AppShellProvider({ children }: { children: ReactNode }) {
     [httpClient, strings.drawer.pin, strings.drawer.pinFailed],
   );
 
+  const renameThread = useCallback(
+    (group: DrawerTaskGroup, thread: DrawerThread, title: string) => {
+      // With `from`, the row changes only while it still reads that title, so
+      // a later rename or list refresh is never overwritten when this one
+      // settles.
+      const replaceTitle = (from: string | null, to: string) =>
+        setGroups(prev =>
+          prev.map(g =>
+            g.agentId !== group.agentId
+              ? g
+              : {
+                  ...g,
+                  items: g.items.map(item =>
+                    item.threadId === thread.threadId && (from === null || item.title === from)
+                      ? { ...item, title: to }
+                      : item,
+                  ),
+                },
+          ),
+        );
+      replaceTitle(null, title);
+      void new ThreadsApi(httpClient).update(group.agentId, thread.threadId, { title }).then(
+        updated => {
+          // The server may clip a long title; show what it stored.
+          const stored = updated.title?.trim();
+          if (stored && stored !== title) {
+            replaceTitle(title, stored);
+          }
+        },
+        () => {
+          replaceTitle(title, thread.title);
+          Alert.alert(strings.drawer.renameTitle, strings.drawer.renameFailed);
+        },
+      );
+    },
+    [httpClient, strings.drawer.renameFailed, strings.drawer.renameTitle],
+  );
+
   const deleteThread = useCallback(
     (group: DrawerTaskGroup, thread: DrawerThread) => {
       void (async () => {
@@ -463,6 +506,7 @@ export function AppShellProvider({ children }: { children: ReactNode }) {
       setActiveChat,
       clearActiveChatIf,
       pinThread,
+      renameThread,
       deleteThread,
     }),
     [
@@ -482,6 +526,7 @@ export function AppShellProvider({ children }: { children: ReactNode }) {
       setActiveChat,
       clearActiveChatIf,
       pinThread,
+      renameThread,
       deleteThread,
     ],
   );

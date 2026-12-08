@@ -1,3 +1,4 @@
+import type { ComponentRef, Ref } from 'react';
 import { Pressable, StyleSheet, Text, TextInput, View, useWindowDimensions } from 'react-native';
 import { CircleX, Search } from 'lucide-react-native';
 
@@ -12,6 +13,8 @@ interface SearchFieldProps {
   clearLabel: string;
   testID?: string;
   autoFocus?: boolean;
+  /** The text input, so the owner can blur it. */
+  ref?: Ref<ComponentRef<typeof TextInput>>;
 }
 
 /**
@@ -43,6 +46,7 @@ export function SearchField({
   clearLabel,
   testID,
   autoFocus,
+  ref,
 }: SearchFieldProps) {
   const t = useTokens();
   const { fontScale } = useWindowDimensions();
@@ -56,6 +60,7 @@ export function SearchField({
       <Search size={16} color={t.textTertiary} strokeWidth={2.4} />
       <View style={[styles.inputWrap, { height: fieldHeight }]}>
         <TextInput
+          ref={ref}
           style={[styles.input, { height: lineHeight, color: t.textBody }]}
           value={value}
           onChangeText={onChangeText}

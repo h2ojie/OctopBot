@@ -39,6 +39,8 @@ export interface AppShellValue {
   /** Zeroes a thread's local unread badge after the server confirm arrives. */
   markThreadRead: (agentId: string, threadId: string) => void;
   pinThread: (group: DrawerTaskGroup, thread: DrawerThread) => void;
+  /** Optimistic rename; rolls back and alerts when the server refuses. */
+  renameThread: (group: DrawerTaskGroup, thread: DrawerThread, title: string) => void;
   deleteThread: (group: DrawerTaskGroup, thread: DrawerThread) => void;
 }
 

@@ -89,6 +89,7 @@ function RootNavigator() {
     loadGroupThreads,
     openThread,
     pinThread,
+    renameThread,
     deleteThread,
   } = useAppShell();
   const { ready, user } = useAuth();
@@ -188,6 +189,7 @@ function RootNavigator() {
                 onGroupPress={loadGroupThreads}
                 onThreadPress={openThread}
                 onThreadPin={pinThread}
+                onThreadRename={renameThread}
                 onThreadDelete={deleteThread}
               />
             ) : null}

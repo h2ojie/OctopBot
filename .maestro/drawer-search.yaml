@@ -1,0 +1,69 @@
+# Drawer conversation search and rename through the long-press sheet.
+# Requires at least one task-tree thread in the drawer.
+# Locale-agnostic: controls are matched by id, not by zh/en labels.
+appId: com.tencent.octopbot
+---
+- launchApp
+- extendedWaitUntil:
+    visible:
+      id: 'header-menu'
+    timeout: 180000
+- tapOn:
+    id: 'header-menu'
+- extendedWaitUntil:
+    visible:
+      id: 'drawer-search'
+    timeout: 15000
+
+# A query that matches nothing shows the empty state and hides the nav rows.
+- tapOn:
+    id: 'drawer-search'
+- inputText: 'zzzz-no-such-thread'
+- extendedWaitUntil:
+    visible:
+      id: 'drawer-search-empty'
+    timeout: 5000
+- assertNotVisible:
+    id: 'drawer-settings'
+# Clearing brings the tree and the destinations back.
+- tapOn:
+    id: 'drawer-search-clear'
+- assertNotVisible:
+    id: 'drawer-search-empty'
+- assertVisible:
+    id: 'drawer-settings'
+
+# Rename: open the prompt from the long-press sheet, then cancel it. The
+# search field still has the keyboard here on purpose: the prompt must take
+# it, so typing edits the title instead of refiltering the list.
+# Items are ordered destructive first: Delete, Pin/Unpin, Rename.
+- scrollUntilVisible:
+    element:
+      id: 'drawer-thread-.*'
+    direction: DOWN
+    timeout: 20000
+- longPressOn:
+    id: 'drawer-thread-.*'
+- extendedWaitUntil:
+    visible:
+      id: 'thread-actions'
+    timeout: 8000
+- tapOn:
+    id: 'thread-actions-2'
+- extendedWaitUntil:
+    visible:
+      id: 'thread-rename-input'
+    timeout: 8000
+- inputText: 'x'
+# Had the search field kept focus, the query would hide the nav rows and the
+# prompt would be gone.
+- assertVisible:
+    id: 'thread-rename-input'
+- assertVisible:
+    id: 'drawer-settings'
+- assertVisible:
+    id: 'thread-rename-submit'
+- tapOn:
+    id: 'thread-rename-cancel'
+- assertNotVisible:
+    id: 'thread-rename'

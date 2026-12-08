@@ -1,4 +1,4 @@
-# Thread pin/delete through the long-press action sheet (no swipe buttons).
+# Thread pin/rename/delete through the long-press action sheet (no swipe buttons).
 # Requires at least one task-tree thread in the drawer.
 # Locale-agnostic: actions are matched by id, not by zh/en labels.
 appId: com.tencent.octopbot
@@ -27,11 +27,13 @@ appId: com.tencent.octopbot
     visible:
       id: 'thread-actions'
     timeout: 8000
-# Pin/Unpin and Delete, Cancel in its own card.
+# Delete, Pin/Unpin and Rename, Cancel in its own card.
 - assertVisible:
     id: 'thread-actions-0'
 - assertVisible:
     id: 'thread-actions-1'
+- assertVisible:
+    id: 'thread-actions-2'
 - assertVisible:
     id: 'thread-actions-cancel'
 - tapOn:
