@@ -93,18 +93,19 @@ export function ListRow({
   const t = useTokens();
   const isChoice = selected !== undefined;
 
-  return (
-    <PressableHighlight
-      accessibilityRole={isChoice ? 'radio' : onPress ? 'button' : 'text'}
-      accessibilityState={isChoice ? { selected } : undefined}
-      accessibilityLabel={value ? `${title}, ${value}` : title}
-      accessibilityHint={accessibilityHint}
-      disabled={!onPress}
-      highlightInset="inset"
-      highlightRadius={radius.field}
-      testID={testID}
-      onPress={onPress}
-    >
+  const a11y = {
+    accessibilityRole: isChoice
+      ? ('radio' as const)
+      : onPress
+        ? ('button' as const)
+        : ('text' as const),
+    accessibilityState: isChoice ? { selected } : undefined,
+    accessibilityLabel: value ? `${title}, ${value}` : title,
+    accessibilityHint,
+    testID,
+  };
+  const body = (
+    <>
       <View style={styles.rowBody}>
         {leading ? (
           <View style={[styles.leading, muted ? styles.mutedLeading : null]}>{leading}</View>
@@ -151,6 +152,26 @@ export function ListRow({
           ]}
         />
       )}
+    </>
+  );
+
+  // An info-only row is a plain element: a disabled Pressable would make
+  // screen readers announce it as dimmed.
+  if (!onPress) {
+    return (
+      <View accessible {...a11y}>
+        {body}
+      </View>
+    );
+  }
+  return (
+    <PressableHighlight
+      {...a11y}
+      highlightInset="inset"
+      highlightRadius={radius.field}
+      onPress={onPress}
+    >
+      {body}
     </PressableHighlight>
   );
 }

@@ -27,3 +27,8 @@ export function knowledgeDocumentLabel(
   const slash = path.lastIndexOf('/');
   return slash >= 0 ? path.slice(slash + 1) : path;
 }
+
+/** True for a Markdown file name (`.md`, `.markdown`); other text stays literal. */
+export function isMarkdownFileName(name: string): boolean {
+  return /\.(md|markdown)$/i.test(name.trim());
+}

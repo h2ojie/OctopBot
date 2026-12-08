@@ -48,9 +48,10 @@ export function utcDayOfEpoch(seconds: number): string | null {
  *
  * The series ends on the UTC day of `rangeEndSeconds` — the server's default
  * SQLite ledger buckets by UTC day — or on the newest bucket when that is
- * later (a server bucketing in a zone ahead of UTC). The rolling windows
- * (`last_7d` = now − 7×24h) reach back into one extra calendar day, so the
- * series grows by that one day rather than dropping its usage.
+ * later (a server bucketing in a zone ahead of UTC). It always holds exactly
+ * `days` days: the rolling windows (`last_7d` = now − 7×24h) also touch part
+ * of the day before, which is left out rather than drawn as a short bar that
+ * reads like a dip.
  */
 export function dailySeries(
   buckets: readonly ValueBucket[],
@@ -67,13 +68,14 @@ export function dailySeries(
   }
 
   if (byDay.size === 0 && buckets.length > 0) {
-    // Keys in a format we do not know: show them as sent, oldest first.
-    return buckets.map(bucket => ({ key: bucket.key, value: bucket.total_tokens })).reverse();
+    // Keys in a format we do not know: show the newest `days` as sent, oldest first.
+    return buckets
+      .slice(0, Math.max(0, days))
+      .map(bucket => ({ key: bucket.key, value: bucket.total_tokens }))
+      .reverse();
   }
 
-  const keys = [...byDay.keys()].sort();
-  const newest = keys.at(-1);
-  const oldest = keys.at(0);
+  const newest = [...byDay.keys()].sort().at(-1);
   // The range end is exclusive, so step back one second before taking its day.
   const rangeEndDay = utcDayOfEpoch(rangeEndSeconds - 1);
   const end =
@@ -86,14 +88,10 @@ export function dailySeries(
     return [];
   }
 
-  let start = shiftDay(end, -(days - 1));
-  if (oldest !== undefined && oldest < start) {
-    start = shiftDay(start, -1);
-  }
-
+  const start = shiftDay(end, -(days - 1));
   const series: DailyPoint[] = [];
-  // Bounded by `days + 1` slots, so a malformed key can never loop forever.
-  for (let key = start; key <= end && series.length <= days; key = shiftDay(key, 1)) {
+  // Bounded by `days` slots, so a malformed key can never loop forever.
+  for (let key = start; key <= end && series.length < days; key = shiftDay(key, 1)) {
     series.push({ key, value: byDay.get(key) ?? 0 });
   }
   return series;

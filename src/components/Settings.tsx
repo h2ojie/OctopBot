@@ -3,7 +3,14 @@ import { Check, ChevronRight } from 'lucide-react-native';
 import type { ReactNode } from 'react';
 
 import { PressableHighlight } from '@/components/PressableHighlight';
-import { continuousCorners, layout, radius, typeScale, useTokens } from '@/theme';
+import {
+  continuousCorners,
+  layout,
+  radius,
+  typeScale,
+  useAccessibilityTextSize,
+  useTokens,
+} from '@/theme';
 
 /**
  * iOS inset-grouped settings anatomy (HIG "Lists and tables"):
@@ -70,48 +77,70 @@ export function SettingsRow({
 }: SettingsRowProps) {
   const t = useTokens();
   const isChoice = selected !== undefined;
+  // At accessibility sizes the value moves under the title (iOS Settings).
+  const stacked = useAccessibilityTextSize() && !!value;
+  const a11y = {
+    accessibilityRole: isChoice
+      ? ('radio' as const)
+      : onPress
+        ? ('button' as const)
+        : ('text' as const),
+    accessibilityState: isChoice ? { selected } : undefined,
+    accessibilityLabel: value ? `${title}, ${value}` : title,
+    testID,
+  };
 
-  return (
-    <PressableHighlight
-      accessibilityRole={isChoice ? 'radio' : onPress ? 'button' : 'text'}
-      accessibilityState={isChoice ? { selected } : undefined}
-      accessibilityLabel={value ? `${title}, ${value}` : title}
-      disabled={!onPress}
-      highlightInset="inset"
-      highlightRadius={radius.field}
-      testID={testID}
-      onPress={onPress}
-      style={styles.row}
+  const body = (
+    <View
+      style={[styles.rowBody, { borderBottomColor: t.separator }, last ? styles.rowBodyLast : null]}
     >
-      <View
-        style={[
-          styles.rowBody,
-          { borderBottomColor: t.separator },
-          last ? styles.rowBodyLast : null,
-        ]}
-      >
+      <View style={stacked ? styles.rowTextStacked : styles.rowText}>
         <Text
           style={[
             styles.rowTitle,
             { color: destructive ? t.danger : t.textBody },
             destructive ? styles.rowTitleCentered : null,
           ]}
-          numberOfLines={1}
         >
           {title}
         </Text>
         {value ? (
           <Text
-            style={[styles.rowValue, { color: t.textSecondary }]}
-            numberOfLines={1}
+            style={[
+              styles.rowValue,
+              stacked ? styles.rowValueStacked : null,
+              { color: t.textSecondary },
+            ]}
+            numberOfLines={stacked ? undefined : 1}
             ellipsizeMode="middle"
           >
             {value}
           </Text>
         ) : null}
-        {selected ? <Check size={20} strokeWidth={2.5} color={t.accent} /> : null}
-        {disclosure ? <ChevronRight size={18} color={t.textPlaceholder} /> : null}
       </View>
+      {selected ? <Check size={20} strokeWidth={2.5} color={t.accent} /> : null}
+      {disclosure ? <ChevronRight size={18} color={t.textPlaceholder} /> : null}
+    </View>
+  );
+
+  // An info-only row is a plain element: a disabled Pressable would make
+  // screen readers announce it as dimmed.
+  if (!onPress) {
+    return (
+      <View accessible {...a11y} style={styles.row}>
+        {body}
+      </View>
+    );
+  }
+  return (
+    <PressableHighlight
+      {...a11y}
+      highlightInset="inset"
+      highlightRadius={radius.field}
+      onPress={onPress}
+      style={styles.row}
+    >
+      {body}
     </PressableHighlight>
   );
 }
@@ -144,9 +173,7 @@ export function SettingsSwitchRow({
           last ? styles.rowBodyLast : null,
         ]}
       >
-        <Text style={[styles.rowTitle, { color: t.textBody }]} numberOfLines={1}>
-          {title}
-        </Text>
+        <Text style={[styles.rowTitle, { color: t.textBody }]}>{title}</Text>
         <Switch
           accessibilityRole="switch"
           accessibilityLabel={title}
@@ -195,9 +222,19 @@ const styles = StyleSheet.create({
   rowBodyLast: {
     borderBottomWidth: 0,
   },
+  rowText: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+  },
+  rowTextStacked: {
+    flex: 1,
+    gap: 2,
+  },
   rowTitle: {
     ...typeScale.body,
-    flexShrink: 0,
+    flexShrink: 1,
     flexGrow: 1,
   },
   rowTitleCentered: {
@@ -208,5 +245,8 @@ const styles = StyleSheet.create({
     ...typeScale.body,
     flexShrink: 1,
     textAlign: 'right',
+  },
+  rowValueStacked: {
+    textAlign: 'auto',
   },
 });

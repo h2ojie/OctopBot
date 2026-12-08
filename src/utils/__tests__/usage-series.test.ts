@@ -54,17 +54,19 @@ describe('dailySeries', () => {
     expect(series.every(p => p.value === 0)).toBe(true);
   });
 
-  it('keeps the extra day a rolling window reaches back into', () => {
+  it('leaves out the partial day a rolling window reaches back into', () => {
     // last_7d = now − 7×24h, which starts partway through an eighth day.
     const series = dailySeries([bucket('2026-11-12', 10), bucket('2026-11-05', 40)], 7, end);
-    expect(series).toHaveLength(8);
-    expect(series[0]).toEqual({ key: '2026-11-05', value: 40 });
+    expect(series).toHaveLength(7);
+    expect(series[0]).toEqual({ key: '2026-11-06', value: 0 });
+    expect(series.at(-1)).toEqual({ key: '2026-11-12', value: 10 });
   });
 
-  it('never grows by more than that one day', () => {
-    const series = dailySeries([bucket('2026-11-12', 10), bucket('2026-10-01', 40)], 7, end);
-    expect(series).toHaveLength(8);
-    expect(series[0].key).toBe('2026-11-05');
+  it('draws exactly the requested number of days', () => {
+    const old = [bucket('2026-11-12', 10), bucket('2026-10-01', 40)];
+    expect(dailySeries(old, 7, end)).toHaveLength(7);
+    expect(dailySeries(old, 30, end)).toHaveLength(30);
+    expect(dailySeries(old, 30, end)[0].key).toBe('2026-10-14');
   });
 
   it('ends on the newest bucket when the server is ahead of UTC', () => {
@@ -97,6 +99,11 @@ describe('dailySeries', () => {
       { key: 'week 45', value: 4 },
       { key: 'week 46', value: 9 },
     ]);
+  });
+
+  it('caps unknown key formats at the newest days', () => {
+    const series = dailySeries([bucket('c', 3), bucket('b', 2), bucket('a', 1)], 2, end);
+    expect(series.map(p => p.key)).toEqual(['b', 'c']);
   });
 
   it('is empty for a non-positive day count', () => {
