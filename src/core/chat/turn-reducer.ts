@@ -147,6 +147,12 @@ export type ChatTurnAction =
       turnActive?: boolean;
     }
   | {
+      /** The transcript rebuilt from every history row read, after an older page. */
+      type: 'olderHistoryLoaded';
+      threadId: string;
+      turns: ChatTurn[];
+    }
+  | {
       type: 'userSend';
       text: string;
       attachments?: TurnAttachment[];
@@ -639,6 +645,17 @@ export function reduceChatTurn(state: ChatTurnState, action: ChatTurnAction): Ch
       }
       return { ...state, threadId: action.threadId };
 
+    case 'olderHistoryLoaded': {
+      // The screen rebuilds the transcript from every history row read; keep
+      // live-only turns that are not already represented in that rebuild.
+      if (state.threadId !== action.threadId) {
+        return state;
+      }
+      return {
+        ...state,
+        turns: mergeHistoryTurns(state.turns, action.turns),
+      };
+    }
     case 'historyLoaded': {
       if (state.threadId && state.threadId !== action.threadId) {
         // Stale history for a previous thread — ignore.

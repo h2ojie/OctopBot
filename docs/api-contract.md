@@ -78,6 +78,12 @@ The history page also carries `history_loading`, `history_status`, `history_retr
 - `hitl_pending` — `null`, or the open pause of a paused turn: `{pending_id, action_requests[], review_configs[]}`, the same shape as `hitl_required.request`. The app restores the approval / question card from it and answers through `POST …/chat/hitl/resume` with that `pending_id`. Older servers sent a bare boolean; without a `pending_id` there is nothing to answer, so the app shows no card.
 - `turn_active: true` — a turn is still streaming server-side. The app shows the thread as replying (composer locked, Stop available) from the first frame, then subscribes over the chat WebSocket; the `turn_status` reply confirms or clears it. The server stores a turn's rows only when it finishes, so the running turn's prompt is not in `messages` yet: its live frames stream into a new, empty answer below the stored history, and once it ends (`turn.ended`, `done`, `error`, or an inactive `turn_status`) the app reads the newest page again to show the stored prompt and answer.
 
+### Paging older history
+
+- Pages run newest-first over the thread's stored rows: `offset` skips that many of the newest rows, `limit` (default 25, clamp 1..200, echoed back) takes the next ones, and each page is returned oldest-first. `has_more` says older rows remain. `cursor` is accepted but ignored and `next_cursor` is always `null` — page by `offset` only.
+- Every stored row counts toward `limit`, including tool calls/results and rows the server drops from the response, so a page can hold far fewer than `limit` messages. The next page starts at `offset + limit`, never `offset + messages.length`.
+- Turns written after the first read shift the offsets, so an older page can overlap rows already held. The app keys rows by message `id` (role + `created_at` + content when absent), drops the overlap, and rebuilds the transcript from all rows read so an exchange cut by a page edge comes out whole. It reads 50 rows per page and loads the next one when the user scrolls to the top or taps "Show earlier".
+
 ## Chat WebSocket (`src/octop/api/routers/chat/ws.py`)
 
 `WS /api/agents/{agent_id}/chat/ws?token=<JWT>`. Close codes: `4001` bad token, `4003` forbidden, `4404` agent not found, `1011` gateway not ready.

@@ -196,7 +196,11 @@ export interface HistoryMessage {
 export interface HistoryPage {
   thread_id: string;
   messages: HistoryMessage[];
+  /** More rows exist before this page (ask again with `offset + limit`). */
   has_more: boolean;
+  /** Effective page size after the server's 1..200 clamp. */
+  limit?: number;
+  offset?: number;
   /** Always null on the current server; paging is by `offset`. */
   next_cursor: string | null;
   /**

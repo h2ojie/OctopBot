@@ -33,3 +33,25 @@ appId: com.tencent.octopbot
     visible:
       id: 'composer-input'
     timeout: 15000
+# Long threads page older messages in at the top: scrolling up loads them
+# (the header shows a spinner) and "Show earlier" stays as the explicit
+# control. Short threads have neither, so these steps are optional.
+- scrollUntilVisible:
+    element:
+      id: 'chat-show-earlier|chat-older-loading'
+    direction: UP
+    timeout: 20000
+    optional: true
+- runFlow:
+    when:
+      visible:
+        id: 'chat-show-earlier'
+    commands:
+      - tapOn:
+          id: 'chat-show-earlier'
+- extendedWaitUntil:
+    notVisible:
+      id: 'chat-older-loading'
+    timeout: 20000
+- assertVisible:
+    id: 'composer-input'

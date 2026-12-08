@@ -16,6 +16,8 @@ const HISTORY_RETRY_MAX_MS = 5000;
 export interface HistorySnapshot {
   messages: HistoryMessage[];
   hasMore: boolean;
+  /** Effective page size the server applied, when it said. */
+  limit: number | null;
   /** The server is still projecting the thread; `messages` is not the history yet. */
   loading: boolean;
   /** Server hint for the next attempt while `loading`. */
@@ -48,6 +50,7 @@ export function normalizeHistoryPage(page: Partial<HistoryPage>): HistorySnapsho
   return {
     messages: Array.isArray(page.messages) ? page.messages : [],
     hasMore: page.has_more === true,
+    limit: typeof page.limit === 'number' && page.limit > 0 ? page.limit : null,
     loading: page.history_loading === true,
     retryAfterMs:
       typeof retry === 'number' && Number.isFinite(retry) && retry > 0

@@ -15,6 +15,8 @@ describe('normalizeHistoryPage', () => {
       thread_id: 't-1',
       messages: [{ role: 'user', content: [{ type: 'text', text: 'hi' }] }],
       has_more: true,
+      limit: 50,
+      offset: 0,
       next_cursor: null,
       history_loading: false,
       history_retry_after_ms: 0,
@@ -24,6 +26,7 @@ describe('normalizeHistoryPage', () => {
     expect(snapshot).toEqual({
       messages: [{ role: 'user', content: [{ type: 'text', text: 'hi' }] }],
       hasMore: true,
+      limit: 50,
       loading: false,
       retryAfterMs: 1500,
       turnActive: true,

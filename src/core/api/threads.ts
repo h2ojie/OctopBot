@@ -11,9 +11,10 @@ import type {
   TurnAttachment,
 } from './types';
 
+/** History paging: newest-first rows, skipping `offset` (the server has no cursor). */
 export interface HistoryQuery {
   limit?: number;
-  cursor?: string;
+  offset?: number;
 }
 
 export interface ThreadUpdate {
@@ -106,8 +107,8 @@ export class ThreadsApi {
     if (query.limit !== undefined) {
       params.set('limit', String(query.limit));
     }
-    if (query.cursor !== undefined) {
-      params.set('cursor', query.cursor);
+    if (query.offset !== undefined) {
+      params.set('offset', String(query.offset));
     }
     const qs = params.toString();
     return this.http.get(`${agentPath(agentId)}/threads/${encodeURIComponent(threadId)}/history${qs ? `?${qs}` : ''}`);

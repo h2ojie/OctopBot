@@ -30,7 +30,7 @@ describe('ThreadsApi request shapes', () => {
     const api = new ThreadsApi(http);
     await api.list('a1');
     await api.create('a1');
-    await api.history('a1', 't1', { limit: 25, cursor: 'abc' });
+    await api.history('a1', 't1', { limit: 25, offset: 50 });
     await api.update('a1', 't1', { pinned: true });
     await api.remove('a1', 't1');
     await api.cancel('a1', 't1');
@@ -38,7 +38,7 @@ describe('ThreadsApi request shapes', () => {
     expect(calls.map(c => c.path)).toEqual([
       '/api/agents/a1/threads?limit=50',
       '/api/agents/a1/threads',
-      '/api/agents/a1/threads/t1/history?limit=25&cursor=abc',
+      '/api/agents/a1/threads/t1/history?limit=25&offset=50',
       '/api/agents/a1/threads/t1',
       '/api/agents/a1/threads/t1',
       '/api/agents/a1/threads/t1/cancel',

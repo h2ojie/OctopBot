@@ -9,6 +9,7 @@ import {
   type ReactNode,
 } from 'react';
 import {
+  ActivityIndicator,
   Alert,
   AppState,
   FlatList,
@@ -43,13 +44,8 @@ import { PressableScale } from '@/components/PressableScale';
 import { TypingDots } from '@/components/TypingDots';
 import { mediaPreviewPath } from '@/core/api/attachments';
 import { ChatApi, type HitlDecision } from '@/core/api/chat';
-import {
-  historyAttachments,
-  processCountsFromHistory,
-  readableText,
-  ThreadsApi,
-} from '@/core/api/threads';
-import type { ServerFrame, TurnAttachment } from '@/core/api/types';
+import { processCountsFromHistory, ThreadsApi } from '@/core/api/threads';
+import type { HistoryMessage, ServerFrame, TurnAttachment } from '@/core/api/types';
 import { ChatSocket, type ChatConnectionStatus } from '@/core/chat/chat-socket';
 import {
   historyRetryDelay,
@@ -62,10 +58,14 @@ import { createReplyHapticTracker, type ReplyHaptic } from '@/core/chat/reply-ha
 import { chatTextScale } from '@/core/chat-preferences';
 import { draftKey } from '@/core/drafts';
 import {
-  exchangeProcessesFromHistory,
-  stepsFromHistory,
-  type ProcessStep,
-} from '@/core/chat/process-steps';
+  HISTORY_PAGE_SIZE,
+  joinHistoryRows,
+  nextHistoryOffset,
+  OLDER_PAGE_HOPS,
+  olderHistoryRows,
+  replayTurnsFromHistory,
+} from '@/core/chat/history-paging';
+import { stepsFromHistory, type ProcessStep } from '@/core/chat/process-steps';
 import {
   endsStopWait,
   initialChatTurnState,
@@ -290,6 +290,23 @@ export default function ThreadScreen() {
   const [historyStatus, setHistoryStatus] = useState<'idle' | 'loading' | 'failed'>(() =>
     existingThreadId ? 'loading' : 'idle',
   );
+  // Older history: the rows read so far (oldest-first) and where the next
+  // older page starts (null when there is none). The header shows "Show
+  // earlier" or a spinner; scrolling to the top loads the page as well.
+  const historyRowsRef = useRef<HistoryMessage[]>([]);
+  const olderOffsetRef = useRef<number | null>(null);
+  const loadingOlderRef = useRef(false);
+  // A failed page is retried by tapping, never by the empty-list auto-load.
+  const olderFailedRef = useRef(false);
+  const userDraggedRef = useRef(false);
+  const mountedRef = useRef(true);
+  const [olderState, setOlderState] = useState<'none' | 'more' | 'loading'>('none');
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
   // Drives the jump-to-latest control; `nearBottomRef` carries the same
   // fact to autoscroll, which must not read state from a stale render.
   const [atBottom, setAtBottom] = useState(true);
@@ -684,28 +701,11 @@ export default function ThreadScreen() {
     });
     socketRef.current = socket;
 
-    const applyHistory = (threadId: string, page: HistorySnapshot) => {
-      const exchangeProcesses = exchangeProcessesFromHistory(page.messages);
-      const replay: ChatTurn[] = [];
-      for (let i = 0; i < page.messages.length; i += 1) {
-        const m = page.messages[i];
-        if (m.role !== 'user' && m.role !== 'assistant') {
-          continue;
-        }
-        const text = readableText(m.content);
-        const attachments = m.role === 'user' ? historyAttachments(agentId, m) : undefined;
-        if (!text && (attachments === undefined || attachments.length === 0)) {
-          continue;
-        }
-        const id = `hist-${replay.length}`;
-        if (m.status === 'error') {
-          replay.push({ kind: 'error', id, text: text || (attachments?.[0]?.filename ?? '') });
-        } else if (m.role === 'user') {
-          replay.push({ kind: 'user', id, text, attachments });
-        } else {
-          replay.push({ kind: 'assistant', id, text, process: exchangeProcesses.get(i) });
-        }
-      }
+    // `rows` are every history row read so far (oldest-first); `page` is the
+    // newest page, which carries the server state and the latest trace.
+    const applyHistory = (threadId: string, page: HistorySnapshot, rows: HistoryMessage[]) => {
+      historyRowsRef.current = rows;
+      const replay = replayTurnsFromHistory(agentId, rows);
       const counts = processCountsFromHistory(page.messages);
       dispatch({
         type: 'historyLoaded',
@@ -732,10 +732,13 @@ export default function ThreadScreen() {
       }
       try {
         const page = normalizeHistoryPage(
-          await new ThreadsApi(httpClientRef.current).history(agentId, threadId, { limit: 50 }),
+          await new ThreadsApi(httpClientRef.current).history(agentId, threadId, {
+            limit: HISTORY_PAGE_SIZE,
+          }),
         );
         if (!disposed && !page.loading) {
-          applyHistory(threadId, page);
+          // Older rows already read stay; the newest page replaces the rest.
+          applyHistory(threadId, page, joinHistoryRows(historyRowsRef.current, page.messages));
         }
       } catch {
         // The streamed reply stays on screen; reopening the thread shows its prompt.
@@ -790,7 +793,9 @@ export default function ThreadScreen() {
         setHistoryStatus('loading');
         let page: HistorySnapshot;
         try {
-          page = normalizeHistoryPage(await threads.history(agentId, threadId, { limit: 50 }));
+          page = normalizeHistoryPage(
+            await threads.history(agentId, threadId, { limit: HISTORY_PAGE_SIZE }),
+          );
           // A thread whose history is still being projected answers with an
           // empty page and a retry hint: ask again (bounded) rather than
           // presenting the conversation as empty.
@@ -803,7 +808,9 @@ export default function ThreadScreen() {
             if (disposed) {
               return null;
             }
-            page = normalizeHistoryPage(await threads.history(agentId, threadId, { limit: 50 }));
+            page = normalizeHistoryPage(
+              await threads.history(agentId, threadId, { limit: HISTORY_PAGE_SIZE }),
+            );
           }
         } catch {
           if (disposed) {
@@ -817,7 +824,13 @@ export default function ThreadScreen() {
         if (page.loading) {
           throw new HistoryLoadError();
         }
-        applyHistory(threadId, page);
+        olderOffsetRef.current = nextHistoryOffset(
+          0,
+          page.limit ?? HISTORY_PAGE_SIZE,
+          page.hasMore,
+        );
+        setOlderState(olderOffsetRef.current === null ? 'none' : 'more');
+        applyHistory(threadId, page, page.messages);
         setHistoryStatus('idle');
         instantScrollRef.current = true;
         setHistoryStatus('idle');
@@ -1253,6 +1266,9 @@ export default function ThreadScreen() {
   };
 
   const onScrollBeginDrag = () => {
+    // Reaching the top only pages history once the user scrolls: the list
+    // starts at the top for a frame before it lands on the newest message.
+    userDraggedRef.current = true;
     if (scrollEndTimerRef.current !== null) {
       clearTimeout(scrollEndTimerRef.current);
       scrollEndTimerRef.current = null;
@@ -1272,6 +1288,86 @@ export default function ThreadScreen() {
     haptics.selection();
     setHistoryStatus('loading');
     reconnect();
+  };
+
+  // One older page onto the rows already read; the transcript is rebuilt
+  // from all of them so an exchange cut by the page edge comes out whole.
+  const loadOlder = async () => {
+    const offset = olderOffsetRef.current;
+    const threadId = existingThreadId;
+    if (offset === null || threadId === null || loadingOlderRef.current) {
+      return;
+    }
+    loadingOlderRef.current = true;
+    setOlderState('loading');
+    // Reading back through the thread: the rows land above the viewport
+    // (maintainVisibleContentPosition holds it), so do not pull the list
+    // down to the newest message when they arrive.
+    if (chatRef.current.turns.length > 0) {
+      nearBottomRef.current = false;
+    }
+    const threads = new ThreadsApi(httpClientRef.current);
+    let older: HistoryMessage[] = [];
+    let next: number | null = offset;
+    try {
+      // Rows stored since the first read shift the offsets toward the
+      // present, so a page can be all overlap or all newer rows (this
+      // session's turns); step past a few of those instead of stalling.
+      for (let hop = 0; hop < OLDER_PAGE_HOPS && next !== null; hop += 1) {
+        const page = normalizeHistoryPage(
+          await threads.history(agentId, threadId, { limit: HISTORY_PAGE_SIZE, offset: next }),
+        );
+        if (!mountedRef.current) {
+          return;
+        }
+        if (page.loading) {
+          throw new HistoryLoadError();
+        }
+        older = olderHistoryRows(page.messages, historyRowsRef.current);
+        next = nextHistoryOffset(next, page.limit ?? HISTORY_PAGE_SIZE, page.hasMore);
+        if (older.length > 0) {
+          break;
+        }
+      }
+    } catch {
+      // Keep the offset: "Show earlier" stays and tries the same page again.
+      olderFailedRef.current = true;
+      if (mountedRef.current) {
+        loadingOlderRef.current = false;
+        setOlderState('more');
+      }
+      return;
+    }
+    olderFailedRef.current = false;
+    const rows = older.length > 0 ? [...older, ...historyRowsRef.current] : historyRowsRef.current;
+    historyRowsRef.current = rows;
+    olderOffsetRef.current = next;
+    dispatch({
+      type: 'olderHistoryLoaded',
+      threadId,
+      turns: replayTurnsFromHistory(agentId, rows),
+    });
+    loadingOlderRef.current = false;
+    setOlderState(next === null ? 'none' : 'more');
+  };
+
+  // A newest page made only of tool rows leaves nothing to show; read back
+  // until there is a message (or the thread runs out) instead of a blank list.
+  useEffect(() => {
+    if (
+      historyStatus === 'idle' &&
+      olderState === 'more' &&
+      chat.turns.length === 0 &&
+      !olderFailedRef.current
+    ) {
+      void loadOlder();
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [historyStatus, olderState, chat.turns.length]);
+
+  const showEarlier = () => {
+    haptics.selection();
+    void loadOlder();
   };
 
   const jumpToLatest = () => {
@@ -1529,14 +1625,33 @@ export default function ThreadScreen() {
               data={chat.turns}
               keyExtractor={turnKey}
               renderItem={renderTurn}
-              ListHeaderComponent={historyBanner}
               ItemSeparatorComponent={TurnSeparator}
+              // Always present (renders nothing without older rows) so the
+              // header offset maintainVisibleContentPosition applies is stable.
+              ListHeaderComponent={
+                <>
+                  {historyBanner}
+                  <OlderHistoryHeader
+                    state={olderState}
+                    label={strings.chat.showEarlier}
+                    loadingLabel={strings.chat.loadingEarlier}
+                    onPress={showEarlier}
+                  />
+                </>
+              }
               ListFooterComponent={footer ?? undefined}
               ListEmptyComponent={
                 historyStatus === 'loading' ? (
                   <ChatSkeleton testID="chat-history-loading" />
                 ) : undefined
               }
+              onStartReached={() => {
+                if (userDraggedRef.current) {
+                  void loadOlder();
+                }
+              }}
+              onStartReachedThreshold={0.5}
+              maintainVisibleContentPosition={{ minIndexForVisible: 0 }}
               onScroll={onScroll}
               onScrollBeginDrag={onScrollBeginDrag}
               scrollEventThrottle={16}
@@ -1624,6 +1739,45 @@ function useDelayedFlag(active: boolean, delayMs: number): boolean {
     };
   }, [active, delayMs]);
   return active && held;
+}
+
+/** Top of the transcript: "Show earlier" while older rows exist, a spinner while they load. */
+function OlderHistoryHeader({
+  state,
+  label,
+  loadingLabel,
+  onPress,
+}: {
+  state: 'none' | 'more' | 'loading';
+  label: string;
+  loadingLabel: string;
+  onPress: () => void;
+}) {
+  const { tokens } = useTheme();
+  if (state === 'none') {
+    return null;
+  }
+  return (
+    <View style={styles.olderHeader}>
+      {state === 'loading' ? (
+        <ActivityIndicator
+          size="small"
+          color={tokens.textTertiary}
+          accessibilityLabel={loadingLabel}
+          testID="chat-older-loading"
+        />
+      ) : (
+        <PressableScale
+          accessibilityRole="button"
+          testID="chat-show-earlier"
+          onPress={onPress}
+          style={styles.olderButton}
+        >
+          <Text style={[styles.olderLabel, { color: tokens.textSecondary }]}>{label}</Text>
+        </PressableScale>
+      )}
+    </View>
+  );
 }
 
 /** The user turn an answer replies to; null when the history starts mid-way. */
@@ -2403,6 +2557,18 @@ const styles = StyleSheet.create({
   },
   turnSeparator: { height: 20 },
   timeSeparator: { ...typeScale.caption1, textAlign: 'center', marginBottom: 12 },
+  olderHeader: {
+    minHeight: layout.hitTarget,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginBottom: 12,
+  },
+  olderButton: {
+    minHeight: layout.hitTarget,
+    justifyContent: 'center',
+    paddingHorizontal: 16,
+  },
+  olderLabel: { ...typeScale.footnote, fontWeight: '600' },
   footer: { gap: 20, marginTop: 20 },
   aiCaption: { ...typeScale.caption1, textAlign: 'center', paddingTop: 4 },
   assistantBlock: {
