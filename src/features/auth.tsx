@@ -19,7 +19,15 @@ import type { AgentSummary, LoginResult, MfaChallenge, OctopUser } from '@/core/
 import { AgentsApi } from '@/core/api/agents';
 import { resetChatEntry } from '@/features/chat-entry';
 import { canListBridgeExperts, fetchBridgeRoster, mergeAgentRosters } from '@/core/bridge/roster';
-import { Linking } from 'react-native';
+import {
+  classifySessionCheckError,
+  parseCachedProfile,
+  resolveRestoredSession,
+  sameProfile,
+  serializeCachedProfile,
+  type SessionCheck,
+} from '@/core/session-restore';
+import { AppState, Linking } from 'react-native';
 import { classifyFetchFailure } from '@/platform/network-failure';
 import { StorageKeys, type SecureStorage } from '@/platform/secure-storage';
 
@@ -60,6 +68,10 @@ const AuthContext = createContext<AuthContextValue | null>(null);
 
 const BASE_URL_KEY = StorageKeys.baseUrl;
 const TOKEN_KEY = StorageKeys.accessToken;
+const PROFILE_KEY = StorageKeys.cachedProfile;
+
+/** How often a session restored from the cached profile asks the server again. */
+const SESSION_RETRY_MS = 30_000;
 
 /** Dev-only deep link that seeds a session for E2E runs. */
 const DEV_SESSION_PREFIX = 'octopbot://dev-session';
@@ -135,6 +147,9 @@ export function AuthProvider({
   const [token, setToken] = useState<string | null>(null);
   const [user, setUser] = useState<OctopUser | null>(null);
   const [sessionExpired, setSessionExpired] = useState(false);
+  // False while the app runs on the cached profile because the server could
+  // not be asked; drives the background re-check.
+  const [sessionVerified, setSessionVerified] = useState(true);
   // Mirrored to React state so consumers can re-scope in-flight work.
   const [sessionGeneration, setSessionGeneration] = useState(0);
 
@@ -162,10 +177,12 @@ export function AuthProvider({
     tokenRef.current = null;
     setToken(null);
     setUser(null);
+    setSessionVerified(true);
     if (hadSession) {
       setSessionExpired(true);
     }
     void storage.delete(TOKEN_KEY);
+    void storage.delete(PROFILE_KEY);
   }, [storage, bumpSessionGeneration]);
 
   const clearSessionExpired = useCallback(() => {
@@ -182,6 +199,53 @@ export function AuthProvider({
       await storage.set(TOKEN_KEY, value);
     },
     [storage],
+  );
+
+  // Set once a check could not reach the server: the next good answer then
+  // hands out a fresh `user` so screens keyed on it retry their loads.
+  const checkFailedRef = useRef(false);
+
+  /**
+   * Asks the server who the stored token belongs to and applies the answer
+   * to the session that was active when the check started. `cached` is the
+   * profile the app shows meanwhile (null when it waits on this check).
+   */
+  const checkSession = useCallback(
+    async (client: HttpClient, base: string, cached: OctopUser | null) => {
+      const gen = sessionGenRef.current;
+      let check: SessionCheck;
+      try {
+        check = { kind: 'valid', user: await new AuthApi(client).me() };
+      } catch (error) {
+        check = { kind: classifySessionCheckError(error) };
+      }
+      // Logout, login, or a 401 elsewhere already replaced this session.
+      if (gen !== sessionGenRef.current) {
+        return;
+      }
+      const outcome = resolveRestoredSession({ hasToken: true, cached, check });
+      if (outcome.phase === 'signedIn') {
+        if (outcome.verified) {
+          const recovered = checkFailedRef.current;
+          checkFailedRef.current = false;
+          void storage
+            .set(PROFILE_KEY, serializeCachedProfile(base, outcome.user))
+            .catch(() => undefined);
+          setUser(prev =>
+            prev && !recovered && sameProfile(prev, outcome.user) ? prev : outcome.user,
+          );
+        } else {
+          checkFailedRef.current = true;
+          setUser(prev => prev ?? outcome.user);
+        }
+        setSessionVerified(outcome.verified);
+      } else if (outcome.phase === 'signedOut' && outcome.expired) {
+        // 401s already dropped the session via onUnauthorized; this covers
+        // USER_DISABLED (403), which the client does not treat as auth loss.
+        dropSession();
+      }
+    },
+    [storage, dropSession],
   );
 
   // Keyed into httpClient deps so login/logout on the same baseUrl still
@@ -209,10 +273,12 @@ export function AuthProvider({
     void (async () => {
       let storedBase: string | null = null;
       let storedToken: string | null = null;
+      let storedProfile: string | null = null;
       try {
-        [storedBase, storedToken] = await Promise.all([
+        [storedBase, storedToken, storedProfile] = await Promise.all([
           storage.get(BASE_URL_KEY),
           storage.get(TOKEN_KEY),
+          storage.get(PROFILE_KEY),
         ]);
         // Dev builds only: E2E can seed a session via
         // octopbot://dev-session?url=<base>&token=<jwt> (cold launch).
@@ -230,10 +296,12 @@ export function AuthProvider({
             if (seededUrl && seededToken) {
               storedBase = seededUrl;
               storedToken = seededToken;
+              storedProfile = null;
               tokenRef.current = seededToken;
               await Promise.all([
                 storage.set(BASE_URL_KEY, seededUrl),
                 storage.set(TOKEN_KEY, seededToken),
+                storage.delete(PROFILE_KEY),
               ]);
             }
           }
@@ -265,18 +333,22 @@ export function AuthProvider({
           dropSession();
         },
       });
-      try {
-        const me = await new AuthApi(restoreClient).me();
-        if (!cancelled) {
-          setUser(me);
-        }
-      } catch {
-        // me() failing already triggered onUnauthorized for auth errors;
-        // network errors keep the session for offline-ish resilience.
-      } finally {
-        if (!cancelled) {
-          setReady(true);
-        }
+      // With a cached profile the app opens at once and the check runs in
+      // the background; an unreachable server must not mean the sign-in
+      // screen. Without one, the launch screen waits for the check.
+      const cached = parseCachedProfile(storedProfile, storedBase);
+      const initial = resolveRestoredSession({
+        hasToken: true,
+        cached,
+        check: { kind: 'pending' },
+      });
+      if (initial.phase === 'signedIn') {
+        setUser(initial.user);
+        setReady(true);
+      }
+      await checkSession(restoreClient, storedBase, cached);
+      if (!cancelled) {
+        setReady(true);
       }
     })();
     return () => {
@@ -286,6 +358,27 @@ export function AuthProvider({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [storage]);
 
+  // Running on the cached profile: ask again every so often and whenever the
+  // app returns to the foreground, until the server answers.
+  useEffect(() => {
+    if (sessionVerified || !user || !baseUrl) {
+      return;
+    }
+    const retry = () => {
+      void checkSession(httpClient, baseUrl, user);
+    };
+    const timer = setInterval(retry, SESSION_RETRY_MS);
+    const subscription = AppState.addEventListener('change', state => {
+      if (state === 'active') {
+        retry();
+      }
+    });
+    return () => {
+      clearInterval(timer);
+      subscription.remove();
+    };
+  }, [sessionVerified, user, baseUrl, httpClient, checkSession]);
+
   const commitSession = useCallback(
     async (base: string, result: LoginResult) => {
       // New generation before publishing credentials so in-flight renewals
@@ -294,6 +387,7 @@ export function AuthProvider({
       await Promise.all([
         storage.set(BASE_URL_KEY, base),
         storage.set(TOKEN_KEY, result.access_token),
+        storage.set(PROFILE_KEY, serializeCachedProfile(base, result.user)),
       ]);
       // Ref BEFORE state: child effects (app-shell reload) run before this
       // provider's token-sync effect in the same commit — the first
@@ -302,6 +396,8 @@ export function AuthProvider({
       setBaseUrl(base);
       setToken(result.access_token);
       setUser(result.user);
+      setSessionVerified(true);
+      checkFailedRef.current = false;
       setSessionExpired(false);
     },
     [storage, bumpSessionGeneration],
@@ -378,9 +474,10 @@ export function AuthProvider({
       bumpSessionGeneration();
       resetChatEntry();
       tokenRef.current = null;
-      await storage.delete(TOKEN_KEY);
+      await Promise.all([storage.delete(TOKEN_KEY), storage.delete(PROFILE_KEY)]);
       setToken(null);
       setUser(null);
+      setSessionVerified(true);
       setSessionExpired(false);
     },
     [baseUrl, storage, bumpSessionGeneration],
@@ -419,6 +516,7 @@ export function AuthProvider({
         void Promise.all([
           storage.set(BASE_URL_KEY, seededUrl),
           storage.set(TOKEN_KEY, seededToken),
+          storage.delete(PROFILE_KEY),
         ]).then(() => {
           const restoreClient = new HttpClient({
             baseUrl: seededUrl,

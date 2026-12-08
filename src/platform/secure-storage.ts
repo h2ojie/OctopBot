@@ -20,5 +20,7 @@ export interface SecureStorage {
 export const StorageKeys = {
   baseUrl: 'octop.baseUrl',
   accessToken: 'octop.accessToken',
+  /** Profile from the last successful session check (no credentials). */
+  cachedProfile: 'octop.profile',
   localeOverride: 'octop.locale',
 } as const;

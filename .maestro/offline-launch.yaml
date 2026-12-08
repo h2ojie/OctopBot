@@ -1,0 +1,27 @@
+# Offline launch: a signed-in app opened without a network keeps the session
+# (cached profile) instead of dropping to the sign-in screen, and recovers
+# once the network is back. Android only (airplane mode).
+# Needs a signed-in session first (login.yaml or octopbot://dev-session) and
+# a bundle that does not depend on Metro over the network (adb reverse or a
+# release build).
+appId: com.tencent.octopbot
+---
+- launchApp
+- runFlow: subflows/home-resume.yaml
+- stopApp
+- setAirplaneMode: enabled
+- launchApp
+- extendedWaitUntil:
+    visible:
+      id: 'tab-chat'
+    timeout: 60000
+- assertNotVisible:
+    id: 'login-url'
+- assertVisible:
+    id: 'composer-input'
+- setAirplaneMode: disabled
+- stopApp
+- launchApp
+- runFlow: subflows/home-resume.yaml
+- assertVisible:
+    id: 'composer-input'
