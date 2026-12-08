@@ -48,17 +48,19 @@ export function ScreenHeader({
   onCompose,
   composeLabel,
   composeSymbol = 'newChat',
+  onMore,
 }: ScreenHeaderProps) {
   const navigation = useNavigation();
   const { t: strings } = useI18n();
   const t = useTokens();
   // Callbacks are read through a ref so the options effect does not re-run on
   // every parent render (inline arrows change identity each time).
-  const handlers = useRef({ onMenu, onBack, onCompose });
+  const handlers = useRef({ onMenu, onBack, onCompose, onMore });
   useEffect(() => {
-    handlers.current = { onMenu, onBack, onCompose };
-  }, [onMenu, onBack, onCompose]);
+    handlers.current = { onMenu, onBack, onCompose, onMore };
+  }, [onMenu, onBack, onCompose, onMore]);
   const hasMenu = Boolean(onMenu);
+  const hasMore = Boolean(onMore);
 
   useLayoutEffect(() => {
     // A pushed screen gets the system back button; only a deep link with no
@@ -123,29 +125,51 @@ export function ScreenHeader({
               </Pressable>
             )
           : undefined,
-      headerRight: onCompose
-        ? () => (
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel={composeLabel ?? strings.a11y.compose}
-              testID="header-compose"
-              hitSlop={HIT_SLOP}
-              style={pressedFeedback}
-              onPress={() => handlers.current.onCompose?.()}
-            >
-              <SymbolView
-                name={
-                  ((composeSymbol in COMPOSE_SYMBOLS
-                    ? COMPOSE_SYMBOLS[composeSymbol as ComposeSymbol]
-                    : composeSymbol) ?? 'plus.bubble') as SFSymbol
-                }
-                size={22}
-                weight="regular"
-                tintColor={t.textBody}
-              />
-            </Pressable>
-          )
-        : undefined,
+      headerRight:
+        onCompose || hasMore
+          ? () => (
+              <View style={styles.trailing}>
+                {hasMore ? (
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel={strings.a11y.more}
+                    testID="header-more"
+                    hitSlop={HIT_SLOP}
+                    style={pressedFeedback}
+                    onPress={() => handlers.current.onMore?.()}
+                  >
+                    <SymbolView
+                      name="ellipsis.circle"
+                      size={22}
+                      weight="regular"
+                      tintColor={t.textBody}
+                    />
+                  </Pressable>
+                ) : null}
+                {onCompose ? (
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel={composeLabel ?? strings.a11y.compose}
+                    testID="header-compose"
+                    hitSlop={HIT_SLOP}
+                    style={pressedFeedback}
+                    onPress={() => handlers.current.onCompose?.()}
+                  >
+                    <SymbolView
+                      name={
+                        ((composeSymbol in COMPOSE_SYMBOLS
+                          ? COMPOSE_SYMBOLS[composeSymbol as ComposeSymbol]
+                          : composeSymbol) ?? 'plus.bubble') as SFSymbol
+                      }
+                      size={22}
+                      weight="regular"
+                      tintColor={t.textBody}
+                    />
+                  </Pressable>
+                ) : null}
+              </View>
+            )
+          : undefined,
     });
   }, [
     navigation,
@@ -154,6 +178,7 @@ export function ScreenHeader({
     subtitle,
     largeTitle,
     hasMenu,
+    hasMore,
     onBack,
     onCompose,
     composeLabel,
@@ -162,6 +187,7 @@ export function ScreenHeader({
     strings.a11y.compose,
     strings.a11y.back,
     strings.a11y.menu,
+    strings.a11y.more,
     t.textBody,
     t.textPrimary,
     t.textSecondary,
@@ -173,6 +199,13 @@ export function ScreenHeader({
 const styles = StyleSheet.create({
   pressed: {
     opacity: 0.35,
+  },
+  // Each glyph reaches 44pt through 12pt of slop; 24pt apart keeps the two
+  // targets from overlapping.
+  trailing: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 24,
   },
   titleStack: {
     alignItems: 'center',

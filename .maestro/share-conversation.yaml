@@ -1,0 +1,69 @@
+# Share a conversation as a read-only link from the thread header's More
+# menu: Copy Link mints the link, the menu then offers Stop Sharing, and
+# stopping it takes that item away again.
+# Needs a server with share links (1.0.3b8 or later); on older servers the
+# More button is absent and this flow fails at the first header-more step.
+# Android baseline (com.tencent.octopbot); the drawn action sheet carries the
+# ids — iOS presents the system sheet. Seed a session first when needed:
+# octopbot://dev-session?url=…&token=…
+# Items are matched by id. Destructive items sort first, so before sharing
+# the menu reads Share Link (0), Copy Link (1); once shared, Stop Sharing (0),
+# Share Link (1), Copy Link (2). The confirm alert is matched in both locales.
+appId: com.tencent.octopbot
+---
+- launchApp
+- extendedWaitUntil:
+    visible:
+      id: 'composer-input'
+    timeout: 180000
+- tapOn:
+    id: 'composer-input'
+- inputText: 'share from maestro'
+- tapOn:
+    id: 'composer-send'
+- extendedWaitUntil:
+    visible:
+      id: 'reply-copy'
+    timeout: 120000
+- extendedWaitUntil:
+    visible:
+      id: 'header-more'
+    timeout: 15000
+- tapOn:
+    id: 'header-more'
+- extendedWaitUntil:
+    visible:
+      id: 'share-actions'
+    timeout: 8000
+- assertNotVisible:
+    id: 'share-actions-2'
+- tapOn:
+    id: 'share-actions-1'
+- assertNotVisible:
+    id: 'share-actions'
+# Shared now: Stop Sharing leads the menu.
+- tapOn:
+    id: 'header-more'
+- extendedWaitUntil:
+    visible:
+      id: 'share-actions-2'
+    timeout: 8000
+- tapOn:
+    id: 'share-actions-0'
+- extendedWaitUntil:
+    visible:
+      text: '(?i)stop sharing|停止分享'
+    timeout: 8000
+# Full-text match: the button, not the "Stop sharing?" title.
+- tapOn:
+    text: '(?i)stop sharing|停止分享'
+- tapOn:
+    id: 'header-more'
+- extendedWaitUntil:
+    visible:
+      id: 'share-actions'
+    timeout: 8000
+- assertNotVisible:
+    id: 'share-actions-2'
+- tapOn:
+    id: 'share-actions-cancel'

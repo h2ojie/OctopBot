@@ -43,6 +43,8 @@ export interface ScreenHeaderProps {
   composeIcon?: ReactNode;
   /** Semantic glyph or system symbol name for the trailing action; defaults to `newChat`. */
   composeSymbol?: ComposeSymbol | string;
+  /** "More" button beside the trailing action; the screen presents the choices. */
+  onMore?: () => void;
 }
 
 /**
@@ -60,6 +62,8 @@ export function ScreenHeader({
   onCompose,
   composeLabel,
   composeSymbol = 'newChat',
+  composeIcon,
+  onMore,
 }: ScreenHeaderProps) {
   const t = useTokens();
   const ComposeIcon = COMPOSE_ICONS[composeSymbol];
@@ -72,7 +76,8 @@ export function ScreenHeader({
         onBack={onBack}
         onCompose={onCompose}
         composeLabel={composeLabel}
-        composeIcon={<ComposeIcon size={21} color={t.textBody} />}
+        composeIcon={composeIcon ?? <ComposeIcon size={21} color={t.textBody} />}
+        onMore={onMore}
       />
       {largeTitle ? <LargeTitle title={largeTitle} subtitle={largeSubtitle} /> : null}
     </>

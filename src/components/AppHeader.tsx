@@ -59,6 +59,8 @@ export function AppHeader({
 
   const items = moreItems ?? [];
   const showMore = Boolean(onMore) || items.length > 0;
+  // Two trailing buttons: a spacer beside the leading one keeps the title centered.
+  const pairTrailing = Boolean(onCompose) && showMore;
 
   const openMore = () => {
     if (onMore) {
@@ -78,15 +80,18 @@ export function AppHeader({
         { paddingLeft: BAR_INSET + insets.left, paddingRight: BAR_INSET + insets.right },
       ]}
     >
-      {onBack ? (
-        <IconButton label={strings.a11y.back} testID="header-back" onPress={onBack}>
-          <ChevronLeft size={26} color={t.textBody} />
-        </IconButton>
-      ) : (
-        <IconButton label={strings.a11y.menu} testID="header-menu" onPress={onMenu}>
-          <IconHamburger width={20} height={20} color={t.textBody} />
-        </IconButton>
-      )}
+      <View style={styles.side}>
+        {onBack ? (
+          <IconButton label={strings.a11y.back} testID="header-back" onPress={onBack}>
+            <ChevronLeft size={26} color={t.textBody} />
+          </IconButton>
+        ) : (
+          <IconButton label={strings.a11y.menu} testID="header-menu" onPress={onMenu}>
+            <IconHamburger width={20} height={20} color={t.textBody} />
+          </IconButton>
+        )}
+        {pairTrailing ? <View style={styles.trailingSpacer} /> : null}
+      </View>
 
       {title ? (
         <View style={styles.titleStack}>
@@ -114,18 +119,23 @@ export function AppHeader({
         </View>
       )}
 
-      {onCompose ? (
-        <IconButton
-          label={composeLabel ?? strings.a11y.compose}
-          testID="header-compose"
-          onPress={onCompose}
-        >
-          {composeIcon ?? <MessageSquarePlus size={21} color={t.textBody} />}
-        </IconButton>
-      ) : showMore ? (
-        <IconButton label={strings.a11y.more} testID="header-more" onPress={openMore}>
-          <IconKebab width={20} height={20} color={t.textBody} />
-        </IconButton>
+      {onCompose || showMore ? (
+        <View style={styles.side}>
+          {showMore ? (
+            <IconButton label={strings.a11y.more} testID="header-more" onPress={openMore}>
+              <IconKebab width={20} height={20} color={t.textBody} />
+            </IconButton>
+          ) : null}
+          {onCompose ? (
+            <IconButton
+              label={composeLabel ?? strings.a11y.compose}
+              testID="header-compose"
+              onPress={onCompose}
+            >
+              {composeIcon ?? <MessageSquarePlus size={21} color={t.textBody} />}
+            </IconButton>
+          ) : null}
+        </View>
       ) : (
         // Same footprint as the button, so the title stays centered.
         <View style={styles.trailingSpacer} />
@@ -202,6 +212,10 @@ const styles = StyleSheet.create({
   },
   titleStack: {
     flex: 1,
+    alignItems: 'center',
+  },
+  side: {
+    flexDirection: 'row',
     alignItems: 'center',
   },
   trailingSpacer: {

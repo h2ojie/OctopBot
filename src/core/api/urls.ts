@@ -108,3 +108,11 @@ export function lastUsernameStorageKey(baseUrl: string): string {
   // expo-secure-store only accepts [A-Za-z0-9._-].
   return `octop.lastUsername.${baseUrl.replace(/[^a-zA-Z0-9._-]/g, '_')}`;
 }
+
+/**
+ * Public page of a shared conversation. The server's web dashboard serves it
+ * at `/share/{share_id}` beside the API, so it hangs off the same base URL.
+ */
+export function sharePageUrl(baseUrl: string, shareId: string): string {
+  return `${baseUrl.replace(/\/+$/, '')}/share/${encodeURIComponent(shareId)}`;
+}

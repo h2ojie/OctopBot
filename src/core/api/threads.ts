@@ -53,6 +53,17 @@ export interface ForkedThread {
   created_at: number;
 }
 
+/**
+ * The owner's read-only link to a thread. `share_id` names the public page
+ * (see `sharePageUrl`); there is at most one live link per thread.
+ */
+export interface ThreadShareLink {
+  active: boolean;
+  share_id: string | null;
+  /** Unix seconds. */
+  created_at: number | null;
+}
+
 /** Locally composed outgoing message (text plus optional uploaded attachments). */
 export interface OutgoingMessage {
   text: string;
@@ -164,6 +175,21 @@ export class ThreadsApi {
   /** Copies the conversation through the chosen reply into a new thread (201). */
   fork(agentId: string, threadId: string, request: ForkRequest): Promise<ForkedThread> {
     return this.http.post(`/api/agents/${agentId}/threads/${threadId}/fork`, request);
+  }
+
+  /** The live share link, if any. Owner only: a thread shared with you answers 403. */
+  shareStatus(agentId: string, threadId: string): Promise<ThreadShareLink> {
+    return this.http.get(`/api/agents/${agentId}/threads/${threadId}/share`);
+  }
+
+  /** Returns the live link, minting one when there is none. */
+  createShare(agentId: string, threadId: string): Promise<ThreadShareLink> {
+    return this.http.post(`/api/agents/${agentId}/threads/${threadId}/share`, { rotate: false });
+  }
+
+  /** Revokes the live link (204); the old URL stops opening. */
+  revokeShare(agentId: string, threadId: string): Promise<void> {
+    return this.http.delete(`/api/agents/${agentId}/threads/${threadId}/share`);
   }
 
   /** DELETE without throwing — cleanup paths tolerate missing threads. */

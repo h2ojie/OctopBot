@@ -9,6 +9,7 @@ import {
   type ReactNode,
 } from 'react';
 import {
+  AccessibilityInfo,
   ActivityIndicator,
   Alert,
   AppState,
@@ -93,6 +94,7 @@ import { useDeviceTools } from '@/features/device-tools-context';
 import { markFreshChatRise } from '@/features/chat-entry';
 import { takeChatHandoff } from '@/features/chat-handoff';
 import { useImageAttachments } from '@/features/useImageAttachments';
+import { useThreadShare } from '@/features/useThreadShare';
 import { useTransitionGate, type TransitionAwareNavigation } from '@/features/use-transition-gate';
 import { useI18n } from '@/i18n/I18nProvider';
 import { ActionSheet, type ActionSheetItem } from '@/platform/action-sheet';
@@ -102,7 +104,7 @@ import { haptics } from '@/platform/haptics';
 import { KeyboardInsetView, dismissKeyboard } from '@/platform/keyboard';
 import { confirmOpenAppActionUrl, confirmOpenHttpUrl } from '@/platform/linking';
 import { PRESSABLE_PLATFORM_PROPS } from '@/platform/pressable-props';
-import { shareText } from '@/platform/share';
+import { shareText, shareUrl } from '@/platform/share';
 import {
   EASE_OUT,
   continuousCorners,
@@ -116,6 +118,7 @@ import {
 } from '@/theme';
 import { editReplacesDraft, messageActions } from '@/utils/message-actions';
 import { replyPreview } from '@/utils/reply-preview';
+import { conversationShareActions } from '@/utils/share-actions';
 import { balanceStreamingMarkdown } from '@/utils/streaming-markdown';
 import { timeSeparators } from '@/utils/time-separators';
 
@@ -379,6 +382,9 @@ export default function ThreadScreen() {
   // fork route (an older release).
   const [forkSupported, setForkSupported] = useState(true);
   const forkingRef = useRef(false);
+  const [shareMenuOpen, setShareMenuOpen] = useState(false);
+  // A short confirmation shown as the header subtitle ("Link copied").
+  const [notice, setNotice] = useState<string | null>(null);
   const ensureThreadRef = useRef<(() => Promise<string | null>) | null>(null);
   const reloadHistoryRef = useRef<(() => Promise<void>) | null>(null);
   const nearBottomRef = useRef(true);
@@ -1525,7 +1531,76 @@ export default function ThreadScreen() {
     [agentId, router, strings],
   );
 
+  const {
+    available: shareAvailable,
+    active: shareActive,
+    ensureUrl: ensureShareUrl,
+    revoke: revokeShare,
+  } = useThreadShare(agentId, chat.threadId, connection === 'open');
+
+  useEffect(() => {
+    if (notice === null) {
+      return undefined;
+    }
+    const timer = setTimeout(() => setNotice(null), 2400);
+    return () => clearTimeout(timer);
+  }, [notice]);
+
+  const flashNotice = useCallback((text: string) => {
+    setNotice(text);
+    AccessibilityInfo.announceForAccessibility(text);
+  }, []);
+
+  // Share and Copy mint the link on first use; the More menu already told
+  // what the page shows.
+  const shareLinkUrl = useCallback(async (): Promise<string | null> => {
+    try {
+      return await ensureShareUrl();
+    } catch {
+      haptics.notify('error');
+      Alert.alert(strings.chat.shareConversation, strings.chat.shareFailed);
+      return null;
+    }
+  }, [ensureShareUrl, strings]);
+
+  const shareConversation = useCallback(async () => {
+    const url = await shareLinkUrl();
+    if (url) {
+      await shareUrl(url);
+    }
+  }, [shareLinkUrl]);
+
+  const copyConversationLink = useCallback(async () => {
+    const url = await shareLinkUrl();
+    if (url && (await copyText(url))) {
+      flashNotice(strings.chat.linkCopied);
+    }
+  }, [flashNotice, shareLinkUrl, strings]);
+
+  const confirmStopSharing = useCallback(() => {
+    Alert.alert(strings.chat.stopSharingTitle, strings.chat.stopSharingMessage, [
+      { text: strings.common.cancel, style: 'cancel' },
+      {
+        text: strings.chat.stopSharing,
+        style: 'destructive',
+        onPress: () => {
+          revokeShare().then(
+            () => {
+              haptics.notify('success');
+              flashNotice(strings.chat.sharingStopped);
+            },
+            () => {
+              haptics.notify('error');
+              Alert.alert(strings.chat.stopSharing, strings.chat.stopSharingFailed);
+            },
+          );
+        },
+      },
+    ]);
+  }, [flashNotice, revokeShare, strings]);
+
   // Holds a choice until the menu has left the screen; see `onDismissed`.
+  // The message menu and the More menu share it: one sheet is up at a time.
   const afterMessageMenu = useCallback((run: () => void) => {
     afterMessageMenuRef.current = run;
   }, []);
@@ -1595,6 +1670,30 @@ export default function ThreadScreen() {
       }
     });
   };
+
+  const shareMenuItems: ActionSheetItem[] = conversationShareActions(shareActive).map(action => {
+    switch (action) {
+      case 'share':
+        return {
+          label: strings.chat.shareLink,
+          // The system share sheet needs the action sheet gone first.
+          onPress: () => afterMessageMenu(() => void shareConversation()),
+        };
+      case 'copy':
+        return {
+          label: strings.chat.copyLink,
+          onPress: () => {
+            void copyConversationLink();
+          },
+        };
+      case 'stop':
+        return {
+          label: strings.chat.stopSharing,
+          destructive: true,
+          onPress: () => afterMessageMenu(confirmStopSharing),
+        };
+    }
+  });
 
   const jumpToLatest = () => {
     haptics.impact('light');
@@ -1835,8 +1934,16 @@ export default function ThreadScreen() {
         >
           <ScreenHeader
             title={params.title ?? internalPrompt ?? strings.chat.agentName}
-            subtitle={headerSubtitle}
+            subtitle={headerSubtitle ?? notice ?? undefined}
             onMenu={openDrawer}
+            onMore={
+              shareAvailable
+                ? () => {
+                    haptics.selection();
+                    setShareMenuOpen(true);
+                  }
+                : undefined
+            }
             onCompose={() => {
               haptics.selection();
               markFreshChatRise();
@@ -1968,6 +2075,17 @@ export default function ThreadScreen() {
         onClose={() => setMessageMenu(null)}
         onDismissed={onMessageMenuDismissed}
         testID="message-actions"
+      />
+      <ActionSheet
+        visible={shareMenuOpen}
+        title={strings.chat.shareConversation}
+        message={shareActive ? strings.chat.shareHintActive : strings.chat.shareHintNew}
+        items={shareMenuItems}
+        cancelLabel={strings.common.cancel}
+        dismissLabel={strings.a11y.closeSheet}
+        onClose={() => setShareMenuOpen(false)}
+        onDismissed={onMessageMenuDismissed}
+        testID="share-actions"
       />
       <SelectTextSheet
         visible={selectSheet.open}
