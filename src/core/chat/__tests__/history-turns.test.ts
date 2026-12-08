@@ -16,7 +16,15 @@ describe('turnsFromHistory', () => {
     ]);
     expect(turns).toEqual([
       { kind: 'user', id: 'hist-0', text: 'hi', attachments: undefined },
-      { kind: 'assistant', id: 'hist-1', text: 'hello', process: undefined },
+      {
+        kind: 'assistant',
+        id: 'hist-1',
+        text: 'hello',
+        process: undefined,
+        citations: undefined,
+        intermediate: false,
+        messageId: undefined,
+      },
     ]);
   });
 

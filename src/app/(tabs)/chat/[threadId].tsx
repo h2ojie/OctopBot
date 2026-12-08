@@ -20,6 +20,7 @@ import {
   Pressable,
   StyleSheet,
   Text,
+  TextInput,
   View,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -31,16 +32,7 @@ import Animated, {
   FadeOutDown,
   useReducedMotion,
 } from 'react-native-reanimated';
-import {
-  ArrowUp,
-  Check,
-  ChevronDown,
-  Copy,
-  RefreshCw,
-  Share,
-  Square,
-  Volume2,
-} from 'lucide-react-native';
+import { Check, ChevronDown, Copy, RefreshCw, Share, Square, Volume2 } from 'lucide-react-native';
 import Markdown, { MarkdownIt } from 'react-native-markdown-display';
 
 import { ScreenHeader, TOP_EDGES } from '@/platform/screen-header';
@@ -66,7 +58,12 @@ import { mediaPreviewPath } from '@/core/api/attachments';
 import { ChatApi, type HitlDecision } from '@/core/api/chat';
 import { OctopApiError } from '@/core/api/errors';
 import { processCountsFromHistory, ThreadsApi, type ForkRequest } from '@/core/api/threads';
-import type { ConversationMode, HistoryMessage, ServerFrame, TurnAttachment } from '@/core/api/types';
+import type {
+  ConversationMode,
+  HistoryMessage,
+  ServerFrame,
+  TurnAttachment,
+} from '@/core/api/types';
 import { isAgentUnavailableCode } from '@/core/agent-runtime';
 import { ChatSocket, type ChatConnectionStatus } from '@/core/chat/chat-socket';
 import { forkRequest } from '@/core/chat/fork';
@@ -76,10 +73,7 @@ import {
   normalizeHistoryPage,
   type HistorySnapshot,
 } from '@/core/chat/history-load';
-import {
-  stripCitationMarkers,
-  type KnowledgeCitation,
-} from '@/core/chat/knowledge-citations';
+import { stripCitationMarkers, type KnowledgeCitation } from '@/core/chat/knowledge-citations';
 import {
   isBypassPolicy,
   nextSessionPolicy,
@@ -199,8 +193,6 @@ interface MessageMenuTarget {
 const STOP_TIMEOUT_MS = 45_000;
 /** A HITL resume request is abandoned after this long. */
 const HITL_TIMEOUT_MS = 120_000;
-/** The server rejects a resume message longer than this. */
-const HITL_MESSAGE_MAX = 8000;
 /** Tool name of the interactive-question action request. */
 const ASK_USER_TOOL_NAME = 'ask_user_question';
 /** Choice key for a pause that carries no action request (plain approval). */
@@ -1028,7 +1020,7 @@ export default function ThreadScreen() {
         );
         setOlderState(olderOffsetRef.current === null ? 'none' : 'more');
         setPolicyState({ threadId, policy: parseHitlSessionPolicy(page.hitl_policy) });
-                setHistoryMode(
+        setHistoryMode(
           page.conversation_mode ? parseConversationMode(page.conversation_mode) : null,
         );
         setPendingPlanPath(page.pending_plan_path?.trim() || null);
@@ -1494,7 +1486,7 @@ export default function ThreadScreen() {
             // optimistic value so the restored card looks it up again.
             setPolicyState(null);
           }
-          reloadHistoryRef.current?.();
+          void reloadHistoryRef.current?.();
           return;
         }
       } finally {
@@ -2266,7 +2258,6 @@ export default function ThreadScreen() {
               onClose={() => setVoiceMode(false)}
             />
           ) : null}
-          <View style={styles.inputWrap}>
           <View style={[styles.inputWrap, gutters]}>
             <AgentRuntimeBanner
               agentName={params.title ?? strings.chat.agentName}
@@ -2319,7 +2310,13 @@ export default function ThreadScreen() {
               }
               // Voice conversation needs the server to speak the replies too.
               onVoiceMode={readAloud.available ? () => setVoiceMode(true) : undefined}
-              options={<ComposerOptionsBar model={modelChoice} mode={conversationMode} knowledge={knowledgeScope} />}
+              options={
+                <ComposerOptionsBar
+                  model={modelChoice}
+                  mode={conversationMode}
+                  knowledge={knowledgeChoice}
+                />
+              }
             />
           </View>
         </KeyboardInsetView>
@@ -2579,11 +2576,18 @@ const AssistantTurnItem = memo(function AssistantTurnItem({
           disabled={!showActions}
           // A tap still puts the keyboard away, as on the rest of the transcript.
           onPress={dismissKeyboard}
-          onLongPress={() => onMenu({ kind: 'assistant', text: visibleText, turnId: id, onRegenerate })}
+          onLongPress={() =>
+            onMenu({ kind: 'assistant', text: visibleText, turnId: id, onRegenerate })
+          }
           delayLongPress={350}
           testID="chat-reply-body"
         >
-          <Markdown style={mdStyles} rules={mdRules} onLinkPress={onLinkPress} markdownit={mdParser}>
+          <Markdown
+            style={mdStyles}
+            rules={mdRules}
+            onLinkPress={onLinkPress}
+            markdownit={mdParser}
+          >
             {streaming ? `${balanceStreamingMarkdown(visibleText)} ▍` : visibleText}
           </Markdown>
         </Pressable>

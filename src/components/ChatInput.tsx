@@ -19,7 +19,7 @@ import {
 } from 'react';
 import Animated, { FadeIn, useReducedMotion } from 'react-native-reanimated';
 import { Svg, Path, Rect } from 'react-native-svg';
-import { File, RotateCw, X } from 'lucide-react-native';
+import { AudioLines, File, RotateCw, X } from 'lucide-react-native';
 
 import { IconButton } from '@/components/IconButton';
 import { IconMic } from '@/components/icons';
@@ -36,6 +36,11 @@ import { RemoteImage } from '@/platform/remote-image';
 import { EASE_OUT, continuousCorners, layout, motion, radius, typeScale, useTokens } from '@/theme';
 import { SYSTEM_CHROME } from '@/platform/system-chrome';
 import { composerMaxHeight } from '@/utils/composer-metrics';
+
+export interface ChatInputHandle {
+  draft: () => string;
+  fill: (next: string) => void;
+}
 
 interface ChatInputProps {
   /**
@@ -65,12 +70,17 @@ interface ChatInputProps {
   /** Seeds the field as an editable draft (suggestion-pill templates) and
    * focuses it so the user can complete the prompt before sending. */
   initialText?: string;
+  /** Persists the unsent draft per conversation across reloads. */
+  draftKey?: string;
   /**
    * Puts text back into the field. `token` changes on every restore so the
    * same words can return twice.
    */
   restoreToken?: number;
   restoreText?: string;
+  ref?: Ref<ChatInputHandle>;
+  /** Opens hands-free voice conversation over the current thread. */
+  onVoiceMode?: () => void;
   /** Per-conversation settings strip (model, …) drawn above the field. */
   options?: ReactNode;
   /** Lets the screen focus the field (e.g. to keep refining a plan). */
@@ -113,8 +123,7 @@ export function ChatInput({
   restoreToken = 0,
   restoreText = '',
   ref,
-  /** Opens hands-free voice conversation over the current thread. */
-  onVoiceMode?: () => void;
+  onVoiceMode,
   options,
   inputRef,
 }: ChatInputProps) {
@@ -174,7 +183,8 @@ export function ChatInput({
     }
     baseBeforeVoice.current = restoreText;
   }, [restoreToken, restoreText]);
-  const inputRef = useRef<ComponentRef<typeof TextInput>>(null);
+  const internalInputRef = useRef<ComponentRef<typeof TextInput>>(null);
+  const fieldRef = inputRef ?? internalInputRef;
 
   useImperativeHandle(
     ref,
@@ -183,12 +193,11 @@ export function ChatInput({
       fill: next => {
         setText(next);
         baseBeforeVoice.current = next;
-        inputRef.current?.focus();
+        fieldRef.current?.focus();
       },
     }),
-    [text],
+    [fieldRef, text],
   );
-  onVoiceMode,
   const pending = pendingAttachments ?? [];
   const hasPending = pending.length > 0;
   const uploading = pending.some(item => item.status === 'uploading');
@@ -424,7 +433,7 @@ export function ChatInput({
           ]}
         >
           <TextInput
-            ref={inputRef}
+            ref={fieldRef}
             style={[styles.input, { color: t.textBody, maxHeight: inputMaxHeight }]}
             // Android reserves extra font padding above and below the line, so
             // the box measured for one line is taller than the line itself and

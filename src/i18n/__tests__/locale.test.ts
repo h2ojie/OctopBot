@@ -45,6 +45,8 @@ describe('runDuration', () => {
     const zh = dictFor('zh').automation;
     expect(zh.runDuration(42)).toBe('42 秒');
     expect(zh.runDuration(3840)).toBe('1 小时 4 分');
+  });
+});
 
 describe('plan execute utterance', () => {
   it('is a sentence the server recognises in both locales', () => {

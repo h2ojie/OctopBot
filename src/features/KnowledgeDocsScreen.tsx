@@ -10,16 +10,7 @@ import {
 } from 'react-native';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useFocusEffect, useLocalSearchParams, useNavigation, useRouter } from 'expo-router';
-import {
-  ChevronRight,
-  CloudOff,
-  FileText,
-  FileUp,
-  Folder,
-  Plus,
-  RefreshCw,
-  X,
-} from 'lucide-react-native';
+import { ChevronRight, FileText, FileUp, Folder, Plus, RefreshCw, X } from 'lucide-react-native';
 
 import { ScreenHeader, TOP_EDGES } from '@/platform/screen-header';
 import { ActionSheet } from '@/platform/action-sheet';
@@ -207,7 +198,7 @@ export function KnowledgeDocsScreen() {
 
   const current = page?.key === pageKey ? page : null;
   const writable = base?.knowledge_base_id === kbId && canWriteKnowledgeBase(user, base);
-  const indexing = current !== null && hasIndexingDocuments(current.docs);
+  const indexing = current !== null && current.docs !== null && hasIndexingDocuments(current.docs);
 
   // Poll while files are indexing and the screen is in front. Each reply
   // replaces `current`, which re-arms the next poll; leaving the screen or
@@ -289,7 +280,9 @@ export function KnowledgeDocsScreen() {
 
   /** Applies a change to the visible rows only (a reload brings the truth). */
   const patchDocs = (change: (docs: KnowledgeDocument[]) => KnowledgeDocument[]) => {
-    setPage(prev => (prev?.key === pageKey ? { ...prev, docs: change(prev.docs) } : prev));
+    setPage(prev =>
+      prev?.key === pageKey && prev.docs !== null ? { ...prev, docs: change(prev.docs) } : prev,
+    );
   };
 
   const api = new KnowledgeApi(httpClient);

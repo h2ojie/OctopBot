@@ -222,7 +222,7 @@ export function ProcessCard({
   steps,
   defaultExpanded = false,
   onToggle,
-  labelTool,
+  labelTool: _labelTool,
 }: {
   tools: number;
   thinking: number;

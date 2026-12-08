@@ -2,7 +2,7 @@ import { useCallback, useRef, useState } from 'react';
 import { Alert, RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useNavigation, useRouter } from 'expo-router';
-import { BookOpen, CloudOff, Plus } from 'lucide-react-native';
+import { BookOpen, Plus } from 'lucide-react-native';
 
 import { ScreenHeader, TOP_EDGES } from '@/platform/screen-header';
 import { ActionSheet } from '@/platform/action-sheet';

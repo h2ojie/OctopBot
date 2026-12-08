@@ -1,3 +1,4 @@
+import type { ReactNode } from 'react';
 import type { Edge } from 'react-native-safe-area-context';
 import { CalendarPlus, MessageSquarePlus, type LucideIcon } from 'lucide-react-native';
 
@@ -66,7 +67,10 @@ export function ScreenHeader({
   onMore,
 }: ScreenHeaderProps) {
   const t = useTokens();
-  const ComposeIcon = COMPOSE_ICONS[composeSymbol];
+  const ComposeIcon =
+    composeSymbol in COMPOSE_ICONS
+      ? COMPOSE_ICONS[composeSymbol as ComposeSymbol]
+      : COMPOSE_ICONS.newChat;
   return (
     <>
       <AppHeader

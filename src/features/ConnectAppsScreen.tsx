@@ -45,14 +45,6 @@ export function ConnectAppsScreen() {
     [setConsent],
   );
 
-  const goBack = () => {
-    if (router.canGoBack()) {
-      router.back();
-    } else {
-      router.replace('/chat');
-    }
-  };
-
   return (
     <View style={[styles.screen, { backgroundColor: tokens.bg }]}>
       <SafeAreaView edges={TOP_EDGES} style={styles.safe}>

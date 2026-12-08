@@ -75,8 +75,17 @@ describe('confirmOpenHttpUrl', () => {
 });
 
 describe('openAppAction (already approved in the conversation)', () => {
+  let alert: jest.SpyInstance;
+  let openURL: jest.SpyInstance;
+
   beforeEach(() => {
-    jest.clearAllMocks();
+    jest.resetAllMocks();
+    alert = jest.spyOn(Alert, 'alert').mockImplementation(() => undefined);
+    openURL = jest.spyOn(Linking, 'openURL').mockResolvedValue(undefined);
+  });
+
+  afterEach(() => {
+    jest.restoreAllMocks();
   });
 
   it('opens the composer without a second dialog', async () => {
@@ -98,6 +107,17 @@ describe('openAppAction (already approved in the conversation)', () => {
 });
 
 describe('confirmOpenAppActionUrl', () => {
+  let alert: jest.SpyInstance;
+
+  beforeEach(() => {
+    jest.resetAllMocks();
+    alert = jest.spyOn(Alert, 'alert').mockImplementation(() => undefined);
+  });
+
+  afterEach(() => {
+    jest.restoreAllMocks();
+  });
+
   it('shows the decoded recipient, never the encoded URL', () => {
     confirmOpenAppActionUrl('sms:10086?body=%E4%BD%A0%E5%A5%BD', {
       title: 'Run?',

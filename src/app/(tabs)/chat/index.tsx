@@ -253,7 +253,6 @@ export default function ChatHomeScreen() {
     };
   }, [ready, user, httpClient, rosterAttempt]);
 
-
   const grouped = useMemo(
     () => groupExpertsByConnection(agents, strings.experts.localGroup),
     [agents, strings.experts.localGroup],
@@ -263,7 +262,6 @@ export default function ChatHomeScreen() {
   // Fetch the selected expert's quick prompts whenever the pick changes.
   useEffect(() => {
     if (!selected) {
-       
       // eslint-disable-next-line react-hooks/set-state-in-effect -- reset on the null branch only
       setPrompts([]);
       setWelcome(null);
@@ -472,8 +470,8 @@ export default function ChatHomeScreen() {
                 <PressableScale
                   accessibilityRole="button"
                   accessibilityLabel={[strings.a11y.selectExpert, selected?.name, selectedTag]
-                  .filter(Boolean)
-                  .join(', ')}
+                    .filter(Boolean)
+                    .join(', ')}
                   testID="select-expert"
                   style={[
                     styles.selector,
@@ -572,7 +570,13 @@ export default function ChatHomeScreen() {
                 pendingAttachments={attachmentFlow.pending}
                 onRemovePending={attachmentFlow.remove}
                 onRetryPending={attachmentFlow.retry}
-                options={<ComposerOptionsBar model={modelChoice} mode={conversationMode} knowledge={knowledgeScope} />}
+                options={
+                  <ComposerOptionsBar
+                    model={modelChoice}
+                    mode={conversationMode}
+                    knowledge={knowledgeChoice}
+                  />
+                }
               />
             </View>
           )}
@@ -602,7 +606,7 @@ export default function ChatHomeScreen() {
                 <ListGroup key={group.key} header={showGroupHeaders ? group.label : undefined}>
                   {group.agents.map((agent, index) => (
                     <ListRow
-                    tag={remoteExpertTag(agent, strings.experts.remoteTag)}
+                      tag={remoteExpertTag(agent, strings.experts.remoteTag)}
                       key={agent.agent_id}
                       title={agent.name}
                       subtitle={agent.description ?? undefined}

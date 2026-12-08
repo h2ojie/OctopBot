@@ -142,6 +142,9 @@ describe('lastUsernameStorageKey', () => {
     expect(a).not.toBe(b);
     expect(a).toMatch(/^[A-Za-z0-9._-]+$/);
     expect(b).toMatch(/^[A-Za-z0-9._-]+$/);
+  });
+});
+
 describe('sharePageUrl', () => {
   it('puts the share page beside the API on the same base URL', () => {
     expect(sharePageUrl('https://example.com', 'abcDEF0123456789_-')).toBe(

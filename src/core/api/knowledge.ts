@@ -26,6 +26,7 @@ export class KnowledgeApi {
   /** One visible base (owner fields decide whether the caller may write). */
   base(kbId: string): Promise<KnowledgeBase> {
     return this.http.get(`/api/knowledge-bases/${kbId}`);
+  }
 
   /**
    * Whether chat turns can search knowledge bases right now (the feature is

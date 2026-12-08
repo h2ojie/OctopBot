@@ -26,6 +26,9 @@ export interface HistorySnapshot {
   turnActive: boolean;
   /** The open pause, when it carries a pending id the client can answer. */
   hitlPending: HitlPendingPayload | null;
+  hitl_policy?: HistoryPage['hitl_policy'];
+  conversation_mode?: HistoryPage['conversation_mode'];
+  pending_plan_path?: HistoryPage['pending_plan_path'];
 }
 
 /**
@@ -58,6 +61,9 @@ export function normalizeHistoryPage(page: Partial<HistoryPage>): HistorySnapsho
         : HISTORY_RETRY_DEFAULT_MS,
     turnActive: page.turn_active === true,
     hitlPending,
+    hitl_policy: page.hitl_policy,
+    conversation_mode: page.conversation_mode,
+    pending_plan_path: page.pending_plan_path,
   };
 }
 
@@ -94,10 +100,10 @@ export function hitlFromHistory(
   return {
     pendingId: pending.pending_id,
     summary: parsed.summary,
-    detail: parsed.detail,
     actionType: parsed.actionType,
     questions: parsed.questions,
     allowedDecisions: parsed.allowedDecisions,
     actions: parsed.actions,
+    calls: parsed.calls,
   };
 }
