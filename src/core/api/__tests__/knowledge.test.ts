@@ -145,6 +145,30 @@ describe('KnowledgeApi request shapes', () => {
     expect(http.post).toHaveBeenNthCalledWith(2, '/api/knowledge-bases/kb1/documents/d1/reindex');
   });
 
+  it('uploads a file as multipart field `upload` with its relative path', async () => {
+    const postForm = jest.fn().mockResolvedValue({ id: 'd1', status: 'pending' });
+    const http = { postForm } as unknown as HttpClient;
+    await new KnowledgeApi(http).upload(
+      'kb1',
+      new Blob(['x'], { type: 'application/pdf' }),
+      'docs/a.pdf',
+    );
+    expect(postForm).toHaveBeenCalledWith(
+      '/api/knowledge-bases/kb1/documents',
+      expect.any(FormData),
+      { signal: undefined, timeoutMs: 300_000 },
+    );
+    const form = postForm.mock.calls[0][1] as FormData;
+    expect(form.has('upload')).toBe(true);
+    expect(form.get('path')).toBe('docs/a.pdf');
+  });
+
+  it('reads the capability endpoint', async () => {
+    const http = { get: jest.fn().mockResolvedValue({ usable: true }) } as unknown as HttpClient;
+    await new KnowledgeApi(http).capability();
+    expect(http.get).toHaveBeenCalledWith('/api/knowledge-bases/capability');
+  });
+
   it('updates document content', async () => {
     const { http, calls } = fakeHttp();
     await new KnowledgeApi(http).updateTextContent('kb1', 'doc1', '# Updated');

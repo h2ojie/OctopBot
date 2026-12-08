@@ -1,8 +1,25 @@
-import { useCallback, useRef, useState, type ReactNode } from 'react';
-import { Alert, RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
+import {
+  ActivityIndicator,
+  Alert,
+  RefreshControl,
+  ScrollView,
+  StyleSheet,
+  Text,
+  View,
+} from 'react-native';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useFocusEffect, useLocalSearchParams, useNavigation, useRouter } from 'expo-router';
-import { ChevronRight, CloudOff, FileText, Folder, Plus, RefreshCw } from 'lucide-react-native';
+import {
+  ChevronRight,
+  CloudOff,
+  FileText,
+  FileUp,
+  Folder,
+  Plus,
+  RefreshCw,
+  X,
+} from 'lucide-react-native';
 
 import { ScreenHeader, TOP_EDGES } from '@/platform/screen-header';
 import { ActionSheet } from '@/platform/action-sheet';
@@ -21,13 +38,20 @@ import {
 } from '@/core/knowledge/status';
 import { useAuth } from '@/features/auth';
 import { KnowledgeFormSheet } from '@/features/KnowledgeFormSheet';
-import { knowledgeErrorMessage } from '@/features/knowledge-errors';
+import { knowledgeErrorInfoMessage, knowledgeErrorMessage } from '@/features/knowledge-errors';
+import {
+  enqueueKnowledgeUploads,
+  removeKnowledgeUpload,
+  retryKnowledgeUpload,
+  useKnowledgeUploads,
+} from '@/features/knowledge-uploads';
 import {
   useGatedLoad,
   useTransitionGate,
   type TransitionAwareNavigation,
 } from '@/features/use-transition-gate';
 import { useI18n } from '@/i18n/I18nProvider';
+import { pickDocuments } from '@/platform/document-picker';
 import { haptics } from '@/platform/haptics';
 import {
   continuousCorners,
@@ -45,6 +69,9 @@ import {
 } from '@/utils/knowledge-tree';
 import { firstRouteParam } from '@/utils/route-params';
 
+/** How long the add sheet takes to animate away before the file picker can open. */
+const SHEET_CLOSE_MS = 400;
+
 interface DocsPage {
   key: string;
   /** null until a load for this key has succeeded. */
@@ -58,8 +85,9 @@ type DocForm = { kind: 'note' } | { kind: 'rename'; doc: KnowledgeDocument };
 /**
  * Documents under a knowledge base (or folder prefix). Files show their
  * indexing state and the list polls until every file is ready or failed.
- * On a base the user may write, the header adds a note and a long press
- * renames, deletes or re-runs indexing; read-only bases offer none of it.
+ * On a base the user may write, the header uploads files (queued one at a
+ * time, each with its own state) or adds a note, and a long press renames,
+ * deletes or re-runs indexing; read-only bases offer none of it.
  */
 export function KnowledgeDocsScreen() {
   const tokens = useTokens();
@@ -79,6 +107,9 @@ export function KnowledgeDocsScreen() {
 
   const [page, setPage] = useState<DocsPage | null>(null);
   const [base, setBase] = useState<KnowledgeBase | null>(null);
+  // Server upload cap; unknown on servers without the capability route.
+  const [maxBytes, setMaxBytes] = useState<number | undefined>(undefined);
+  const [addOpen, setAddOpen] = useState(false);
   const [pending, setPending] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const requestSeq = useRef(0);
@@ -136,12 +167,21 @@ export function KnowledgeDocsScreen() {
         return;
       }
       const api = new KnowledgeApi(httpClient);
-      const row = await api
-        .base(kbId)
-        .catch(() => api.bases().then(list => list.find(b => b.knowledge_base_id === kbId) ?? null))
-        .catch(() => null);
+      const [row, cap] = await Promise.all([
+        api
+          .base(kbId)
+          .catch(() =>
+            api.bases().then(list => list.find(b => b.knowledge_base_id === kbId) ?? null),
+          )
+          .catch(() => null),
+        api
+          .capability()
+          .then(c => c.limits?.max_document_bytes)
+          .catch(() => undefined),
+      ]);
       if (!isCancelled()) {
         setBase(row);
+        setMaxBytes(typeof cap === 'number' && cap > 0 ? cap : undefined);
       }
     },
     [httpClient, kbId],
@@ -149,6 +189,21 @@ export function KnowledgeDocsScreen() {
 
   useGatedLoad(waitSettled, ready && !!user, load);
   useGatedLoad(waitSettled, ready && !!user, loadBase);
+
+  const { items: uploads, completed: uploadsCompleted } = useKnowledgeUploads(
+    httpClient,
+    kbId,
+    prefix,
+  );
+  // A finished upload becomes a document row: reload to show it (and its
+  // indexing status, which the poll below then follows).
+  const seenCompleted = useRef(uploadsCompleted);
+  useEffect(() => {
+    if (uploadsCompleted !== seenCompleted.current) {
+      seenCompleted.current = uploadsCompleted;
+      void load();
+    }
+  }, [uploadsCompleted, load]);
 
   const current = page?.key === pageKey ? page : null;
   const writable = base?.knowledge_base_id === kbId && canWriteKnowledgeBase(user, base);
@@ -214,9 +269,22 @@ export function KnowledgeDocsScreen() {
     setForm(next);
   };
 
-  const openNote = () => {
+  const openAdd = () => {
     haptics.selection();
-    openForm({ kind: 'note' });
+    setAddOpen(true);
+  };
+
+  const pickFiles = async () => {
+    let picked;
+    try {
+      picked = await pickDocuments();
+    } catch {
+      Alert.alert(strings.knowledge.uploadFiles, strings.knowledge.pickUnavailable);
+      return;
+    }
+    if (picked.length > 0) {
+      enqueueKnowledgeUploads(httpClient, picked, { kbId, folder: prefix, maxBytes });
+    }
   };
 
   /** Applies a change to the visible rows only (a reload brings the truth). */
@@ -332,7 +400,7 @@ export function KnowledgeDocsScreen() {
         hint={writable ? strings.knowledge.docsEmptyHintWritable : strings.knowledge.docsEmptyHint}
         action={
           writable
-            ? { label: strings.knowledge.newNote, onPress: openNote, testID: 'knowledge-add-empty' }
+            ? { label: strings.knowledge.add, onPress: openAdd, testID: 'knowledge-add-empty' }
             : undefined
         }
       />
@@ -455,8 +523,8 @@ export function KnowledgeDocsScreen() {
         <ScreenHeader
           title={title}
           onBack={goBack}
-          onCompose={writable ? openNote : undefined}
-          composeLabel={strings.knowledge.newNote}
+          onCompose={writable ? openAdd : undefined}
+          composeLabel={strings.knowledge.addTitle}
           composeIcon={<Plus size={22} color={tokens.textBody} />}
           composeSymbol="plus"
         />
@@ -477,9 +545,132 @@ export function KnowledgeDocsScreen() {
               <RefreshNotice onRetry={onRefresh} testID="knowledge-docs-refresh-failed" />
             </View>
           ) : null}
-          {body}
+          {uploads.length > 0 ? (
+            <View style={styles.uploads}>
+              <Text style={[styles.sectionLabel, { color: tokens.textSecondary }]}>
+                {strings.knowledge.uploadsTitle}
+              </Text>
+              <View
+                style={[
+                  styles.list,
+                  { backgroundColor: tokens.surface, borderColor: tokens.borderSubtle },
+                ]}
+                testID="knowledge-uploads"
+              >
+                {uploads.map((item, index) => {
+                  const detail =
+                    item.state === 'failed'
+                      ? knowledgeErrorInfoMessage(strings, item.error ?? { kind: 'unknown' })
+                      : strings.knowledge.upload[item.state];
+                  return (
+                    <View
+                      key={item.id}
+                      accessible
+                      accessibilityLabel={`${item.filename}, ${detail}`}
+                      accessibilityActions={[
+                        ...(item.state === 'failed'
+                          ? [{ name: 'retry', label: strings.knowledge.retryUpload }]
+                          : []),
+                        ...(item.state !== 'uploading'
+                          ? [{ name: 'remove', label: strings.knowledge.removeUpload }]
+                          : []),
+                      ]}
+                      onAccessibilityAction={event => {
+                        if (event.nativeEvent.actionName === 'retry') {
+                          retryKnowledgeUpload(httpClient, item.id);
+                        } else if (event.nativeEvent.actionName === 'remove') {
+                          removeKnowledgeUpload(httpClient, item.id);
+                        }
+                      }}
+                      style={[
+                        styles.row,
+                        index < uploads.length - 1
+                          ? {
+                              borderBottomWidth: StyleSheet.hairlineWidth,
+                              borderBottomColor: tokens.separator,
+                            }
+                          : null,
+                      ]}
+                      testID={`knowledge-upload-${item.state}`}
+                    >
+                      <FileUp size={20} color={tokens.textSecondary} />
+                      <View style={styles.rowText}>
+                        <Text
+                          style={[styles.title, { color: tokens.textPrimary }]}
+                          numberOfLines={1}
+                        >
+                          {item.filename}
+                        </Text>
+                        <Text
+                          style={[
+                            styles.status,
+                            {
+                              color: item.state === 'failed' ? tokens.danger : tokens.textSecondary,
+                            },
+                          ]}
+                          numberOfLines={2}
+                        >
+                          {detail}
+                        </Text>
+                      </View>
+                      {item.state === 'uploading' ? (
+                        <ActivityIndicator color={tokens.textSecondary} />
+                      ) : null}
+                      {item.state === 'failed' ? (
+                        <IconButton
+                          label={strings.knowledge.retryUpload}
+                          size={32}
+                          onPress={() => {
+                            haptics.selection();
+                            retryKnowledgeUpload(httpClient, item.id);
+                          }}
+                          testID={`knowledge-upload-retry-${item.id}`}
+                        >
+                          <RefreshCw size={18} color={tokens.textSecondary} />
+                        </IconButton>
+                      ) : null}
+                      {item.state !== 'uploading' ? (
+                        <IconButton
+                          label={strings.knowledge.removeUpload}
+                          size={32}
+                          onPress={() => {
+                            haptics.selection();
+                            removeKnowledgeUpload(httpClient, item.id);
+                          }}
+                          testID={`knowledge-upload-remove-${item.id}`}
+                        >
+                          <X size={18} color={tokens.textTertiary} />
+                        </IconButton>
+                      ) : null}
+                    </View>
+                  );
+                })}
+              </View>
+            </View>
+          ) : null}
+          {uploads.length > 0 && current?.docs?.length === 0 && current.error === null
+            ? null
+            : body}
         </ScrollView>
       </SafeAreaView>
+
+      <ActionSheet
+        visible={addOpen}
+        title={strings.knowledge.addTitle}
+        items={[
+          {
+            label: strings.knowledge.uploadFiles,
+            // iOS drops a picker presented while the system sheet is still
+            // animating away, so wait for it to finish closing.
+            onPress: () => setTimeout(() => void pickFiles(), SHEET_CLOSE_MS),
+          },
+          { label: strings.knowledge.newNote, onPress: () => openForm({ kind: 'note' }) },
+        ]}
+        cancelLabel={strings.common.cancel}
+        dismissLabel={strings.a11y.closeSheet}
+        onClose={() => setAddOpen(false)}
+        testID="knowledge-add-actions"
+      />
 
       <ActionSheet
         visible={actionDoc !== null}
@@ -569,6 +760,8 @@ const styles = StyleSheet.create({
     gap: 12,
   },
   rowText: { flex: 1, gap: 2 },
+  uploads: { marginBottom: 20, gap: 6 },
+  sectionLabel: { ...typeScale.footnote, paddingHorizontal: 16 },
   title: { ...typeScale.body },
   status: { ...typeScale.footnote },
 });

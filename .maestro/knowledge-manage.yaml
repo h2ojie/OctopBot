@@ -39,8 +39,17 @@ appId: com.tencent.octopbot
 - assertVisible: 'E2E Knowledge'
 
 # Write a note and wait until it is indexed (ready rows show no status).
+# The add sheet also offers file upload; the system file picker is out of
+# Maestro's reach, so uploads are a manual check.
 - tapOn:
     id: 'header-compose'
+- extendedWaitUntil:
+    visible:
+      id: 'knowledge-add-actions'
+    timeout: 15000
+- assertVisible: 'Upload files|上传文件'
+- tapOn:
+    id: 'knowledge-add-actions-1'
 - extendedWaitUntil:
     visible:
       id: 'knowledge-doc-form'

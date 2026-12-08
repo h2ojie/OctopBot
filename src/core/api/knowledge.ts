@@ -86,6 +86,33 @@ export class KnowledgeApi {
     });
   }
 
+  /**
+   * Uploads one file (multipart field `upload`). `path` is the relative path
+   * including the file name; it decides the folder and the document's name.
+   * Pass a Blob from `localFilePart` — Expo fetch rejects RN `{ uri, name, type }`.
+   * Indexing starts afterwards, so the row comes back `pending`.
+   */
+  upload(
+    kbId: string,
+    file: Blob,
+    path: string,
+    options: { signal?: AbortSignal; timeoutMs?: number } = {},
+  ): Promise<KnowledgeDocument> {
+    const form = new FormData();
+    form.append('upload', file);
+    form.append('path', path);
+    return this.http.postForm(`/api/knowledge-bases/${kbId}/documents`, form, {
+      signal: options.signal,
+      // Documents run to the server's size cap on a phone uplink.
+      timeoutMs: options.timeoutMs ?? 300_000,
+    });
+  }
+
+  /** Feature state and limits; callers treat a failure as "limits unknown". */
+  capability(): Promise<KnowledgeCapability> {
+    return this.http.get('/api/knowledge-bases/capability');
+  }
+
   /** Renames a file or folder in place; `newName` is the full basename. */
   renameDocument(kbId: string, docId: string, newName: string): Promise<KnowledgeDocument> {
     return this.http.post(`/api/knowledge-bases/${kbId}/documents/${docId}/rename`, {
@@ -107,6 +134,16 @@ export class KnowledgeApi {
   updateTextContent(kbId: string, docId: string, content: string): Promise<KnowledgeDocument> {
     return this.http.put(`/api/knowledge-bases/${kbId}/documents/${docId}/content`, { content });
   }
+}
+
+/** The parts of `GET /api/knowledge-bases/capability` the app reads. */
+export interface KnowledgeCapability {
+  usable?: boolean;
+  limits?: {
+    max_bases_per_owner?: number;
+    max_docs_per_kb?: number;
+    max_document_bytes?: number;
+  };
 }
 
 /** Envelope for `GET …/documents/{doc_id}/preview`. */
