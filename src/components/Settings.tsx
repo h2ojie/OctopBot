@@ -80,6 +80,8 @@ interface SettingsRowProps {
   disabled?: boolean;
   /** The last row of a group draws no separator. */
   last?: boolean;
+  /** Shown but not changeable for this user: dimmed and announced as disabled. */
+  disabled?: boolean;
   onPress?: () => void;
   testID?: string;
 }
@@ -93,6 +95,7 @@ export function SettingsRow({
   action,
   disabled,
   last,
+  disabled,
   onPress,
   testID,
 }: SettingsRowProps) {
@@ -325,6 +328,9 @@ const styles = StyleSheet.create({
   },
   row: {
     paddingLeft: layout.screenMargin,
+  },
+  rowDisabled: {
+    opacity: 0.45,
   },
   rowBody: {
     flexDirection: 'row',

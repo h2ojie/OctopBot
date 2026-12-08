@@ -1,7 +1,18 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 
+import {
+  DEVICE_APPROVAL_TIMEOUT_MS,
+  enqueueApproval,
+  removeApproval,
+  unpresentedApprovals,
+} from '@/core/device-approval-queue';
 import { formatDeviceToolCall } from '@/core/device-tool-summary';
-import { deviceToolRegisterPayload, dispatchDeviceTool } from '@/core/device-tools';
+import {
+  consentedDeviceTools,
+  deviceToolRegisterPayload,
+  dispatchDeviceTool,
+} from '@/core/device-tools';
+import { useAuth } from '@/features/auth';
 import { useSessionSocket } from '@/features/session-socket-context';
 import { useCalendarSync } from '@/features/calendar-sync-context';
 import {
@@ -20,52 +31,33 @@ import { haptics } from '@/platform/haptics';
  * execute immediately, writes/actions park for an INLINE approval card in
  * the owning thread's transcript (the thread screen renders it via the HITL
  * card mechanism — never a popup).
+ *
+ * Waiting calls form a queue, so a second call never drops the first. A call
+ * no focused thread is showing is surfaced by the app banner, and one left
+ * unanswered is denied before the server gives up on it.
  */
 export function DeviceToolsProvider({ children }: { children: ReactNode }) {
   const { t: strings } = useI18n();
   const { consent } = useCalendarSync();
+  const { user } = useAuth();
   const { status, send, subscribe } = useSessionSocket();
-  const [pending, setPending] = useState<DeviceConfirmRequest | null>(null);
+  const [queue, setQueue] = useState<DeviceConfirmRequest[]>([]);
+  // Mirrors `queue` synchronously so a double tap cannot answer a call twice.
+  const queueRef = useRef<DeviceConfirmRequest[]>([]);
+  const timersRef = useRef(new Map<string, ReturnType<typeof setTimeout>>());
+  // Thread id → number of focused thread screens showing that thread.
+  const [presented, setPresented] = useState<ReadonlyMap<string, number>>(() => new Map());
 
   const stringsRef = useRef(strings);
   useEffect(() => {
     stringsRef.current = strings;
   }, [strings]);
 
-  const copy = useMemo(
-    () => ({
-      title: strings.deviceTools.confirmTitle,
-      message: (url: string) => url,
-      cancel: strings.deviceTools.cancel,
-      open: strings.deviceTools.approve,
-    }),
-    [strings],
-  );
-
-  const tools = useMemo(() => {
-    const all = buildDeviceTools(copy);
-    return all.filter(tool => {
-      if (tool.name.startsWith('calendar.')) {
-        return consent.calendar;
-      }
-      if (tool.name === 'contacts.search') {
-        return consent.contacts;
-      }
-      if (tool.name === 'sms.read' || tool.name === 'sms.send') {
-        return consent.sms;
-      }
-      return consent.actions;
-    });
-  }, [consent, copy]);
+  const tools = useMemo(() => consentedDeviceTools(buildDeviceTools(), consent), [consent]);
   const toolsRef = useRef(tools);
   useEffect(() => {
     toolsRef.current = tools;
   }, [tools]);
-
-  const pendingRef = useRef(pending);
-  useEffect(() => {
-    pendingRef.current = pending;
-  }, [pending]);
 
   const sendResult = useCallback(
     (callId: string, result: { output?: unknown; error?: string }) => {
@@ -85,6 +77,71 @@ export function DeviceToolsProvider({ children }: { children: ReactNode }) {
     },
     [sendResult],
   );
+
+  /** Removes a waiting call and its timer; null when it was already answered. */
+  const take = useCallback((callId: string): DeviceConfirmRequest | null => {
+    const request = queueRef.current.find(item => item.callId === callId) ?? null;
+    if (!request) {
+      return null;
+    }
+    const timer = timersRef.current.get(callId);
+    if (timer !== undefined) {
+      clearTimeout(timer);
+      timersRef.current.delete(callId);
+    }
+    queueRef.current = removeApproval(queueRef.current, callId);
+    setQueue(queueRef.current);
+    return request;
+  }, []);
+
+  const enqueue = useCallback(
+    (request: DeviceConfirmRequest) => {
+      queueRef.current = enqueueApproval(queueRef.current, request);
+      setQueue(queueRef.current);
+      if (timersRef.current.has(request.callId)) {
+        return;
+      }
+      timersRef.current.set(
+        request.callId,
+        setTimeout(() => {
+          timersRef.current.delete(request.callId);
+          if (take(request.callId)) {
+            sendResult(request.callId, { error: stringsRef.current.deviceTools.timedOut });
+          }
+        }, DEVICE_APPROVAL_TIMEOUT_MS),
+      );
+    },
+    [take, sendResult],
+  );
+
+  // Timers must not fire into an unmounted provider.
+  useEffect(() => {
+    const timers = timersRef.current;
+    return () => {
+      timers.forEach(timer => clearTimeout(timer));
+      timers.clear();
+    };
+  }, []);
+
+  // Sign-out drops waiting calls: the next account must never see or answer
+  // them. The state flips in a microtask (set-state-in-effect).
+  useEffect(() => {
+    if (user) {
+      return;
+    }
+    timersRef.current.forEach(timer => clearTimeout(timer));
+    timersRef.current.clear();
+    queueRef.current = [];
+    let cancelled = false;
+    void Promise.resolve().then(() => {
+      if (!cancelled) {
+        setQueue([]);
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [user]);
 
   const handleFrame = useCallback(
     (frame: { type: string; [key: string]: unknown }) => {
@@ -108,19 +165,20 @@ export function DeviceToolsProvider({ children }: { children: ReactNode }) {
           frame.input,
           stringsRef.current.deviceTools.card,
         );
-        setPending({
+        enqueue({
           callId,
           name,
           input: frame.input,
           summary: text.summary,
           detail: text.detail,
           threadId: typeof frame.thread_id === 'string' ? frame.thread_id : null,
+          agentId: typeof frame.agent_id === 'string' ? frame.agent_id : null,
         });
       } else {
         void execute(callId, name, frame.input);
       }
     },
-    [execute, sendResult],
+    [execute, sendResult, enqueue],
   );
   const handleFrameRef = useRef(handleFrame);
   useEffect(() => {
@@ -146,28 +204,48 @@ export function DeviceToolsProvider({ children }: { children: ReactNode }) {
     }
   }, [status, tools, send]);
 
-  const approve = useCallback(() => {
-    const request = pendingRef.current;
-    if (!request) {
-      return;
-    }
-    setPending(null);
-    haptics.selection();
-    void execute(request.callId, request.name, request.input);
-  }, [execute]);
+  const approve = useCallback(
+    (callId: string) => {
+      const request = take(callId);
+      if (!request) {
+        return;
+      }
+      haptics.selection();
+      void execute(request.callId, request.name, request.input);
+    },
+    [take, execute],
+  );
 
-  const cancel = useCallback(() => {
-    const request = pendingRef.current;
-    if (!request) {
-      return;
-    }
-    setPending(null);
-    sendResult(request.callId, { error: stringsRef.current.deviceTools.cancelled });
-  }, [sendResult]);
+  const cancel = useCallback(
+    (callId: string) => {
+      if (take(callId)) {
+        sendResult(callId, { error: stringsRef.current.deviceTools.cancelled });
+      }
+    },
+    [take, sendResult],
+  );
+
+  const present = useCallback((threadId: string) => {
+    const shift = (delta: number) =>
+      setPresented(prev => {
+        const next = new Map(prev);
+        const count = (prev.get(threadId) ?? 0) + delta;
+        if (count > 0) {
+          next.set(threadId, count);
+        } else {
+          next.delete(threadId);
+        }
+        return next;
+      });
+    shift(1);
+    return () => shift(-1);
+  }, []);
+
+  const unpresented = useMemo(() => unpresentedApprovals(queue, presented), [queue, presented]);
 
   const value = useMemo<DeviceToolsValue>(
-    () => ({ pending, approve, cancel, online: status === 'open' }),
-    [pending, approve, cancel, status],
+    () => ({ queue, unpresented, approve, cancel, present, online: status === 'open' }),
+    [queue, unpresented, approve, cancel, present, status],
   );
 
   return <DeviceToolsContext.Provider value={value}>{children}</DeviceToolsContext.Provider>;

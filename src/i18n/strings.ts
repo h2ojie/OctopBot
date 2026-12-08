@@ -188,11 +188,16 @@ const zh = {
     voiceInput: '语音输入',
     voiceSystem: '系统语音识别',
     voiceFooter: '系统识别在设备本地完成；云端识别会把录音发到你的 Octop 服务器。',
+    voiceAdminOnly: '仅管理员可以更改此设置。',
     notificationsTitle: '通知',
     notificationsAllow: '允许通知',
     notificationsSystem: '在系统设置中开启通知',
-    notificationsFooter:
-      '应用运行期间，专家回复完成或定时任务触发时会发送系统通知，点击直达对应会话。回复通知依赖应用在后台保持运行：部分手机系统会在应用退到后台后冻结或限制其运行，请在系统设置中允许本应用后台运行（如小米、华为：省电策略设为「无限制」并允许自启动）。',
+    notificationsFooter: '专家回复完成或定时任务触发时发送通知，点击直达对应会话。',
+    notificationsBackgroundHint:
+      '部分手机会限制应用后台运行，导致收不到回复通知：请允许本应用后台运行（如小米、华为：省电策略设为「无限制」并允许自启动）。',
+    notificationsDeniedTitle: '通知已关闭',
+    notificationsDeniedMessage: '系统设置中已关闭 Octop 的通知。要打开设置开启吗？',
+    notificationsOpenSettings: '打开设置',
     calendarSyncNone: '未找到可同步的日历',
     calendarSyncNow: '立即同步',
     calendarSyncLast: (time: string) => `上次同步：${time}`,
@@ -243,10 +248,13 @@ const zh = {
     syncFailed: '同步失败',
   },
   deviceTools: {
-    confirmTitle: '设备操作确认',
     approve: '允许',
     cancel: '拒绝',
     cancelled: '用户已拒绝该操作',
+    timedOut: '手机端未及时确认，已按拒绝处理',
+    bannerTitle: '有专家在等待你确认',
+    bannerMore: (count: number) => `另有 ${count} 项等待确认`,
+    bannerOpen: '查看',
     card: {
       call: '拨打 {number}',
       dial: '打开拨号盘：{number}',
@@ -953,11 +961,18 @@ const en: Dict = {
     voiceSystem: 'System speech recognition',
     voiceFooter:
       'System recognition stays on-device; cloud recognition uploads audio to your Octop server.',
+    voiceAdminOnly: 'Only an admin can change this.',
     notificationsTitle: 'Notifications',
     notificationsAllow: 'Allow notifications',
     notificationsSystem: 'Enable notifications in system settings',
     notificationsFooter:
-      'While the app is running, finished expert replies and scheduled tasks post a system notification; tapping one opens the conversation. Reply notifications need the app to keep running in the background: some phone systems freeze or restrict apps once you leave them — in system settings, allow this app to run in the background (Xiaomi/Huawei: battery saver → No restrictions, plus auto-start).',
+      'Finished replies and scheduled tasks send a notification; tap one to open the conversation.',
+    notificationsBackgroundHint:
+      'Some phones stop apps in the background, so reply notifications never arrive: allow this app to run in the background (Xiaomi/Huawei: battery saver → No restrictions, plus auto-start).',
+    notificationsDeniedTitle: 'Notifications are off',
+    notificationsDeniedMessage:
+      'Notifications are off for Octop in system settings. Open Settings to turn them on?',
+    notificationsOpenSettings: 'Open Settings',
     calendarSyncNone: 'No syncable calendars found',
     calendarSyncNow: 'Sync now',
     calendarSyncLast: (time: string) => `Last sync: ${time}`,
@@ -1010,10 +1025,13 @@ const en: Dict = {
     syncFailed: 'Sync failed',
   },
   deviceTools: {
-    confirmTitle: 'Confirm device action',
     approve: 'Allow',
     cancel: 'Deny',
     cancelled: 'The user denied this action',
+    timedOut: 'No answer on the phone in time, so the action was denied',
+    bannerTitle: 'An expert is waiting for your approval',
+    bannerMore: (count: number) => `${count} more waiting`,
+    bannerOpen: 'Review',
     card: {
       call: 'Call {number}',
       dial: 'Open dialer for {number}',

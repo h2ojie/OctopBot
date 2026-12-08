@@ -50,6 +50,13 @@ export interface LocalNotifications {
 
 const supported = Platform.OS === 'ios' || Platform.OS === 'android';
 
+/**
+ * Whether reply notifications depend on the user exempting the app from
+ * background limits (Android OEM battery savers). iOS has no such setting,
+ * so the advice and the "Allow background running" row are hidden there.
+ */
+export const needsBackgroundExemption = Platform.OS === 'android';
+
 function toState(status: string): NotificationPermissionState {
   if (status === 'granted') {
     return 'granted';

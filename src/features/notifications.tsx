@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } fro
 import { Alert, AppState } from 'react-native';
 import { useRouter } from 'expo-router';
 
+import { mayAskForNotifications } from '@/core/notifications/ask-cooldown';
 import { parseDashboardPush } from '@/core/notifications/push-frame';
 import type { SecureStorage } from '@/platform/secure-storage';
 import { localNotifications, type NotificationPermissionState } from '@/platform/notifications';
@@ -16,6 +17,8 @@ import { NotificationsContext, type NotificationsValue } from '@/features/notifi
 
 /** Persisted master switch (secure storage, ThemeProvider pattern). */
 const ENABLED_KEY = 'notifications.enabled';
+/** When the user last answered "Not now" to the in-context ask (epoch ms). */
+const ASK_DECLINED_KEY = 'notifications.askDeclinedAt';
 /** Server pushes may burst; the drawer tree refetch is throttled to this. */
 const RELOAD_THROTTLE_MS = 8_000;
 
@@ -89,7 +92,8 @@ export function NotificationsProvider({
 
   // Contextual ask, not a launch prompt — and only while the app is
   // foregrounded: an Alert fired in the background is invisible yet would
-  // burn the one-shot ask.
+  // burn the one-shot ask. "Not now" is stored, so later launches stay quiet
+  // for the cooldown; Settings can still turn notifications on.
   const askPermissionInContext = useCallback(() => {
     void (async () => {
       const status = await localNotifications.getPermissionStatus();
@@ -101,8 +105,18 @@ export function NotificationsProvider({
         return;
       }
       askedOnceRef.current = true;
+      const declinedAt = await storage.get(ASK_DECLINED_KEY).catch(() => null);
+      if (!mayAskForNotifications(declinedAt, Date.now())) {
+        return;
+      }
       Alert.alert(strings.notifications.askTitle, strings.notifications.askBody, [
-        { text: strings.notifications.notNow, style: 'cancel' },
+        {
+          text: strings.notifications.notNow,
+          style: 'cancel',
+          onPress: () => {
+            void storage.set(ASK_DECLINED_KEY, String(Date.now())).catch(() => undefined);
+          },
+        },
         {
           text: strings.notifications.enable,
           onPress: () => {
@@ -114,7 +128,7 @@ export function NotificationsProvider({
         },
       ]);
     })();
-  }, [requestPermission, strings.notifications]);
+  }, [requestPermission, storage, strings.notifications]);
 
   const clearLiveUnread = useCallback(() => {
     setLiveUnread(false);

@@ -33,7 +33,7 @@ export function CalendarSyncProvider({
   const [consent, setConsentState] = useState<DeviceConsent>({
     calendar: false,
     contacts: false,
-    actions: true,
+    actions: false,
     sms: false,
   });
   const [permission, setPermission] = useState<'granted' | 'denied' | 'undetermined'>(
@@ -44,7 +44,9 @@ export function CalendarSyncProvider({
   const [smsPermission, setSmsPermission] = useState<TelephonyPermissionState>('undetermined');
   const [calendars, setCalendars] = useState<DeviceCalendar[]>([]);
 
-  // Hydrate persisted consent once per mount.
+  // Hydrate persisted consent once per mount. Every capability is opt-in:
+  // only a stored 'true' turns one on, so a value the user never set reads
+  // as off (Phone & email used to default on).
   useEffect(() => {
     let cancelled = false;
     void Promise.all([
@@ -60,7 +62,7 @@ export function CalendarSyncProvider({
         setConsentState({
           calendar: calendarValue === 'true',
           contacts: contactsValue === 'true',
-          actions: actionsValue !== 'false',
+          actions: actionsValue === 'true',
           sms: smsValue === 'true',
         });
       })

@@ -4,22 +4,23 @@ import {
   type DeviceTool,
   type DeviceToolHandlers,
 } from '@/core/device-tools';
+import { mailtoUrl } from '@/utils/safe-url';
 
 import { calendarReader } from './calendar';
 import { contactsReader } from './contacts';
-import { requestAppAction, type LinkConfirmCopy } from './linking';
+import { openAppAction } from './linking';
 import { telephony } from './telephony';
 
 /**
  * Concrete device-tool handlers — the ONLY place the device-tool registry
  * meets platform capabilities (AGENTS.md wrapper hygiene). Reads check the
  * OS permission at call time so a revoked grant fails the tool instead of
- * silently returning empty; writes/actions hand off to the OS composer or
- * dialer through the confirmed linking wrapper (never silent) — except the
- * direct SMS/call tools, which exist only where the telephony wrapper
- * supports them and run after the in-conversation approval card.
+ * silently returning empty. Writes/actions run only after the
+ * in-conversation approval card; dial/compose then hand off to the OS
+ * composer or dialer without a second dialog, and the direct SMS/call tools
+ * exist only where the telephony wrapper supports them.
  */
-export function buildDeviceTools(copy: LinkConfirmCopy): DeviceTool[] {
+export function buildDeviceTools(): DeviceTool[] {
   const requireCalendar = async () => {
     const state = await calendarReader.getPermissionStatus();
     if (state !== 'granted') {
@@ -42,7 +43,7 @@ export function buildDeviceTools(copy: LinkConfirmCopy): DeviceTool[] {
     }
   };
   const action = (url: string): Promise<DeviceActionResult> =>
-    requestAppAction(url, copy).then(status => ({ status }));
+    openAppAction(url).then(status => ({ status }));
 
   const handlers: DeviceToolHandlers = {
     listEvents: async ({ days }) => {
@@ -80,17 +81,7 @@ export function buildDeviceTools(copy: LinkConfirmCopy): DeviceTool[] {
     dial: ({ number }) => action(`tel:${encodeURIComponent(number)}`),
     composeSms: ({ number, body }) =>
       action(`sms:${encodeURIComponent(number)}${body ? `?body=${encodeURIComponent(body)}` : ''}`),
-    composeMail: ({ to, subject, body }) => {
-      const params = new URLSearchParams();
-      if (subject) {
-        params.set('subject', subject);
-      }
-      if (body) {
-        params.set('body', body);
-      }
-      const qs = params.toString();
-      return action(`mailto:${encodeURIComponent(to)}${qs ? `?${qs}` : ''}`);
-    },
+    composeMail: input => action(mailtoUrl(input)),
     ...(telephony.supported
       ? {
           readSms: async (input: { query?: string; limit?: number }) => {

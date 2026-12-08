@@ -1,4 +1,5 @@
 import {
+  consentedDeviceTools,
   createDeviceToolRegistry,
   DEVICE_TOOL_SPECS,
   deviceToolRegisterPayload,
@@ -238,5 +239,33 @@ describe('dispatchDeviceTool', () => {
       ok: true,
       output: { status: 'placed' },
     });
+  });
+});
+
+describe('consentedDeviceTools', () => {
+  const none = { calendar: false, contacts: false, sms: false, actions: false };
+
+  it('advertises nothing when every capability is off', () => {
+    expect(consentedDeviceTools(DEVICE_TOOL_SPECS, none)).toEqual([]);
+  });
+
+  it('keeps phone and mail tools behind the Phone & email switch', () => {
+    const names = consentedDeviceTools(DEVICE_TOOL_SPECS, { ...none, actions: true }).map(
+      tool => tool.name,
+    );
+    expect(names).toEqual(['phone.dial', 'phone.call', 'sms.compose', 'mail.compose']);
+  });
+
+  it('maps each other switch to its own tools', () => {
+    const names = (consent: typeof none) =>
+      consentedDeviceTools(DEVICE_TOOL_SPECS, consent).map(tool => tool.name);
+    expect(names({ ...none, calendar: true })).toEqual([
+      'calendar.list_events',
+      'calendar.create_event',
+      'calendar.update_event',
+      'calendar.delete_event',
+    ]);
+    expect(names({ ...none, contacts: true })).toEqual(['contacts.search']);
+    expect(names({ ...none, sms: true })).toEqual(['sms.read', 'sms.send']);
   });
 });

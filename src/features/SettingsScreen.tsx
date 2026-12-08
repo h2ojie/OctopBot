@@ -23,6 +23,7 @@ import { useI18n, localeNames, type Locale, type UserLocaleMode } from '@/i18n/I
 import { formatAppVersion } from '@/platform/app-version';
 import { haptics } from '@/platform/haptics';
 import { openAppSettings } from '@/platform/linking';
+import { needsBackgroundExemption } from '@/platform/notifications';
 import { layout, palettes, useTheme, useTokens, useReadableGutters } from '@/theme';
 import { isLightColor } from '@/utils/color';
 import type { UserThemeMode } from '@/theme/ThemeProvider';
@@ -67,6 +68,10 @@ export function SettingsScreen() {
     tts: BROWSER_STT,
   });
   const canEditVoice = Boolean(user?.permissions?.includes('voice'));
+  // On only when the user wants notifications AND the OS will deliver them.
+  const notificationsOn = notificationsEnabled && permission === 'granted';
+  const showNotificationsSystem = notificationsEnabled && permission === 'denied';
+  const showBackground = needsBackgroundExemption && notificationsOn;
 
   // The permission state may have changed since the last visit (system
   // settings return, first push ask) — re-read on entry.
@@ -115,6 +120,29 @@ export function SettingsScreen() {
     } catch {
       Alert.alert(strings.voice.errorTitle, strings.voice.activeUpdateFailed);
     }
+  };
+
+  const setNotifications = (next: boolean) => {
+    haptics.selection();
+    setNotificationsEnabled(next);
+    if (!next || permission === 'granted') {
+      return;
+    }
+    if (permission === 'undetermined') {
+      // The system prompt decides; a denial leaves the switch off and the
+      // settings row below as the way back.
+      void requestPermission();
+      return;
+    }
+    // Denied: only system settings can change it — ask before leaving.
+    Alert.alert(
+      strings.settings.notificationsDeniedTitle,
+      strings.settings.notificationsDeniedMessage,
+      [
+        { text: strings.common.cancel, style: 'cancel' },
+        { text: strings.settings.notificationsOpenSettings, onPress: () => openAppSettings() },
+      ],
+    );
   };
 
   const themeModes: { id: UserThemeMode; label: string }[] = [
@@ -283,37 +311,29 @@ export function SettingsScreen() {
 
           <SettingsSection
             title={strings.settings.notificationsTitle}
-            footer={strings.settings.notificationsFooter}
+            footer={
+              needsBackgroundExemption
+                ? `${strings.settings.notificationsFooter}\n${strings.settings.notificationsBackgroundHint}`
+                : strings.settings.notificationsFooter
+            }
           >
             <SettingsSwitchRow
               title={strings.settings.notificationsAllow}
-              value={notificationsEnabled}
-              onValueChange={next => {
-                haptics.selection();
-                setNotificationsEnabled(next);
-                if (next && permission !== 'granted') {
-                  // First enable asks the OS; a hard denial falls through to
-                  // system settings where the user can recover.
-                  void requestPermission().then(state => {
-                    if (state === 'denied') {
-                      openAppSettings();
-                    }
-                  });
-                }
-              }}
-              last={!notificationsEnabled}
+              value={notificationsOn}
+              onValueChange={setNotifications}
+              last={!showNotificationsSystem && !showBackground}
               testID="settings-notifications"
             />
-            {notificationsEnabled && permission === 'denied' ? (
+            {showNotificationsSystem ? (
               <SettingsRow
                 title={strings.settings.notificationsSystem}
                 disclosure
-                last={false}
+                last={!showBackground}
                 testID="settings-notifications-system"
                 onPress={() => openAppSettings()}
               />
             ) : null}
-            {notificationsEnabled ? (
+            {showBackground ? (
               // Reply notifications need the process alive in the background;
               // ROMs that freeze backgrounded apps can only be lifted here.
               <SettingsRow
@@ -329,11 +349,16 @@ export function SettingsScreen() {
           {cloudStt.length > 0 ? (
             <SettingsSection
               title={strings.settings.voiceInput}
-              footer={strings.settings.voiceFooter}
+              footer={
+                canEditVoice
+                  ? strings.settings.voiceFooter
+                  : `${strings.settings.voiceFooter}\n${strings.settings.voiceAdminOnly}`
+              }
             >
               <SettingsRow
                 title={strings.settings.voiceSystem}
                 selected={(activeVoice.stt || BROWSER_STT) === BROWSER_STT}
+                disabled={!canEditVoice}
                 testID="stt-browser"
                 onPress={canEditVoice ? () => void setActiveStt(BROWSER_STT) : undefined}
               />
@@ -343,6 +368,7 @@ export function SettingsScreen() {
                   title={provider.note?.trim() || provider.name}
                   selected={activeVoice.stt === provider.name}
                   last={index === cloudStt.length - 1}
+                  disabled={!canEditVoice}
                   testID={`stt-${provider.name}`}
                   onPress={canEditVoice ? () => void setActiveStt(provider.name) : undefined}
                 />

@@ -9,13 +9,23 @@ export interface DeviceConfirmRequest {
   detail?: string;
   /** Thread the call belongs to; the inline approval card renders there. */
   threadId: string | null;
+  /** Expert that owns the thread, when the server sent it. */
+  agentId: string | null;
 }
 
 export interface DeviceToolsValue {
-  /** Pending write/action confirmation, or null. */
-  pending: DeviceConfirmRequest | null;
-  approve: () => void;
-  cancel: () => void;
+  /** Write/action calls waiting for approval, oldest first. */
+  queue: DeviceConfirmRequest[];
+  /** Waiting calls whose thread is not on screen; the app banner surfaces them. */
+  unpresented: DeviceConfirmRequest[];
+  approve: (callId: string) => void;
+  cancel: (callId: string) => void;
+  /**
+   * A focused thread screen reports its thread id, so the banner stays
+   * hidden for every call that thread owns. Returns the release for
+   * blur/unmount.
+   */
+  present: (threadId: string) => () => void;
   /** Whether the device presence socket is connected. */
   online: boolean;
 }

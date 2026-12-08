@@ -1,7 +1,7 @@
 import { Alert, Linking, type AlertButton } from 'react-native';
 import * as WebBrowser from 'expo-web-browser';
 
-import { confirmOpenHttpUrl } from '../linking';
+import { confirmOpenAppActionUrl, confirmOpenHttpUrl, openAppAction } from '../linking';
 
 jest.mock('expo-web-browser', () => ({
   openBrowserAsync: jest.fn(),
@@ -71,5 +71,40 @@ describe('confirmOpenHttpUrl', () => {
     confirmOpenHttpUrl('http://192.0.2.1:8088/doc', COPY);
     await pressOpen(alert);
     expect(openURL).toHaveBeenCalledWith('http://192.0.2.1:8088/doc');
+  });
+});
+
+describe('openAppAction (already approved in the conversation)', () => {
+  beforeEach(() => {
+    jest.clearAllMocks();
+  });
+
+  it('opens the composer without a second dialog', async () => {
+    openURL.mockResolvedValue(true);
+    await expect(openAppAction('tel:%2B10')).resolves.toBe('opened');
+    expect(openURL).toHaveBeenCalledWith('tel:%2B10');
+    expect(alert).not.toHaveBeenCalled();
+  });
+
+  it('reports a handler the OS cannot open', async () => {
+    openURL.mockRejectedValue(new Error('no handler'));
+    await expect(openAppAction('mailto:x')).resolves.toBe('unsupported');
+  });
+
+  it('refuses other schemes', async () => {
+    await expect(openAppAction('https://example.com')).resolves.toBe('unsupported');
+    expect(openURL).not.toHaveBeenCalled();
+  });
+});
+
+describe('confirmOpenAppActionUrl', () => {
+  it('shows the decoded recipient, never the encoded URL', () => {
+    confirmOpenAppActionUrl('sms:10086?body=%E4%BD%A0%E5%A5%BD', {
+      title: 'Run?',
+      message: text => text,
+      cancel: 'Cancel',
+      open: 'Run',
+    });
+    expect(alert).toHaveBeenCalledWith('Run?', '10086\n你好', expect.any(Array));
   });
 });

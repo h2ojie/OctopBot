@@ -1,7 +1,7 @@
 import { Alert, Linking } from 'react-native';
 import * as WebBrowser from 'expo-web-browser';
 
-import { isHttpUrl } from '@/utils/safe-url';
+import { describeActionUrl, isHttpUrl } from '@/utils/safe-url';
 
 /**
  * Outbound linking — the ONLY place RN `Linking.openURL` /
@@ -85,48 +85,32 @@ export function confirmOpenHttpUrl(
 const ACTION_SCHEME = /^(tel|sms|mailto):/i;
 
 /**
- * Promise-based variant for device-tool execution: resolves with the user's
- * decision so the tool result can report opened/cancelled/unsupported.
+ * Device-tool execution: the in-conversation approval card already asked,
+ * so the call, text or email composer opens without a second dialog.
  */
-export function requestAppAction(
-  url: string,
-  copy: LinkConfirmCopy,
-): Promise<'opened' | 'cancelled' | 'unsupported'> {
+export function openAppAction(url: string): Promise<'opened' | 'unsupported'> {
   const target = url.trim();
   if (!ACTION_SCHEME.test(target)) {
     return Promise.resolve('unsupported');
   }
-  return new Promise(resolve => {
-    Alert.alert(
-      copy.title,
-      copy.message(target),
-      [
-        { text: copy.cancel, style: 'cancel', onPress: () => resolve('cancelled') },
-        {
-          text: copy.open,
-          onPress: () => {
-            void Linking.openURL(target)
-              .then(() => resolve('opened'))
-              .catch(() => resolve('unsupported'));
-          },
-        },
-      ],
-      { cancelable: true, onDismiss: () => resolve('cancelled') },
-    );
-  });
+  return Linking.openURL(target).then(
+    () => 'opened' as const,
+    () => 'unsupported' as const,
+  );
 }
 
 /**
  * Assistant-proposed device actions — dial, SMS compose, email compose.
  * Always confirmed with a dialog (the URL is model-generated), then handed
- * to the OS handler. Returns whether the link was accepted.
+ * to the OS handler. The dialog shows the decoded recipient and text, never
+ * the encoded URL. Returns whether the link was accepted.
  */
 export function confirmOpenAppActionUrl(url: string, copy: LinkConfirmCopy): boolean {
   const target = url.trim();
   if (!ACTION_SCHEME.test(target)) {
     return false;
   }
-  Alert.alert(copy.title, copy.message(target), [
+  Alert.alert(copy.title, copy.message(describeActionUrl(target)), [
     { text: copy.cancel, style: 'cancel' },
     {
       text: copy.open,

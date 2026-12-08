@@ -503,3 +503,31 @@ export function deviceToolRegisterPayload(tools: DeviceTool[]): {
     requires_confirmation: tool.requiresConfirmation,
   }));
 }
+
+/** Per-capability opt-in from the Connect apps screen. All default to off. */
+export interface DeviceToolConsent {
+  calendar: boolean;
+  contacts: boolean;
+  sms: boolean;
+  /** Phone & email: dial, call, SMS compose and mail compose. */
+  actions: boolean;
+}
+
+/** The tools the user has consented to advertise to their experts. */
+export function consentedDeviceTools<T extends { name: string }>(
+  tools: readonly T[],
+  consent: DeviceToolConsent,
+): T[] {
+  return tools.filter(tool => {
+    if (tool.name.startsWith('calendar.')) {
+      return consent.calendar;
+    }
+    if (tool.name === 'contacts.search') {
+      return consent.contacts;
+    }
+    if (tool.name === 'sms.read' || tool.name === 'sms.send') {
+      return consent.sms;
+    }
+    return consent.actions;
+  });
+}

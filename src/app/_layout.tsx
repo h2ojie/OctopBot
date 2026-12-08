@@ -22,6 +22,7 @@ import { LoginScreen } from '@/features/LoginScreen';
 import { AppShellProvider, useAppShell } from '@/features/app-shell';
 import { CalendarSyncProvider } from '@/features/calendar-sync';
 import { ChatPreferencesProvider } from '@/features/chat-preferences';
+import { DeviceApprovalBanner } from '@/features/DeviceApprovalBanner';
 import { DeviceToolsProvider } from '@/features/device-tools';
 import { NotificationsProvider } from '@/features/notifications';
 import { SessionSocketProvider } from '@/features/session-socket';
@@ -178,6 +179,8 @@ function RootNavigator() {
                   stack a second bar above theirs. */}
               <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
             </Stack>
+            {/* Device actions waiting on a thread that is not on screen. */}
+            <DeviceApprovalBanner />
             {drawerPresented ? (
               <AppDrawer
                 visible={drawerOpen}
