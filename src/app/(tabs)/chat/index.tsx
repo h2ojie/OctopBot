@@ -11,10 +11,12 @@ import { ChatInput } from '@/components/ChatInput';
 import { SuggestionPill } from '@/components/ChatPieces';
 import { AgentAvatar } from '@/components/AgentAvatar';
 import { ListGroup, ListRow } from '@/components/List';
+import { LoadErrorState, RefreshNotice, SkeletonList } from '@/components/ListStates';
 import { PressableScale } from '@/components/PressableScale';
 import { RiseIn } from '@/components/RiseIn';
 import type { AgentSummary, TurnAttachment } from '@/core/api/types';
 import { AgentsApi } from '@/core/api/agents';
+import { classifyLoadError, type LoadErrorKind } from '@/core/api/load-error';
 import { ThreadsApi } from '@/core/api/threads';
 import { groupExpertsByConnection } from '@/core/bridge/roster';
 import { pickPreferredThread } from '@/core/chat/preferred-thread';
@@ -58,6 +60,9 @@ export default function ChatHomeScreen() {
   const tabBarFootprint = useTabBarFootprint();
 
   const [agents, setAgents] = useState<AgentSummary[]>([]);
+  const [rosterLoaded, setRosterLoaded] = useState(false);
+  const [rosterError, setRosterError] = useState<LoadErrorKind | null>(null);
+  const [rosterAttempt, setRosterAttempt] = useState(0);
   const [selected, setSelected] = useState<AgentSummary | null>(null);
   const [pickerOpen, setPickerOpen] = useState(false);
   const [prompts, setPrompts] = useState<QuickPromptChoice[]>([]);
@@ -198,18 +203,24 @@ export default function ChatHomeScreen() {
           // Both setStates run after awaits inside the loader — the rule
           // cannot see past the IIFE, so disable per-call.
 
+          setRosterLoaded(true);
+
+          setRosterError(null);
+
           setAgents(agents);
 
           setSelected(prev => prev ?? pick);
         }
-      } catch {
-        // Roster stays empty; picker shows the error-free empty state.
+      } catch (error) {
+        if (!cancelled) {
+          setRosterError(classifyLoadError(error));
+        }
       }
     })();
     return () => {
       cancelled = true;
     };
-  }, [ready, user, httpClient]);
+  }, [ready, user, httpClient, rosterAttempt]);
 
   const grouped = useMemo(
     () => groupExpertsByConnection(agents, strings.experts.localGroup),
@@ -251,6 +262,11 @@ export default function ChatHomeScreen() {
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selected?.agent_id, locale, httpClient]);
+
+  const retryRoster = () => {
+    setRosterError(null);
+    setRosterAttempt(attempt => attempt + 1);
+  };
 
   const pickAgent = useCallback(
     (agent: AgentSummary) => {
@@ -502,7 +518,16 @@ export default function ChatHomeScreen() {
           testID="expert-sheet"
         >
           <View style={styles.sheetBody}>
-            {agents.length > 0 ? (
+            {rosterError !== null && agents.length === 0 ? (
+              <LoadErrorState
+                title={strings.experts.errorTitle}
+                error={rosterError}
+                onRetry={retryRoster}
+                retryTestID="expert-sheet-error"
+              />
+            ) : !rosterLoaded && agents.length === 0 ? (
+              <SkeletonList rows={4} />
+            ) : agents.length > 0 ? (
               grouped.map(group => (
                 <ListGroup key={group.key} header={showGroupHeaders ? group.label : undefined}>
                   {group.agents.map((agent, index) => (
@@ -533,6 +558,10 @@ export default function ChatHomeScreen() {
                 {strings.chatHome.noExperts}
               </Text>
             )}
+
+            {rosterError !== null && agents.length > 0 ? (
+              <RefreshNotice onRetry={retryRoster} testID="expert-sheet-refresh-failed" />
+            ) : null}
           </View>
         </BottomSheet>
       </SafeAreaView>

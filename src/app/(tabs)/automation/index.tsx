@@ -9,11 +9,13 @@ import { useTabBarFootprint } from '@/platform/tab-bar';
 import { ActionSheet } from '@/platform/action-sheet';
 import { AgentAvatar } from '@/components/AgentAvatar';
 import { ListGroup, ListRow } from '@/components/List';
-import { EmptyState, SkeletonList } from '@/components/ListStates';
+import { EmptyState, LoadErrorState, RefreshNotice, SkeletonList } from '@/components/ListStates';
 import { PressableHighlight } from '@/components/PressableHighlight';
 import { AgentsApi } from '@/core/api/agents';
 import { CronApi } from '@/core/api/knowledge';
+import { classifyLoadError, type LoadErrorKind } from '@/core/api/load-error';
 import type { AgentSummary, CronJob } from '@/core/api/types';
+import { createRequestSequence } from '@/core/request-sequence';
 import { useAuth } from '@/features/auth';
 import { useAppShell } from '@/features/app-shell';
 import { putChatHandoff } from '@/features/chat-handoff';
@@ -48,7 +50,13 @@ export default function AutomationScreen() {
   const tabBarFootprint = useTabBarFootprint();
   const [roster, setRoster] = useState<AgentCrons[]>([]);
   const [refreshing, setRefreshing] = useState(false);
+  // True once a load has succeeded; until then an empty roster means
+  // "not loaded yet" (or failed), never "no routines".
   const [loaded, setLoaded] = useState(false);
+  const [loadError, setLoadError] = useState<LoadErrorKind | null>(null);
+  // Focus, pull-to-refresh and a failed delete all reload; only the newest
+  // reply may replace the roster.
+  const [requests] = useState(createRequestSequence);
   const [builderOpen, setBuilderOpen] = useState(false);
   const [jobActions, setJobActions] = useState<{ agent: AgentSummary; job: CronJob } | null>(null);
   // Last run-now outcome, sticky until fresh data supersedes it — a timed
@@ -66,6 +74,7 @@ export default function AutomationScreen() {
     if (!ready || !user) {
       return Promise.resolve();
     }
+    const ticket = requests.begin();
     return (async () => {
       try {
         const agentsApi = new AgentsApi(httpClient);
@@ -73,8 +82,11 @@ export default function AutomationScreen() {
         const agents = await agentsApi.list();
         const withJobs = await Promise.all(
           agents.map(async agent => {
+            // A failed job list fails the load: treating it as "no jobs"
+            // would hide that expert's routines and offer suggestions in
+            // their place. Suggestions are decoration and may fail alone.
             const [jobs, welcome] = await Promise.all([
-              cronApi.list(agent.agent_id).catch(() => [] as CronJob[]),
+              cronApi.list(agent.agent_id),
               agentsApi.welcome(agent.agent_id).catch(() => null),
             ]);
             return {
@@ -84,16 +96,27 @@ export default function AutomationScreen() {
             };
           }),
         );
+        if (!ticket.isLatest()) {
+          return;
+        }
         // Fresh server data supersedes any sticky run-now status.
         setRunNowFlash(null);
         setRoster(withJobs);
-      } catch {
-        // Keep the previous list on refresh failures.
-      } finally {
         setLoaded(true);
+        setLoadError(null);
+      } catch (error) {
+        // Keep the previous list on refresh failures; the notice says so.
+        if (ticket.isLatest()) {
+          setLoadError(classifyLoadError(error));
+        }
       }
     })();
-  }, [ready, user, httpClient, locale]);
+  }, [ready, user, httpClient, locale, requests]);
+
+  const retry = () => {
+    setLoadError(null);
+    void load();
+  };
 
   // Focus, not just mount: a routine created conversationally in the chat
   // tab must be visible when the user comes back here.
@@ -221,7 +244,24 @@ export default function AutomationScreen() {
             />
           }
         >
-          {!loaded ? <SkeletonList rows={3} /> : null}
+          {!loaded && loadError === null ? <SkeletonList rows={3} /> : null}
+          {!loaded && loadError !== null ? (
+            <LoadErrorState
+              title={strings.automation.errorTitle}
+              error={loadError}
+              onRetry={retry}
+              retryTestID="automation-retry"
+            />
+          ) : null}
+          {loaded && loadError !== null ? (
+            <RefreshNotice
+              onRetry={() => {
+                setRefreshing(true);
+                void load().finally(() => setRefreshing(false));
+              }}
+              testID="automation-refresh-failed"
+            />
+          ) : null}
           {sections.map(({ agent, jobs }) => (
             <View key={agent.agent_id} style={styles.section}>
               <View style={styles.sectionHead}>
@@ -315,17 +355,6 @@ export default function AutomationScreen() {
               title={strings.automation.emptyTitle}
               hint={strings.automation.emptyHint}
               inline={suggestedRows.length > 0}
-              action={
-                roster.length === 0
-                  ? {
-                      label: strings.automation.retry,
-                      onPress: () => {
-                        void load();
-                      },
-                      testID: 'automation-retry',
-                    }
-                  : undefined
-              }
             />
           ) : null}
           {loaded && suggestedRows.length > 0 ? (

@@ -6,6 +6,7 @@ import type { DrawerRoute, DrawerTaskGroup, DrawerThread } from '@/components/Ap
 import type { ThreadSummary } from '@/core/api/types';
 import { OctopApiError } from '@/core/api/errors';
 import { ThreadsApi } from '@/core/api/threads';
+import { createRequestSequence, type RequestTicket } from '@/core/request-sequence';
 import { fetchAgents, useAuth } from '@/features/auth';
 import {
   AppShellContext,
@@ -29,6 +30,11 @@ function mapThread(
   };
 }
 
+/** Request key for the whole drawer tree (experts + every thread list). */
+const TREE_REQUEST = 'tree';
+/** Request key for one expert's thread list. */
+const threadsRequest = (agentId: string) => `threads:${agentId}`;
+
 function sortThreads(items: DrawerThread[]): DrawerThread[] {
   return [...items].sort((a, b) => {
     if (a.pinned !== b.pinned) {
@@ -50,6 +56,16 @@ export function AppShellProvider({ children }: { children: ReactNode }) {
   // Mirror of `groups` for callbacks that must know whether an agent already
   // has a row without reading stale state.
   const groupsRef = useRef<DrawerTaskGroup[]>([]);
+  // Push frames, focus and drawer opens all reload, and replies can land in
+  // any order: a reply for the tree, or for one expert's threads, may write
+  // the drawer unless a newer one has already been written.
+  const [requests] = useState(createRequestSequence);
+  // A per-expert reply is superseded by a newer reply for the same expert
+  // and by a whole-tree load that started after it, once either was written.
+  const isCurrentThreadsReply = useCallback(
+    (ticket: RequestTicket) => ticket.isCurrent() && !requests.appliedSince(TREE_REQUEST, ticket),
+    [requests],
+  );
 
   useEffect(() => {
     activeUserIdRef.current = user?.id ?? null;
@@ -67,6 +83,7 @@ export function AppShellProvider({ children }: { children: ReactNode }) {
       return;
     }
     const forUserId = user.id;
+    const ticket = requests.begin(TREE_REQUEST);
     void (async () => {
       try {
         const agents = await fetchAgents(httpClient, user);
@@ -74,22 +91,29 @@ export function AppShellProvider({ children }: { children: ReactNode }) {
         const populated = await Promise.all(
           agents.map(async a => ({
             agent: a,
-            threads: await threadsApi.list(a.agent_id).catch(() => []),
+            // null = this expert's list failed, which is not "no threads".
+            threads: await threadsApi.list(a.agent_id).catch(() => null),
           })),
         );
-        setGroups(prev => {
-          // Ignore results that finished after logout / account switch.
-          if (activeUserIdRef.current !== forUserId) {
-            return prev;
-          }
-          return populated
-            .filter(({ threads }) => threads.length > 0)
-            .map(({ agent, threads }) => {
+        // Ignore results that finished after logout / account switch, or
+        // after a newer tree load was written.
+        if (activeUserIdRef.current !== forUserId || !ticket.isCurrent()) {
+          return;
+        }
+        ticket.markApplied();
+        setGroups(prev =>
+          populated
+            .map(({ agent, threads }): DrawerTaskGroup => {
               const existing = prev.find(g => g.agentId === agent.agent_id);
+              // Keep what is on screen when this expert's list failed, or
+              // when a newer per-expert refresh already wrote the answer.
+              const keep =
+                existing !== undefined &&
+                (threads === null || requests.appliedSince(threadsRequest(agent.agent_id), ticket));
               return {
                 name: agent.name,
                 agentId: agent.agent_id,
-                items: sortThreads(threads.map(mapThread)),
+                items: keep ? existing.items : sortThreads((threads ?? []).map(mapThread)),
                 // Groups start open: the drawer is a task switcher, and a
                 // collapsed row only hides the conversation being looked for.
                 expanded: existing?.expanded ?? true,
@@ -98,19 +122,22 @@ export function AppShellProvider({ children }: { children: ReactNode }) {
                 iconUrl: agent.icon_url,
                 color: agent.color,
               };
-            });
-        });
+            })
+            .filter(group => group.items.length > 0),
+        );
       } catch {
         // Drawer keeps the previous tree on refresh failures.
       }
     })();
-  }, [ready, user, httpClient]);
+  }, [ready, user, httpClient, requests]);
 
   useEffect(() => {
     if (user) {
       reload();
       return;
     }
+    // Nothing still in flight may write the next account's drawer.
+    requests.reset();
     // Clear account-scoped drawer state after logout without sync setState
     // in the effect body (react-hooks/set-state-in-effect).
     let cancelled = false;
@@ -127,7 +154,7 @@ export function AppShellProvider({ children }: { children: ReactNode }) {
     return () => {
       cancelled = true;
     };
-  }, [user, reload]);
+  }, [user, reload, requests]);
 
   /**
    * Refresh one agent's thread list. Called when a conversation is created or
@@ -140,10 +167,11 @@ export function AppShellProvider({ children }: { children: ReactNode }) {
         return;
       }
       const forUserId = user.id;
+      const ticket = requests.begin(threadsRequest(agentId));
       void (async () => {
         try {
           const threads = await new ThreadsApi(httpClient).list(agentId).catch(() => null);
-          if (!threads || activeUserIdRef.current !== forUserId) {
+          if (!threads || activeUserIdRef.current !== forUserId || !isCurrentThreadsReply(ticket)) {
             return;
           }
           const known = groupsRef.current.some(g => g.agentId === agentId);
@@ -166,10 +194,11 @@ export function AppShellProvider({ children }: { children: ReactNode }) {
               color: agent.color,
             };
           }
+          if (activeUserIdRef.current !== forUserId || !isCurrentThreadsReply(ticket)) {
+            return;
+          }
+          ticket.markApplied();
           setGroups(prev => {
-            if (activeUserIdRef.current !== forUserId) {
-              return prev;
-            }
             const existing = prev.find(g => g.agentId === agentId);
             if (existing) {
               return prev.map(g =>
@@ -200,7 +229,7 @@ export function AppShellProvider({ children }: { children: ReactNode }) {
         }
       })();
     },
-    [ready, user, httpClient],
+    [ready, user, httpClient, requests, isCurrentThreadsReply],
   );
 
   const loadGroupThreads = useCallback(
@@ -210,9 +239,14 @@ export function AppShellProvider({ children }: { children: ReactNode }) {
       }
       // Threads normally arrive pre-loaded with the tree; this is the
       // fallback refresh path for a group that missed the batch.
+      const ticket = requests.begin(threadsRequest(group.agentId));
       void new ThreadsApi(httpClient)
         .list(group.agentId)
         .then(threads => {
+          if (!isCurrentThreadsReply(ticket)) {
+            return;
+          }
+          ticket.markApplied();
           setGroups(prev =>
             prev.map(g =>
               g.agentId === group.agentId
@@ -229,7 +263,7 @@ export function AppShellProvider({ children }: { children: ReactNode }) {
           // Leave unloaded; the next expand retries.
         });
     },
-    [httpClient],
+    [httpClient, requests, isCurrentThreadsReply],
   );
 
   const openThread = useCallback(

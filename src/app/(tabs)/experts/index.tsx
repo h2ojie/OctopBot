@@ -8,9 +8,11 @@ import { ScreenHeader, TOP_EDGES } from '@/platform/screen-header';
 import { useTabBarFootprint } from '@/platform/tab-bar';
 import { AgentAvatar } from '@/components/AgentAvatar';
 import { ListGroup, ListRow } from '@/components/List';
-import { EmptyState, SkeletonList } from '@/components/ListStates';
+import { EmptyState, LoadErrorState, RefreshNotice, SkeletonList } from '@/components/ListStates';
 import { SearchField } from '@/components/SearchField';
 import type { AgentSummary } from '@/core/api/types';
+import { classifyLoadError, type LoadErrorKind } from '@/core/api/load-error';
+import { createRequestSequence } from '@/core/request-sequence';
 import { fetchAgents, useAuth } from '@/features/auth';
 import { useAppShell } from '@/features/app-shell';
 import { requestChatHomeAgent } from '@/features/chat-entry';
@@ -36,17 +38,34 @@ export default function ExpertsScreen() {
   const [agents, setAgents] = useState<AgentSummary[]>([]);
   const [refreshing, setRefreshing] = useState(false);
   const [loaded, setLoaded] = useState(false);
+  const [loadError, setLoadError] = useState<LoadErrorKind | null>(null);
   const [query, setQuery] = useState('');
+  const [requests] = useState(createRequestSequence);
 
   const load = useCallback(() => {
     if (!ready || !user) {
       return;
     }
+    const ticket = requests.begin();
     void fetchAgents(httpClient, user)
-      .then(setAgents)
-      .catch(() => undefined)
-      .finally(() => setLoaded(true));
-  }, [ready, user, httpClient]);
+      .then(next => {
+        if (ticket.isLatest()) {
+          setAgents(next);
+          setLoadError(null);
+        }
+      })
+      .catch((error: unknown) => {
+        if (ticket.isLatest()) {
+          setLoadError(classifyLoadError(error));
+        }
+      })
+      .finally(() => {
+        if (ticket.isLatest()) {
+          setLoaded(true);
+          setRefreshing(false);
+        }
+      });
+  }, [ready, user, httpClient, requests]);
 
   useEffect(() => {
     load();
@@ -54,10 +73,13 @@ export default function ExpertsScreen() {
 
   const refresh = () => {
     setRefreshing(true);
-    void fetchAgents(httpClient, user)
-      .then(setAgents)
-      .catch(() => undefined)
-      .finally(() => setRefreshing(false));
+    load();
+  };
+
+  const retry = () => {
+    setLoadError(null);
+    setLoaded(false);
+    load();
   };
 
   const filtered = useMemo(() => filterAgents(agents, query), [agents, query]);
@@ -101,7 +123,18 @@ export default function ExpertsScreen() {
             />
           }
         >
-          {!loaded ? <SkeletonList /> : null}
+          {!loaded && loadError === null ? <SkeletonList /> : null}
+          {!loaded && loadError !== null ? (
+            <LoadErrorState
+              title={strings.experts.errorTitle}
+              error={loadError}
+              onRetry={retry}
+              retryTestID="experts-retry"
+            />
+          ) : null}
+          {loaded && loadError !== null ? (
+            <RefreshNotice onRetry={refresh} testID="experts-refresh-failed" />
+          ) : null}
           {grouped.map(group => (
             <ListGroup key={group.key} header={showGroupHeaders ? group.label : undefined}>
               {group.agents.map((agent, index) => {
@@ -147,12 +180,11 @@ export default function ExpertsScreen() {
               inline
             />
           ) : null}
-          {loaded && agents.length === 0 ? (
+          {loaded && loadError === null && agents.length === 0 ? (
             <EmptyState
               icon={<Users size={26} color={tokens.textTertiary} />}
               title={strings.experts.emptyTitle}
               hint={strings.experts.emptyHint}
-              action={{ label: strings.experts.retry, onPress: load, testID: 'experts-retry' }}
             />
           ) : null}
         </ScrollView>

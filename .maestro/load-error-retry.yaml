@@ -1,0 +1,42 @@
+# Failed first load vs. empty list: with the network off, the Experts tab
+# says it could not load (with a retry) instead of "No experts yet"; once
+# the network is back, the retry brings the roster in.
+# Android only (setAirplaneMode). Requires a logged-in session and at least
+# one expert on the server. The Experts tab must not have been opened in
+# this app run, so the flow starts from a cold launch.
+appId: com.tencent.octopbot
+---
+- stopApp
+- launchApp
+- runFlow:
+    file: subflows/home-resume.yaml
+- setAirplaneMode: enabled
+- tapOn:
+    id: 'tab-experts'
+- extendedWaitUntil:
+    visible:
+      id: 'experts-retry'
+    timeout: 30000
+- assertNotVisible:
+    id: 'expert-.*'
+- setAirplaneMode: disabled
+# The radio takes a moment to come back; a retry before then fails again
+# and shows the same error state, so keep retrying for a while.
+- repeat:
+    while:
+      notVisible:
+        id: 'expert-.*'
+    times: 6
+    commands:
+      - tapOn:
+          id: 'experts-retry'
+          optional: true
+      - extendedWaitUntil:
+          visible:
+            id: 'expert-.*'
+          timeout: 5000
+          optional: true
+- assertVisible:
+    id: 'expert-.*'
+- assertNotVisible:
+    id: 'experts-retry'

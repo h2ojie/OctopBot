@@ -1,8 +1,10 @@
 import { StyleSheet, Text, View } from 'react-native';
 import Animated, { useReducedMotion } from 'react-native-reanimated';
+import { CloudOff } from 'lucide-react-native';
 import type { ReactNode } from 'react';
 
 import { PressableScale } from '@/components/PressableScale';
+import type { LoadErrorKind } from '@/core/api/load-error';
 import { useI18n } from '@/i18n/I18nProvider';
 import { continuousCorners, layout, radius, typeScale, useTokens } from '@/theme';
 
@@ -43,6 +45,68 @@ export function EmptyState({
           <Text style={[styles.emptyActionLabel, { color: t.textPrimary }]}>{action.label}</Text>
         </PressableScale>
       ) : null}
+    </View>
+  );
+}
+
+/**
+ * A first load that failed: says what could not load, why in one short
+ * line, and offers a retry — never the "nothing here" empty state, which
+ * would tell the reader their data is gone.
+ */
+export function LoadErrorState({
+  title,
+  error,
+  onRetry,
+  retryTestID,
+  inline = false,
+}: {
+  title: string;
+  error: LoadErrorKind;
+  onRetry: () => void;
+  retryTestID?: string;
+  inline?: boolean;
+}) {
+  const t = useTokens();
+  const { t: strings } = useI18n();
+  return (
+    <EmptyState
+      icon={<CloudOff size={26} color={t.textTertiary} />}
+      title={title}
+      hint={strings.loadError.reasons[error]}
+      action={{ label: strings.loadError.retry, onPress: onRetry, testID: retryTestID }}
+      inline={inline}
+    />
+  );
+}
+
+/**
+ * A refresh that failed while data is already on screen: the data stays,
+ * and this one-line notice above it says it may be out of date.
+ */
+export function RefreshNotice({ onRetry, testID }: { onRetry: () => void; testID?: string }) {
+  const t = useTokens();
+  const { t: strings } = useI18n();
+  return (
+    <View
+      testID={testID}
+      style={[styles.notice, { backgroundColor: t.overlaySubtle }]}
+      accessibilityLiveRegion="polite"
+    >
+      <CloudOff size={16} color={t.textSecondary} />
+      <Text style={[styles.noticeText, { color: t.textSecondary }]}>
+        {strings.loadError.refreshFailed}
+      </Text>
+      <PressableScale
+        accessibilityRole="button"
+        testID={testID ? `${testID}-retry` : undefined}
+        onPress={onRetry}
+        style={styles.noticeAction}
+      >
+        <Text style={[styles.noticeActionLabel, { color: t.accent }]}>
+          {strings.loadError.retry}
+        </Text>
+      </PressableScale>
     </View>
   );
 }
@@ -130,6 +194,31 @@ const styles = StyleSheet.create({
     ...continuousCorners,
   },
   emptyActionLabel: {
+    ...typeScale.subheadline,
+    fontWeight: '600',
+  },
+  notice: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    minHeight: layout.hitTarget,
+    paddingLeft: 14,
+    borderRadius: radius.card,
+    ...continuousCorners,
+  },
+  noticeText: {
+    ...typeScale.footnote,
+    flex: 1,
+    paddingVertical: 8,
+  },
+  noticeAction: {
+    minHeight: layout.hitTarget,
+    minWidth: layout.hitTarget,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: 14,
+  },
+  noticeActionLabel: {
     ...typeScale.subheadline,
     fontWeight: '600',
   },

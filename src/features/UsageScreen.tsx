@@ -9,10 +9,10 @@ import { AgentAvatar } from '@/components/AgentAvatar';
 import { AnimatedCount } from '@/components/AnimatedCount';
 import { ScreenHeader, TOP_EDGES } from '@/platform/screen-header';
 import { BarChart } from '@/components/BarChart';
-import { EmptyState, SkeletonList } from '@/components/ListStates';
+import { EmptyState, LoadErrorState, RefreshNotice, SkeletonList } from '@/components/ListStates';
 import { SegmentedControl } from '@/components/SegmentedControl';
 import { SettingsSection } from '@/components/Settings';
-import { OctopApiError } from '@/core/api/errors';
+import { classifyLoadError, type LoadErrorKind } from '@/core/api/load-error';
 import type { AgentSummary, UsageBucket, UsageSummary } from '@/core/api/types';
 import { UsageApi } from '@/core/api/usage';
 import { fetchAgents, useAuth } from '@/features/auth';
@@ -61,13 +61,6 @@ interface UsageData {
   agents: AgentSummary[];
 }
 
-type LoadError = 'unsupported' | 'failed';
-
-function classifyError(error: unknown): LoadError {
-  // A server that predates the usage ledger has no such route.
-  return error instanceof OctopApiError && error.status === 404 ? 'unsupported' : 'failed';
-}
-
 /**
  * Token 统计 — the signed-in user's own token consumption: a headline total,
  * a daily trend, and where it went (by expert, by model). Opened from the
@@ -86,7 +79,7 @@ export function UsageScreen() {
 
   const [windowId, setWindowId] = useState<WindowId>('last_7d');
   const [data, setData] = useState<UsageData | null>(null);
-  const [error, setError] = useState<LoadError | null>(null);
+  const [error, setError] = useState<LoadErrorKind | null>(null);
   const [pending, setPending] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [selectedDay, setSelectedDay] = useState<number | null>(null);
@@ -125,7 +118,7 @@ export function UsageScreen() {
           if (seq !== requestSeq.current) {
             return;
           }
-          setError(classifyError(cause));
+          setError(classifyLoadError(cause));
         } finally {
           if (seq === requestSeq.current) {
             setPending(false);
@@ -192,16 +185,30 @@ export function UsageScreen() {
             accessibilityLabel={strings.usage.range}
           />
 
-          {showError ? (
+          {/* A refresh of the window on screen failed: keep its numbers. */}
+          {error !== null && data !== null && !stale ? (
+            <RefreshNotice
+              onRetry={() => {
+                setRefreshing(true);
+                void load(windowId);
+              }}
+              testID="usage-refresh-failed"
+            />
+          ) : null}
+          {showError && error === 'notFound' ? (
+            // A server that predates the usage ledger has no such route.
             <EmptyState
               icon={<CloudOff size={26} color={tokens.textTertiary} />}
-              title={
-                error === 'unsupported' ? strings.usage.unsupportedTitle : strings.usage.errorTitle
-              }
-              hint={
-                error === 'unsupported' ? strings.usage.unsupportedHint : strings.usage.errorHint
-              }
-              action={{ label: strings.usage.retry, onPress: retry, testID: 'usage-retry' }}
+              title={strings.usage.unsupportedTitle}
+              hint={strings.usage.unsupportedHint}
+              action={{ label: strings.loadError.retry, onPress: retry, testID: 'usage-retry' }}
+            />
+          ) : showError ? (
+            <LoadErrorState
+              title={strings.usage.errorTitle}
+              error={error}
+              onRetry={retry}
+              retryTestID="usage-retry"
             />
           ) : data === null ? (
             <SkeletonList rows={3} />

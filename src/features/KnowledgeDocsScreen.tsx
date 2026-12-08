@@ -2,13 +2,14 @@ import { useCallback, useRef, useState, type ReactNode } from 'react';
 import { RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useLocalSearchParams, useNavigation, useRouter } from 'expo-router';
-import { ChevronRight, CloudOff, FileText, Folder } from 'lucide-react-native';
+import { ChevronRight, FileText, Folder } from 'lucide-react-native';
 
 import { ScreenHeader, TOP_EDGES } from '@/platform/screen-header';
-import { EmptyState, SkeletonList } from '@/components/ListStates';
+import { EmptyState, LoadErrorState, RefreshNotice, SkeletonList } from '@/components/ListStates';
 import { PressableHighlight } from '@/components/PressableHighlight';
 import type { KnowledgeDocument } from '@/core/api/types';
 import { KnowledgeApi } from '@/core/api/knowledge';
+import { classifyLoadError, type LoadErrorKind } from '@/core/api/load-error';
 import { useAuth } from '@/features/auth';
 import {
   useGatedLoad,
@@ -28,8 +29,10 @@ import { firstRouteParam } from '@/utils/route-params';
 
 interface DocsPage {
   key: string;
-  docs: KnowledgeDocument[];
-  failed: boolean;
+  /** null until a load for this key has succeeded. */
+  docs: KnowledgeDocument[] | null;
+  /** The latest load failed; docs (if any) are from an earlier one. */
+  error: LoadErrorKind | null;
 }
 
 /** Documents under a knowledge base (or folder prefix). */
@@ -60,7 +63,7 @@ export function KnowledgeDocsScreen() {
     return (async () => {
       if (!kbId) {
         if (seq === requestSeq.current) {
-          setPage({ key, docs: [], failed: true });
+          setPage({ key, docs: null, error: 'notFound' });
           setPending(false);
           setRefreshing(false);
         }
@@ -71,17 +74,17 @@ export function KnowledgeDocsScreen() {
         if (seq !== requestSeq.current) {
           return;
         }
-        setPage({ key, docs: next, failed: false });
-      } catch {
+        setPage({ key, docs: next, error: null });
+      } catch (error) {
         if (seq !== requestSeq.current) {
           return;
         }
-        setPage(prev => {
-          if (prev?.key === key && prev.docs.length > 0) {
-            return { ...prev, failed: true };
-          }
-          return { key, docs: [], failed: true };
-        });
+        const kind = classifyLoadError(error);
+        setPage(prev =>
+          prev?.key === key && prev.docs !== null
+            ? { ...prev, error: kind }
+            : { key, docs: null, error: kind },
+        );
       } finally {
         if (seq === requestSeq.current) {
           setPending(false);
@@ -137,15 +140,16 @@ export function KnowledgeDocsScreen() {
     : strings.knowledge.title;
 
   let body: ReactNode;
-  if (current === null) {
+  // A retry after a failed first load goes back to the skeleton.
+  if (current === null || (current.docs === null && pending)) {
     body = <SkeletonList rows={5} />;
-  } else if (current.failed && current.docs.length === 0) {
+  } else if (current.docs === null) {
     body = (
-      <EmptyState
-        icon={<CloudOff size={26} color={tokens.textTertiary} />}
-        title={strings.knowledge.errorTitle}
-        hint={strings.knowledge.errorHint}
-        action={{ label: strings.chat.crashRetry, onPress: retry, testID: 'knowledge-docs-retry' }}
+      <LoadErrorState
+        title={strings.knowledge.docsErrorTitle}
+        error={current.error ?? 'other'}
+        onRetry={retry}
+        retryTestID="knowledge-docs-retry"
       />
     );
   } else if (current.docs.length === 0) {
@@ -165,7 +169,7 @@ export function KnowledgeDocsScreen() {
           pending ? styles.dimmed : null,
         ]}
       >
-        {current.docs.map((doc, index) => {
+        {current.docs.map((doc, index, docs) => {
           const label = knowledgeDocumentLabel(doc);
           const folder = isKnowledgeFolder(doc);
           const docId = knowledgeDocumentId(doc) || label;
@@ -179,7 +183,7 @@ export function KnowledgeDocsScreen() {
               highlightRadius={radius.field}
               style={[
                 styles.row,
-                index < current.docs.length - 1
+                index < docs.length - 1
                   ? {
                       borderBottomWidth: StyleSheet.hairlineWidth,
                       borderBottomColor: tokens.separator,
@@ -220,6 +224,11 @@ export function KnowledgeDocsScreen() {
             />
           }
         >
+          {current !== null && current.docs !== null && current.error !== null ? (
+            <View style={styles.notice}>
+              <RefreshNotice onRetry={onRefresh} testID="knowledge-docs-refresh-failed" />
+            </View>
+          ) : null}
           {body}
         </ScrollView>
       </SafeAreaView>
@@ -241,6 +250,7 @@ const styles = StyleSheet.create({
     overflow: 'hidden',
   },
   dimmed: { opacity: 0.55 },
+  notice: { marginBottom: 12 },
   row: {
     minHeight: layout.hitTarget,
     paddingHorizontal: 16,
