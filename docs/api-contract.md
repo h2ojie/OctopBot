@@ -86,7 +86,9 @@ Server → client (broadcast frames carry `thread_id`):
 - `error {message, error_code?}`, `thread_title {title}`, `attachment {kind, url?, preview_url?, path?, mime_type?, filename?, data?}` (see Files the assistant sends).
 - Steering: `steer.ack/queued/drained/discarded/removed/queue_snapshot` (mid-turn steering, 1.0.2b8+).
 
-**Busy-thread rules**: `delivery:"auto"` while busy → steer (requires `client_pending_id` + `expected_turn_id`, else `steer.rejected`); `follow_up` while busy → rejected; new steers rejected while an HITL card is pending.
+**Busy-thread rules**: `delivery:"auto"` while busy steers into the running turn (`client_pending_id` required; `expected_turn_id` when the client knows the live turn, otherwise the server binds it; a wrong `expected_turn_id` → `steer.rejected`). `follow_up` while busy is rejected. New steers are rejected while an HITL card is pending. The server counts a turn as busy until `turn.ended` — `done` arrives before the turn is released. Withdraw a steer the model has not consumed with `steer_remove`.
+
+The app follows the web console. Send while a reply or an approval is open parks the draft on the device. Parked drafts go out as ordinary new turns, one at a time, only after `turn.ended` (or an inactive `turn_status`) and an open socket. Each parked draft can instead be steered into the running turn, edited back into the composer, or discarded. A committed steer can be withdrawn until it is drained. Retry and Regenerate use the same queue. After a failed send the queue waits for the socket to reopen. When a stop times out, the app releases the reply locally but the queue keeps waiting and re-sends `subscribe` for `turn_status`. The queue belongs to the open thread and is not persisted.
 
 ### Files the assistant sends
 

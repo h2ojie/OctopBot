@@ -1,0 +1,56 @@
+# Typing while a reply streams: the draft parks above the composer, stop stays
+# reachable, a parked draft can be cancelled, and the rest is sent after the
+# reply ends. Android baseline (com.tencent.octopbot). Seed a session first
+# when needed: octopbot://dev-session?url=…&token=…
+appId: com.tencent.octopbot
+---
+- launchApp
+- extendedWaitUntil:
+    visible:
+      id: 'composer-input'
+    timeout: 180000
+- tapOn:
+    id: 'composer-input'
+- inputText: 'Count from 1 to 200, one number per line.'
+- tapOn:
+    id: 'composer-send'
+# The reply is running: an empty field shows stop in the trailing slot.
+- extendedWaitUntil:
+    visible:
+      id: 'composer-stop'
+    timeout: 60000
+- tapOn:
+    id: 'composer-input'
+- inputText: 'queued alpha'
+# Typed text gets send; stop sits beside it. Steer is on the parked row.
+- assertVisible:
+    id: 'composer-send'
+- assertVisible:
+    id: 'composer-stop'
+- tapOn:
+    id: 'composer-send'
+- assertVisible:
+    id: 'chat-queued-.*'
+- assertVisible:
+    id: 'chat-queued-0-steer'
+- tapOn:
+    id: 'composer-input'
+- inputText: 'queued bravo'
+- tapOn:
+    id: 'composer-send'
+# Cancel the first parked draft (alpha); bravo stays queued.
+- tapOn:
+    id: 'chat-queued-.*-cancel'
+- assertNotVisible: 'queued alpha'
+- assertVisible: 'queued bravo'
+# When the first reply ends, bravo is sent as its own turn and the queue empties.
+- extendedWaitUntil:
+    notVisible:
+      id: 'chat-queued-.*'
+    timeout: 180000
+- extendedWaitUntil:
+    visible:
+      id: 'composer-voice'
+    timeout: 120000
+- assertVisible: 'queued bravo'
+- assertNotVisible: 'queued alpha'

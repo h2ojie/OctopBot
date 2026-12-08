@@ -34,6 +34,7 @@ import Markdown, { MarkdownIt } from 'react-native-markdown-display';
 import { ScreenHeader, TOP_EDGES } from '@/platform/screen-header';
 import { useTabBarFootprint } from '@/platform/tab-bar';
 import { ChatInput } from '@/components/ChatInput';
+import { QueuedDrafts } from '@/components/QueuedDrafts';
 import {
   AssistantFiles,
   FileCard,
@@ -53,6 +54,19 @@ import { ChatApi, type HitlDecision } from '@/core/api/chat';
 import { processCountsFromHistory, ThreadsApi } from '@/core/api/threads';
 import type { ServerFrame, TurnAttachment } from '@/core/api/types';
 import { ChatSocket, type ChatConnectionStatus } from '@/core/chat/chat-socket';
+import {
+  initialMessageQueueState,
+  MESSAGE_QUEUE_LIMIT,
+  nextQueuedMessage,
+  reduceMessageQueue,
+  shouldQueue,
+} from '@/core/chat/message-queue';
+import {
+  initialSteerSession,
+  reduceSteer,
+  steerCanWithdraw,
+  type SteerNotice,
+} from '@/core/chat/steer';
 import { emptyProcessCounts } from '@/core/chat/process-counts';
 import {
   chatFileFromFrame,
@@ -202,6 +216,24 @@ export default function ThreadScreen() {
   }, [handoff]);
 
   const [chat, dispatch] = useReducer(reduceChatTurn, undefined, initialChatTurnState);
+  // Drafts typed while a reply runs. They live and die with this screen.
+  const [queue, dispatchQueue] = useReducer(
+    reduceMessageQueue,
+    undefined,
+    initialMessageQueueState,
+  );
+  const queueRef = useRef(queue);
+  const flushingIdRef = useRef<string | null>(null);
+  const [steer, setSteer] = useState(initialSteerSession);
+  const steerRef = useRef(steer);
+  useEffect(() => {
+    queueRef.current = queue;
+    steerRef.current = steer;
+  }, [queue, steer]);
+  const [restore, setRestore] = useState<{ token: number; text: string } | null>(null);
+  const restoreSeqRef = useRef(0);
+  // Filled in an effect once the steer handlers exist. Frames arrive after paint.
+  const outboundRef = useRef<(frame: ServerFrame) => void>(() => undefined);
   // Files are fetched with the session token; the scope keeps each account's
   // cached copies apart on a shared device.
   const fileAccess = useMemo<FileAccess | null>(
@@ -565,6 +597,9 @@ export default function ThreadScreen() {
           sendFailed: stringsRef.current.chat.sendFailed,
         },
       });
+      if (!foreign) {
+        outboundRef.current(frame);
+      }
     },
     [flushTokens, notifyReply, agentId],
   );
@@ -593,6 +628,7 @@ export default function ThreadScreen() {
       onStatus: status => {
         if (!disposed) {
           setConnection(status);
+          dispatchQueue({ type: 'connection', status });
         }
       },
     });
@@ -889,6 +925,9 @@ export default function ThreadScreen() {
         retryText: text,
         retryAttachments: attachments,
       });
+      // The rest of the queue waits until the socket is back, instead of
+      // failing one draft after another into a dead link.
+      dispatchQueue({ type: 'deliveryFailed' });
     })();
   };
 
@@ -911,19 +950,229 @@ export default function ThreadScreen() {
       stopTimerRef.current = null;
       if (chatRef.current.stopRequested) {
         dispatch({ type: 'stopTimedOut', message: stringsRef.current.chat.stopTimedOut });
+        // The reply is released locally; the server may still hold the turn.
+        // Ask again so an inactive turn_status can release the queue.
+        dispatchQueue({ type: 'turnAbandoned' });
+        const openThread = threadRef.current;
+        if (openThread) {
+          socketRef.current?.subscribe(openThread);
+        }
       }
     }, STOP_TIMEOUT_MS);
   };
 
-  const sendWithAttachments = (text: string, attachments?: TurnAttachment[]) => {
+  const sendRef = useRef(send);
+  useEffect(() => {
+    sendRef.current = send;
+  });
+
+  const submitComposer = (
+    text: string,
+    attachments?: TurnAttachment[],
+    clearChips = true,
+  ): boolean => {
+    if (shouldQueue(queueRef.current, chatRef.current.busy)) {
+      if (queueRef.current.items.length >= MESSAGE_QUEUE_LIMIT) {
+        haptics.notify('error');
+        Alert.alert(stringsRef.current.chat.queueFull);
+        return false;
+      }
+      dispatchQueue({ type: 'enqueue', text, attachments });
+      if (clearChips) {
+        attachmentFlow.clear();
+      }
+      return true;
+    }
     send(text, attachments);
-    // Chips were uploaded for this turn; the composer starts fresh.
-    attachmentFlow.clear();
+    if (clearChips) {
+      attachmentFlow.clear();
+    }
+    return true;
   };
 
   const retrySend = (text: string, attachments?: TurnAttachment[]) => {
+    if (
+      shouldQueue(queueRef.current, chatRef.current.busy) &&
+      queueRef.current.items.length >= MESSAGE_QUEUE_LIMIT
+    ) {
+      haptics.notify('error');
+      Alert.alert(stringsRef.current.chat.queueFull);
+      return;
+    }
     dispatch({ type: 'clearRetry', retryText: text });
-    send(text, attachments);
+    submitComposer(text, attachments, false);
+  };
+
+  // One parked draft per idle edge, oldest first. `done` is not idle —
+  // nextQueuedMessage waits for turn.ended.
+  useEffect(() => {
+    const next = nextQueuedMessage(queue, chat.busy);
+    if (!next || flushingIdRef.current === next.id) {
+      if (!next) {
+        flushingIdRef.current = null;
+      }
+      return;
+    }
+    flushingIdRef.current = next.id;
+    dispatchQueue({ type: 'sent', id: next.id });
+    sendRef.current(next.text, next.attachments);
+  }, [queue, chat.busy]);
+
+  const applySteerNotice = (notice: SteerNotice) => {
+    switch (notice.kind) {
+      case 'committed':
+        return;
+      case 'release':
+        dispatch({ type: 'steerReleased' });
+        return;
+      case 'drop':
+        if (notice.clientPendingIds.length > 0) {
+          dispatch({ type: 'steerDropped', clientPendingIds: notice.clientPendingIds });
+        }
+        return;
+      case 'settled':
+        dispatch({
+          type: 'steerSettled',
+          text: notice.text,
+          messageId: notice.messageId,
+          attachments: notice.attachments,
+        });
+        return;
+      case 'restore':
+        dispatch({ type: 'steerDropped', clientPendingIds: [notice.clientPendingId] });
+        if (notice.attachments && notice.attachments.length > 0) {
+          attachmentFlow.seed(notice.attachments);
+        }
+        restoreSeqRef.current += 1;
+        setRestore({ token: restoreSeqRef.current, text: notice.text });
+        return;
+      case 'alreadyDrained':
+        Alert.alert(stringsRef.current.chat.steerAlreadyDrained);
+        return;
+    }
+  };
+
+  useEffect(() => {
+    // The socket calls this after paint. Refreshing it here keeps the latest
+    // queue and steer handlers without putting the socket in this effect.
+    outboundRef.current = (frame: ServerFrame) => {
+      dispatchQueue({ type: 'frame', frame });
+      const result = reduceSteer(steerRef.current, { type: 'frame', frame });
+      if (result.state !== steerRef.current) {
+        steerRef.current = result.state;
+        setSteer(result.state);
+      }
+      for (const notice of result.notices) {
+        applySteerNotice(notice);
+      }
+    };
+  });
+
+  const cancelQueued = (id: string) => {
+    haptics.impact('light');
+    dispatchQueue({ type: 'cancel', id });
+  };
+
+  const editQueued = (id: string) => {
+    const item = queueRef.current.items.find(entry => entry.id === id);
+    if (!item) {
+      return;
+    }
+    haptics.selection();
+    dispatchQueue({ type: 'cancel', id });
+    if (item.attachments && item.attachments.length > 0) {
+      attachmentFlow.seed(item.attachments);
+    }
+    restoreSeqRef.current += 1;
+    setRestore({ token: restoreSeqRef.current, text: item.text });
+  };
+
+  const steerQueued = (id: string) => {
+    const item = queueRef.current.items.find(entry => entry.id === id);
+    const threadId = threadRef.current;
+    const socket = socketRef.current;
+    if (!item || !threadId || !socket) {
+      return;
+    }
+    haptics.impact('light');
+    const result = reduceSteer(steerRef.current, {
+      type: 'commit',
+      text: item.text,
+      attachments: item.attachments,
+    });
+    const committed = result.notices.find(notice => notice.kind === 'committed');
+    if (!committed || committed.kind !== 'committed') {
+      return;
+    }
+    steerRef.current = result.state;
+    setSteer(result.state);
+    dispatchQueue({ type: 'sent', id: item.id });
+    dispatch({
+      type: 'steerInserted',
+      clientPendingId: committed.clientPendingId,
+      text: item.text,
+      attachments: item.attachments,
+    });
+    const turnId = result.state.activeTurnId;
+    const sent = socket.sendUserTurn({
+      text: item.text,
+      thread_id: threadId,
+      attachments: item.attachments,
+      delivery: 'auto',
+      client_pending_id: committed.clientPendingId,
+      ...(turnId ? { expected_turn_id: turnId } : {}),
+    });
+    if (sent) {
+      return;
+    }
+    // The socket was down. Put the draft back; a normal send would fail the same way.
+    dispatch({ type: 'steerDropped', clientPendingIds: [committed.clientPendingId] });
+    const rolled = reduceSteer(steerRef.current, {
+      type: 'dropPending',
+      clientPendingId: committed.clientPendingId,
+    });
+    steerRef.current = rolled.state;
+    setSteer(rolled.state);
+    dispatchQueue({ type: 'prepend', text: item.text, attachments: item.attachments });
+  };
+
+  const withdrawSteer = (clientPendingId: string) => {
+    const session = steerRef.current;
+    const pending = session.pending.find(item => item.clientPendingId === clientPendingId);
+    const threadId = threadRef.current;
+    if (!pending || !threadId) {
+      return;
+    }
+    if (!steerCanWithdraw(session, clientPendingId)) {
+      Alert.alert(stringsRef.current.chat.steerPendingAck);
+      return;
+    }
+    haptics.impact('light');
+    const marked = reduceSteer(session, {
+      type: 'withdrawing',
+      clientPendingId,
+      value: true,
+    });
+    steerRef.current = marked.state;
+    setSteer(marked.state);
+    const sent = socketRef.current?.sendFrame({
+      type: 'steer_remove',
+      thread_id: threadId,
+      turn_id: session.activeTurnId ?? '',
+      client_pending_id: pending.clientPendingId,
+      pending_id: pending.pendingId,
+    });
+    if (sent) {
+      return;
+    }
+    const unmarked = reduceSteer(steerRef.current, {
+      type: 'withdrawing',
+      clientPendingId,
+      value: false,
+    });
+    steerRef.current = unmarked.state;
+    setSteer(unmarked.state);
+    Alert.alert(stringsRef.current.chat.steerPendingAck);
   };
 
   const decideHitl = (answer: HitlAnswer) => {
@@ -1153,6 +1402,10 @@ export default function ThreadScreen() {
             agentId={agentId}
             access={fileAccess}
             onOpenImage={setViewerImage}
+            withdrawLabel={item.steerPending ? strings.chat.steerWithdraw : undefined}
+            onWithdraw={
+              item.steerPending ? () => withdrawSteer(item.id.slice('steer:'.length)) : undefined
+            }
           />
         );
       case 'error': {
@@ -1326,20 +1579,31 @@ export default function ThreadScreen() {
             ) : null}
           </View>
           <View style={styles.inputWrap}>
+            <QueuedDrafts
+              items={queue.items}
+              title={strings.chat.queued}
+              steerLabel={strings.chat.steer}
+              editLabel={strings.chat.steerEdit}
+              cancelLabel={strings.chat.queuedCancel}
+              onSteer={steerQueued}
+              onEdit={editQueued}
+              onCancel={cancelQueued}
+            />
             <ChatInput
-              onSend={sendWithAttachments}
+              onSend={submitComposer}
               onPickImages={attachmentFlow.pick}
               pendingAttachments={attachmentFlow.pending}
               onRemovePending={attachmentFlow.remove}
               onStop={stop}
               streaming={chat.streaming || chat.stopRequested}
               initialText={draftText ?? undefined}
+              restoreToken={restore?.token ?? 0}
+              restoreText={restore?.text ?? ''}
               canSend={
-                !chat.busy &&
-                (connection === 'open' ||
-                  connection === 'connecting' ||
-                  connection === 'reconnecting' ||
-                  connection === 'idle')
+                connection === 'open' ||
+                connection === 'connecting' ||
+                connection === 'reconnecting' ||
+                connection === 'idle'
               }
             />
           </View>
@@ -1385,13 +1649,18 @@ const UserTurnItem = memo(function UserTurnItem({
   agentId,
   access,
   onOpenImage,
+  withdrawLabel,
+  onWithdraw,
 }: {
   text: string;
   attachments?: TurnAttachment[];
   agentId: string;
   access: FileAccess | null;
   onOpenImage: (image: ViewerImage) => void;
+  withdrawLabel?: string;
+  onWithdraw?: () => void;
 }) {
+  const { tokens: t } = useTheme();
   const images: BubbleImage[] = [];
   const names: string[] = [];
   const files: ChatFile[] = [];
@@ -1448,6 +1717,17 @@ const UserTurnItem = memo(function UserTurnItem({
             <FileCard key={file.key} file={file} access={access} />
           ))}
         </View>
+      ) : null}
+      {onWithdraw && withdrawLabel ? (
+        <PressableScale
+          accessibilityRole="button"
+          accessibilityLabel={withdrawLabel}
+          testID="chat-steer-withdraw"
+          onPress={onWithdraw}
+          style={styles.withdraw}
+        >
+          <Text style={[styles.withdrawLabel, { color: t.accent }]}>{withdrawLabel}</Text>
+        </PressableScale>
       ) : null}
     </View>
   );
@@ -2165,6 +2445,15 @@ const styles = StyleSheet.create({
     width: '82%',
     maxWidth: 320,
     gap: 8,
+  },
+  withdraw: {
+    alignSelf: 'flex-end',
+    minHeight: layout.hitTarget,
+    justifyContent: 'center',
+    paddingHorizontal: 4,
+  },
+  withdrawLabel: {
+    ...typeScale.footnote,
   },
   // The copy glyph sits on the message's leading edge, pulled left by half its
   // padding so the icon — not the 44pt target — lines up with the prose.

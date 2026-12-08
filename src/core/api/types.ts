@@ -313,7 +313,14 @@ export type ClientFrame =
         requires_confirmation: boolean;
       }[];
     }
-  | { type: 'device_tool_result'; call_id: string; output?: unknown; error?: string };
+  | { type: 'device_tool_result'; call_id: string; output?: unknown; error?: string }
+  | {
+      type: 'steer_remove';
+      thread_id: string;
+      turn_id: string;
+      client_pending_id: string;
+      pending_id: string;
+    };
 
 /**
  * A file the assistant sent during a turn. Workspace files arrive as a
@@ -351,6 +358,8 @@ export type ServerFrame =
       message_id?: string;
       thread_id?: string;
       attachments?: TurnAttachment[];
+      /** Set when this bubble is the drained steer, not a new turn. */
+      meta?: { steer?: boolean };
     }
   | { type: 'token'; content: string; thread_id?: string }
   | { type: 'reasoning'; content: string; thread_id?: string }
@@ -402,7 +411,9 @@ export type ServerFrame =
       reason?: string;
       turn_id?: string;
       pending_id?: string;
+      client_pending_id?: string;
       queue_length?: number;
+      already_drained?: boolean;
     }
   | { type: string; [key: string]: unknown }; // forward-compat: unknown frames are ignored, never crash
 

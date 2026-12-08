@@ -57,6 +57,50 @@ describe('reduceChatTurn', () => {
     expect(state.streaming).toBe(false);
   });
 
+  it('inserts a steer without resetting the answer that is still streaming', () => {
+    let state = reduceChatTurn(initialChatTurnState(), { type: 'userSend', text: 'hello' });
+    state = reduceChatTurn(state, { type: 'flushTokens', delta: 'world' });
+    state = reduceChatTurn(state, {
+      type: 'steerInserted',
+      clientPendingId: 's-1',
+      text: 'also this',
+    });
+    expect(state.streaming).toBe(true);
+    expect(state.turns.map(turn => turn.kind)).toEqual(['user', 'assistant', 'user']);
+    expect(state.turns[2]).toMatchObject({
+      id: 'steer:s-1',
+      steerPending: true,
+      text: 'also this',
+    });
+    state = reduceChatTurn(state, { type: 'steerReleased' });
+    expect(state.turns[2]).toMatchObject({ steerPending: false, text: 'also this' });
+    state = reduceChatTurn(state, {
+      type: 'steerSettled',
+      text: 'also this',
+      messageId: 'm-9',
+    });
+    expect(state.turns.map(turn => (turn.kind === 'user' ? turn.id : turn.kind))).toEqual([
+      'u-1',
+      'assistant',
+      'm-9',
+    ]);
+  });
+
+  it('ignores a steer echo that the steer session will settle', () => {
+    let state = reduceChatTurn(initialChatTurnState(), {
+      type: 'steerInserted',
+      clientPendingId: 's-1',
+      text: 'also this',
+    });
+    state = reduceChatTurn(state, {
+      type: 'frame',
+      frame: { type: 'user', content: 'also this', message_id: 'm-9', meta: { steer: true } },
+      defaults: { hitlTitle: 'HITL', sendFailed: 'failed' },
+    });
+    expect(state.turns).toHaveLength(1);
+    expect(state.turns[0]).toMatchObject({ id: 'steer:s-1' });
+  });
+
   it('keeps busy after stopRequested until terminal frame', () => {
     let state = reduceChatTurn(initialChatTurnState(), {
       type: 'userSend',
