@@ -1,11 +1,5 @@
 import { SpaceMono_400Regular, useFonts } from '@expo-google-fonts/space-mono';
-import {
-  DarkTheme,
-  DefaultTheme,
-  Stack,
-  ThemeProvider as NavThemeProvider,
-  usePathname,
-} from 'expo-router';
+import { DarkTheme, DefaultTheme, Stack, ThemeProvider as NavThemeProvider } from 'expo-router';
 import * as SplashScreen from 'expo-splash-screen';
 import { StatusBar } from 'expo-status-bar';
 import { useEffect, useMemo } from 'react';
@@ -14,7 +8,7 @@ import Animated from 'react-native-reanimated';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { enableFreeze } from 'react-native-screens';
 
-import { AppDrawer, type DrawerRoute } from '@/components/AppDrawer';
+import { AppDrawer } from '@/components/AppDrawer';
 import { LaunchSplash } from '@/components/LaunchSplash';
 import { ErrorBoundary } from '@/components/ErrorBoundary';
 import { AuthProvider, useAuth } from '@/features/auth';
@@ -59,22 +53,13 @@ SplashScreen.setOptions({ duration: 400, fade: true });
 // queued updates replay in one commit on focus. No-op on web.
 enableFreeze(true);
 
-/** Maps the current path to the drawer row that should read as selected. */
-function drawerRouteFor(pathname: string): DrawerRoute | null {
-  if (pathname.startsWith('/knowledge')) {
-    return 'knowledge';
-  }
-  if (pathname.startsWith('/usage')) {
-    return 'usage';
-  }
-  if (pathname.startsWith('/connect')) {
-    return 'connect';
-  }
-  if (pathname.startsWith('/settings') || pathname.startsWith('/licenses')) {
-    return 'settings';
-  }
-  return null;
-}
+/**
+ * Every screen opened from outside (a deep link, a notification) lands on top
+ * of the tab group, so Back and the swipe-back gesture always have somewhere
+ * to go. The tab group and the chat stack anchor their own roots the same way
+ * (see `(tabs)/_layout.tsx`, `(tabs)/chat/_layout.tsx`).
+ */
+export const unstable_settings = { anchor: '(tabs)' };
 
 function RootNavigator() {
   const { resolvedMode, tokens, hydrated: themeHydrated } = useTheme();
@@ -86,6 +71,7 @@ function RootNavigator() {
     closeDrawer,
     finishDrawerClose,
     drawerGroups,
+    drawerActiveChat,
     navigate,
     loadGroupThreads,
     openThread,
@@ -94,7 +80,6 @@ function RootNavigator() {
     deleteThread,
   } = useAppShell();
   const { ready, user } = useAuth();
-  const pathname = usePathname();
   // Top-level swaps (splash → login, splash → app, login → app) share one
   // fade pair with the splash exit so the handover reads as one surface.
   const { entering: branchEntering, exiting: branchExiting } = useBranchFade();
@@ -115,9 +100,14 @@ function RootNavigator() {
         background: palette.bg,
         card: palette.bg,
         text: palette.textPrimary,
+        // iOS tints the header's back chevron with `primary`; keep it in the
+        // same ink as the menu and compose glyphs beside it.
+        primary: tokens.textBody,
+        border: tokens.borderSubtle,
+        notification: tokens.accent,
       },
     };
-  }, [effectiveDark]);
+  }, [effectiveDark, tokens.textBody, tokens.borderSubtle, tokens.accent]);
 
   // Stable across the pathname/drawer re-renders RootNavigator sees.
   const rootStyle = useMemo(() => [APP_ROOT_STYLE, { backgroundColor: tokens.bg }], [tokens.bg]);
@@ -168,25 +158,34 @@ function RootNavigator() {
           // tears down invites native-view teardown artifacts. Logout is
           // rare; the incoming login fade carries the swap.
           <Animated.View key="app" entering={branchEntering} style={APP_ROOT_STYLE}>
-            <Stack
-              screenOptions={{
-                headerShown: NATIVE_HEADERS,
-                ...stackAnimation,
-                contentStyle: { backgroundColor: tokens.bg },
-              }}
+            {/* While the drawer is open the screen behind it is out of reach
+                for VoiceOver and TalkBack, the same as for touch. */}
+            <View
+              collapsable={false}
+              style={APP_ROOT_STYLE}
+              accessibilityElementsHidden={drawerOpen}
+              importantForAccessibility={drawerOpen ? 'no-hide-descendants' : 'auto'}
             >
-              {/* The tab group carries its own stacks; a header here would
-                  stack a second bar above theirs. */}
-              <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
-            </Stack>
-            {/* Device actions waiting on a thread that is not on screen. */}
-            <DeviceApprovalBanner />
+              <Stack
+                screenOptions={{
+                  headerShown: NATIVE_HEADERS,
+                  ...stackAnimation,
+                  contentStyle: { backgroundColor: tokens.bg },
+                }}
+              >
+                {/* The tab group carries its own stacks; a header here would
+                    stack a second bar above theirs. */}
+                <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
+              </Stack>
+              {/* Device actions waiting on a thread that is not on screen. */}
+              <DeviceApprovalBanner />
+            </View>
             {drawerPresented ? (
               <AppDrawer
                 visible={drawerOpen}
                 onClose={closeDrawer}
                 onDismissed={finishDrawerClose}
-                activeRoute={drawerRouteFor(pathname)}
+                activeChat={drawerActiveChat}
                 onNavigate={navigate}
                 groups={drawerGroups}
                 onGroupPress={loadGroupThreads}

@@ -56,7 +56,7 @@ export function ConnectAppsScreen() {
   return (
     <View style={[styles.screen, { backgroundColor: tokens.bg }]}>
       <SafeAreaView edges={TOP_EDGES} style={styles.safe}>
-        <ScreenHeader title={strings.connectApps.title} onBack={goBack} />
+        <ScreenHeader title={strings.connectApps.title} onBack={() => router.back()} />
         <ScrollView
           contentContainerStyle={[styles.content, gutters, { paddingBottom: tabBarFootprint + 24 }]}
           showsVerticalScrollIndicator={false}

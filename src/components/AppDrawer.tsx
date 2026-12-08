@@ -25,6 +25,7 @@ import Animated, {
   withTiming,
 } from 'react-native-reanimated';
 import { Blocks, BookOpen, Search, Settings } from 'lucide-react-native';
+import { GestureDetector, usePanGesture } from 'react-native-gesture-handler';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { scheduleOnRN } from 'react-native-worklets';
 
@@ -61,9 +62,10 @@ const TAP_SLOP = 10;
 /**
  * Press handlers for a drawer row that only fire for a real tap.
  *
- * The panel does not move under a sideways drag, and a vertical-only scroll
- * view does not claim one either — so without this a swipe across a row
- * that ends inside it would count as a press and navigate.
+ * The panel's swipe-to-close only claims a sideways drag past 12pt, and a
+ * vertical-only scroll view does not claim one at all — so without this a
+ * short swipe across a row that ends inside it would count as a press and
+ * navigate.
  */
 function useTap(onTap: () => void) {
   const origin = useRef<{ x: number; y: number } | null>(null);
@@ -89,9 +91,14 @@ function useTap(onTap: () => void) {
 
 /** Chevron that turns with the expand state (UI-thread CSS transition). */
 function Chevron({ expanded, color }: { expanded: boolean; color: string }) {
+  // Reduce Motion: the chevron snaps to its new angle instead of turning.
+  const reduceMotion = useReducedMotion();
   return (
     <Animated.View
-      style={[chevronTransition, { transform: [{ rotate: expanded ? '0deg' : '-90deg' }] }]}
+      style={[
+        reduceMotion ? null : chevronTransition,
+        { transform: [{ rotate: expanded ? '0deg' : '-90deg' }] },
+      ]}
     >
       <IconChevronDown width={16} height={16} color={color} />
     </Animated.View>
@@ -137,8 +144,8 @@ interface AppDrawerProps {
   onClose: () => void;
   /** Fired once the close animation has finished — the parent unmounts then. */
   onDismissed: () => void;
-  /** The secondary route that should read as selected. */
-  activeRoute: DrawerRoute | null;
+  /** The conversation on screen behind the drawer; its row reads as current. */
+  activeChat: { agentId: string; threadId: string } | null;
   onNavigate: (route: DrawerRoute) => void;
   /** Task tree = agent groups with their threads. */
   groups: DrawerTaskGroup[];
@@ -151,6 +158,10 @@ interface AppDrawerProps {
   onThreadDelete: (group: DrawerTaskGroup, thread: DrawerThread) => void;
 }
 
+/** Leftward drag (pt) past which a release closes the drawer. */
+const CLOSE_DISTANCE = 96;
+/** Leftward flick speed (pt/s) that closes regardless of distance. */
+const CLOSE_VELOCITY = 700;
 /**
  * Threads shown per expert before the rest are folded away. The task tree is
  * a switcher, not an archive: three rows cover what a person is likely to
@@ -170,14 +181,15 @@ const chevronTransition = {
  * Left drawer per design: 40% scrim, 313-wide panel on tokens.bg (a little
  * wider on tablets, never the whole window; see `drawerWidth`) —
  * fixed logo + nav rows, then a 任务 section whose group list alone scrolls
- * (40px indented thread children). Open/close is `visible` timing plus
- * scrim tap / Android back — no pan-to-drag on the panel.
+ * (40px indented thread children). Open/close is `visible` timing; it closes
+ * on a scrim tap, a leftward swipe on the panel, Android back and the
+ * VoiceOver escape gesture.
  */
 export function AppDrawer({
   visible,
   onClose,
   onDismissed,
-  activeRoute,
+  activeChat,
   onNavigate,
   groups,
   onGroupPress,
@@ -195,6 +207,8 @@ export function AppDrawer({
   const panelWidth = drawerWidth(windowWidth, insets.left);
   const reduceMotion = useReducedMotion();
   const progress = useSharedValue(0);
+  // Open fraction when the current drag began.
+  const dragStart = useSharedValue(1);
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
   // Groups whose full thread list the reader asked for.
   const [revealed, setRevealed] = useState<Record<string, boolean>>({});
@@ -251,6 +265,37 @@ export function AppDrawer({
     return () => subscription.remove();
   }, [visible, onClose]);
 
+  // A leftward drag on the panel pulls it shut, following the finger.
+  // Vertical drags fail it so the thread list keeps scrolling. Under Reduce
+  // Motion the same drag fades the panel instead of moving it, and a release
+  // past the threshold still closes.
+  const pan = usePanGesture({
+    // The pair is [lower bound, upper bound] — it must straddle zero.
+    activeOffsetX: [-12, 12],
+    failOffsetY: [-12, 12],
+    enabled: visible,
+    onActivate: () => {
+      'worklet';
+      dragStart.set(progress.get());
+    },
+    onUpdate: event => {
+      'worklet';
+      // Shut only: a rightward drag cannot pull the panel past open.
+      const next = dragStart.get() + event.translationX / PANEL_WIDTH;
+      progress.set(Math.min(1, Math.max(0, next)));
+    },
+    onDeactivate: event => {
+      'worklet';
+      const dragged = (dragStart.get() - progress.get()) * PANEL_WIDTH;
+      if (dragged > CLOSE_DISTANCE || event.velocityX < -CLOSE_VELOCITY) {
+        // `visible` flips and the effect above animates the rest of the way.
+        scheduleOnRN(onClose);
+        return;
+      }
+      progress.set(withTiming(1, { duration: motion.state, easing: EASE_SHEET }));
+    },
+  });
+
   // Scrim and panel are both driven by compositor-only props (opacity,
   // transform) off the one shared value, so they land in the same frame.
   // Never animate a layout prop here: it is committed on a different path
@@ -265,7 +310,14 @@ export function AppDrawer({
   }));
 
   return (
-    <View style={StyleSheet.absoluteFill}>
+    // The modal boundary holds the scrim and the panel, so VoiceOver can
+    // still reach "Close menu" but nothing behind the drawer; the escape
+    // gesture (two-finger Z) closes it.
+    <View
+      style={StyleSheet.absoluteFill}
+      accessibilityViewIsModal={visible}
+      onAccessibilityEscape={onClose}
+    >
       <Animated.View style={[StyleSheet.absoluteFill, scrimStyle, { backgroundColor: t.scrim }]}>
         <Pressable
           style={StyleSheet.absoluteFill}
@@ -275,8 +327,9 @@ export function AppDrawer({
           testID="drawer-scrim"
         />
       </Animated.View>
-      <Animated.View
-        accessibilityViewIsModal
+      <GestureDetector gesture={pan}>
+        <Animated.View
+          accessibilityViewIsModal
         // Under Reduce Motion the panel fades in place instead of sliding
         // off screen — an opacity-0 view still hit-tests and stays in the
         // accessibility tree, so hide it from both once closed.
@@ -502,6 +555,7 @@ export function AppDrawer({
         onClose={() => setRenameOpen(false)}
         testID="thread-rename"
       />
+      </GestureDetector>
     </View>
   );
 }
@@ -610,13 +664,11 @@ function GroupRow({
 function NavRow({
   icon,
   label,
-  active = false,
   onPress,
   testID,
 }: {
   icon: ReactNode;
   label: string;
-  active?: boolean;
   onPress: () => void;
   testID?: string;
 }) {
@@ -625,12 +677,11 @@ function NavRow({
   return (
     <PressableHighlight
       accessibilityRole="button"
-      accessibilityState={{ selected: active }}
       accessibilityLabel={label}
       testID={testID}
       highlightInset="flush"
       highlightRadius={radius.card}
-      style={[styles.navRow, active ? { backgroundColor: t.overlaySubtle } : null]}
+      style={styles.navRow}
       {...tap}
     >
       {icon}

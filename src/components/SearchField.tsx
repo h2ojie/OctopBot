@@ -29,9 +29,11 @@ interface SearchFieldProps {
  * full-box caret, never a centred pair. Verified on-device 2026-11-22.
  *
  * The layout that works instead:
- *  - the empty-state label is an overlay <Text> centred by flexbox
- *    (pointer-transparent so taps focus the input beneath it), not the
- *    native hint;
+ *  - the empty-state label is an overlay <Text> centred by flexbox — an
+ *    absolute View with justifyContent: 'center' holds it, because
+ *    `textAlignVertical` is Android-only and would leave the hint at the
+ *    top of the field on iOS (pointer-transparent so taps focus the input
+ *    beneath it), not the native hint;
  *  - the TextInput is pinned to the text line-height (caret = text height)
  *    and centred inside the wrapper;
  *  - the magnifier is centred by the row's alignItems.
@@ -76,13 +78,11 @@ export function SearchField({
           clearButtonMode="never"
         />
         {value.length === 0 ? (
-          <Text
-            pointerEvents="none"
-            numberOfLines={1}
-            style={[styles.hint, { color: t.textTertiary }]}
-          >
-            {placeholder}
-          </Text>
+          <View pointerEvents="none" style={styles.hintFrame}>
+            <Text numberOfLines={1} style={[styles.hint, { color: t.textTertiary }]}>
+              {placeholder}
+            </Text>
+          </View>
         ) : null}
       </View>
       {value.length > 0 ? (
@@ -125,14 +125,12 @@ const styles = StyleSheet.create({
     // inputWrap centre that line in the field.
     textAlignVertical: 'center',
   },
+  hintFrame: {
+    ...StyleSheet.absoluteFill,
+    justifyContent: 'center',
+  },
   hint: {
-    position: 'absolute',
-    top: 0,
-    left: 0,
-    right: 0,
-    bottom: 0,
     ...typeScale.body,
-    textAlignVertical: 'center',
   },
   clear: {
     padding: 2,

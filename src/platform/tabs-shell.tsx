@@ -10,6 +10,9 @@ import { AndroidTabBar } from '@/components/AndroidTabBar';
 export function TabsShell() {
   return (
     <Tabs
+      // The tab group is anchored on chat (`(tabs)/_layout.tsx`); back from
+      // another tab returns there, and expo-router warns without this.
+      backBehavior="initialRoute"
       tabBar={props => (
         <AndroidTabBar
           state={props.state}

@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Alert, AppState } from 'react-native';
-import { useRouter } from 'expo-router';
 
 import { mayAskForNotifications } from '@/core/notifications/ask-cooldown';
 import { parseDashboardPush } from '@/core/notifications/push-frame';
@@ -29,10 +28,9 @@ export function NotificationsProvider({
   storage: SecureStorage;
   children: ReactNode;
 }) {
-  const router = useRouter();
   const { t: strings } = useI18n();
   const { user, ready, dropSession } = useAuth();
-  const { reload, getActiveChat, drawerGroups } = useAppShell();
+  const { reload, getActiveChat, drawerGroups, openConversation } = useAppShell();
 
   const [enabled, setEnabledState] = useState(true);
   const [permission, setPermission] = useState<NotificationPermissionState>('undetermined');
@@ -165,12 +163,9 @@ export function NotificationsProvider({
         return;
       }
       const title = typeof data.title === 'string' ? data.title : '';
-      router.push({
-        pathname: '/chat/[threadId]',
-        params: { threadId: 'open', agent: agentId, thread: threadId, ...(title ? { title } : {}) },
-      });
+      openConversation(agentId, threadId, title);
     },
-    [ready, user, router],
+    [ready, user, openConversation],
   );
 
   // Configure once; register warm taps for the provider lifetime.

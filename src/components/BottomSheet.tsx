@@ -309,8 +309,14 @@ export function BottomSheet({
       onShow={onShow}
     >
       {/* A Modal is its own native root on Android; the drag needs a root
-          view inside it, not the one behind the modal. */}
-      <GestureHandlerRootView style={styles.root}>
+          view inside it, not the one behind the modal. It is also the modal
+          boundary for VoiceOver: the scrim's dismiss button stays reachable,
+          and the escape gesture (two-finger Z) closes the sheet. */}
+      <GestureHandlerRootView
+        style={styles.root}
+        accessibilityViewIsModal
+        onAccessibilityEscape={onClose}
+      >
         <Animated.View style={[StyleSheet.absoluteFill, scrimStyle]}>
           <Pressable
             accessibilityRole="button"
@@ -322,7 +328,6 @@ export function BottomSheet({
         </Animated.View>
 
         <Animated.View
-          accessibilityViewIsModal
           testID={testID}
           style={[
             styles.sheet,

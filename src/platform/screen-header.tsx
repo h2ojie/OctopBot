@@ -1,14 +1,25 @@
-import type { ReactNode } from 'react';
 import type { Edge } from 'react-native-safe-area-context';
-import type { SymbolViewProps } from 'expo-symbols';
+import { CalendarPlus, MessageSquarePlus, type LucideIcon } from 'lucide-react-native';
 
 import { AppHeader, LargeTitle } from '@/components/AppHeader';
+import { useTokens } from '@/theme';
 
 /** Android and every other target draw their own bar. */
 export const NATIVE_HEADERS = false;
 
 /** The screen owns the top inset because the bar is drawn inside it. */
 export const TOP_EDGES: Edge[] = ['top'];
+
+/**
+ * The trailing action's glyph, named by what it does. Each platform draws
+ * its own: an SF Symbol in the iOS navigation bar, a Lucide icon elsewhere.
+ */
+export type ComposeSymbol = 'newChat' | 'newRoutine';
+
+const COMPOSE_ICONS: Record<ComposeSymbol, LucideIcon> = {
+  newChat: MessageSquarePlus,
+  newRoutine: CalendarPlus,
+};
 
 export interface ScreenHeaderProps {
   /** Compact title, e.g. a conversation name. */
@@ -30,9 +41,8 @@ export interface ScreenHeaderProps {
   composeLabel?: string;
   /** Glyph for the trailing action; keep it consistent with composeLabel. */
   composeIcon?: ReactNode;
-  /** The same glyph as a system symbol name, for targets whose system bar
-   * draws the button (SF Symbols on iOS). Falls back to "new conversation". */
-  composeSymbol?: string;
+  /** Semantic glyph or system symbol name for the trailing action; defaults to `newChat`. */
+  composeSymbol?: ComposeSymbol | string;
 }
 
 /**
@@ -49,8 +59,10 @@ export function ScreenHeader({
   onBack,
   onCompose,
   composeLabel,
-  composeIcon,
+  composeSymbol = 'newChat',
 }: ScreenHeaderProps) {
+  const t = useTokens();
+  const ComposeIcon = COMPOSE_ICONS[composeSymbol];
   return (
     <>
       <AppHeader
@@ -60,7 +72,7 @@ export function ScreenHeader({
         onBack={onBack}
         onCompose={onCompose}
         composeLabel={composeLabel}
-        composeIcon={composeIcon}
+        composeIcon={<ComposeIcon size={21} color={t.textBody} />}
       />
       {largeTitle ? <LargeTitle title={largeTitle} subtitle={largeSubtitle} /> : null}
     </>

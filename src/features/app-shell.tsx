@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Alert } from 'react-native';
-import { useRouter } from 'expo-router';
+import { useNavigationContainerRef, useRouter } from 'expo-router';
 
 import type { DrawerRoute, DrawerTaskGroup, DrawerThread } from '@/components/AppDrawer';
 import type { ThreadSummary } from '@/core/api/types';
@@ -20,6 +20,7 @@ import {
   type AppShellValue,
   useAppShell,
 } from '@/features/app-shell-context';
+import { planThreadOpen, readChatStack } from '@/features/chat-stack';
 import { useI18n } from '@/i18n/I18nProvider';
 import { threadActivityTime } from '@/utils/drawer-threads';
 
@@ -72,10 +73,13 @@ function sortThreads(items: DrawerThread[]): DrawerThread[] {
 
 export function AppShellProvider({ children }: { children: ReactNode }) {
   const router = useRouter();
+  const navigationRef = useNavigationContainerRef();
   const { user, ready, httpClient } = useAuth();
   const { t: strings } = useI18n();
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [drawerPresented, setDrawerPresented] = useState(false);
+  // The conversation on screen when the drawer opened; its row reads as current.
+  const [drawerActiveChat, setDrawerActiveChat] = useState<ActiveChat | null>(null);
   const [groups, setGroups] = useState<DrawerTaskGroup[]>([]);
   const activeUserIdRef = useRef<string | null>(user?.id ?? null);
   const openChatRef = useRef<{ agentId: string; threadId: string } | null>(null);
@@ -300,20 +304,42 @@ export function AppShellProvider({ children }: { children: ReactNode }) {
     [httpClient, requests, isCurrentThreadsReply],
   );
 
-  const openThread = useCallback(
-    (group: DrawerTaskGroup, thread: { threadId: string; title: string }) => {
+  const openConversation = useCallback(
+    (agentId: string, threadId: string, title?: string) => {
       setDrawerOpen(false);
-      router.push({
+      const open = openChatRef.current;
+      const stack = readChatStack(navigationRef.getRootState());
+      const plan = planThreadOpen(stack, open?.agentId === agentId && open.threadId === threadId);
+      if (plan === 'close') {
+        return;
+      }
+      const href = {
         pathname: '/chat/[threadId]',
-        params: {
-          threadId: 'open',
-          agent: group.agentId,
-          thread: thread.threadId,
-          title: thread.title,
-        },
-      });
+        params: { threadId: 'open', agent: agentId, thread: threadId, ...(title ? { title } : {}) },
+      } as const;
+      // One conversation screen at a time: switching threads swaps the one
+      // on top instead of stacking another (each kept its socket open, and
+      // Back walked through all of them).
+      if (plan === 'replace') {
+        router.replace(href);
+        return;
+      }
+      if (plan === 'rebase' && stack?.chatStackKey) {
+        // `dismissTo('/chat')` stops at the tab navigator while another tab
+        // is on screen (tabs have no pop-to), and the push would then hand
+        // the old conversation screen new params in place. Pop the chat
+        // stack itself; it shares the router's queue, so it lands first.
+        navigationRef.dispatch({ type: 'POP_TO_TOP', target: stack.chatStackKey });
+      }
+      router.push(href);
     },
-    [router],
+    [router, navigationRef],
+  );
+
+  const openThread = useCallback(
+    (group: DrawerTaskGroup, thread: { threadId: string; title: string }) =>
+      openConversation(group.agentId, thread.threadId, thread.title),
+    [openConversation],
   );
 
   const setActiveChat = useCallback(
@@ -491,7 +517,9 @@ export function AppShellProvider({ children }: { children: ReactNode }) {
         const open = openChatRef.current;
         if (open?.agentId === group.agentId && open.threadId === thread.threadId) {
           openChatRef.current = null;
-          router.replace('/chat');
+          // Back to the chat home already under the thread — a replace would
+          // put a second home on top of it.
+          router.dismissTo('/chat');
         }
       })();
     },
@@ -511,6 +539,7 @@ export function AppShellProvider({ children }: { children: ReactNode }) {
     // show a reply or an approval from the last read — those may be over.
     const agentIds = new Set(agentsWithActivity(groupsRef.current));
     const active = openChatRef.current;
+    setDrawerActiveChat(active);
     if (active) {
       agentIds.add(active.agentId);
     }
@@ -547,6 +576,7 @@ export function AppShellProvider({ children }: { children: ReactNode }) {
       finishDrawerClose,
       // Render-level gate keeps the tree empty when signed out.
       drawerGroups: user ? groups : [],
+      drawerActiveChat,
       reload,
       getActiveChat,
       markThreadRead,
@@ -569,6 +599,7 @@ export function AppShellProvider({ children }: { children: ReactNode }) {
       },
       loadGroupThreads,
       openThread,
+      openConversation,
       setActiveChat,
       clearActiveChatIf,
       pinThread,
@@ -582,6 +613,7 @@ export function AppShellProvider({ children }: { children: ReactNode }) {
       closeDrawer,
       finishDrawerClose,
       groups,
+      drawerActiveChat,
       user,
       router,
       reload,
@@ -590,6 +622,7 @@ export function AppShellProvider({ children }: { children: ReactNode }) {
       reportThreadActivity,
       loadGroupThreads,
       openThread,
+      openConversation,
       setActiveChat,
       clearActiveChatIf,
       pinThread,

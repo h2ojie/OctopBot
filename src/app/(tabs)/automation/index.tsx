@@ -2,7 +2,7 @@ import { Alert, RefreshControl, ScrollView, StyleSheet, Switch, Text, View } fro
 import { useCallback, useState } from 'react';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRouter, useFocusEffect } from 'expo-router';
-import { CalendarClock, CalendarPlus } from 'lucide-react-native';
+import { CalendarClock } from 'lucide-react-native';
 
 import { ScreenHeader, TOP_EDGES } from '@/platform/screen-header';
 import { useTabBarFootprint } from '@/platform/tab-bar';
@@ -302,7 +302,7 @@ export default function AutomationScreen() {
           onMenu={openDrawer}
           onCompose={() => setBuilderOpen(true)}
           composeLabel={strings.automation.newRoutine}
-          composeIcon={<CalendarPlus size={21} color={tokens.textBody} />}
+          composeSymbol="newRoutine"
         />
         <ScrollView
           contentInsetAdjustmentBehavior="automatic"

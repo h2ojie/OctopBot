@@ -1667,11 +1667,9 @@ export default function ThreadScreen() {
               haptics.selection();
               markFreshChatRise();
               navigation.setOptions?.({ animation: 'none' });
-              if (router.canGoBack()) {
-                router.dismissTo('/chat');
-              } else {
-                router.replace('/chat');
-              }
+              // The chat stack is anchored on its home, so it is always under
+              // this thread.
+              router.dismissTo('/chat');
             }}
           />
           <View style={styles.listWrap}>

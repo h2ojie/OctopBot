@@ -165,12 +165,10 @@ export function SettingsScreen() {
     ...LOCALES.map(id => ({ id, label: localeNames[id] })),
   ];
 
+  // The root stack is anchored on the tabs, so there is always a screen to
+  // go back to — a deep link lands on top of the chat home.
   const goBack = () => {
-    if (router.canGoBack()) {
-      router.back();
-    } else {
-      router.replace('/chat');
-    }
+    router.back();
   };
 
   return (

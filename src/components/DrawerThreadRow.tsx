@@ -14,6 +14,8 @@ import { continuousCorners, layout, radius, typeScale, useTokens } from '@/theme
 interface DrawerThreadRowProps {
   thread: DrawerThread;
   title: string;
+  /** The conversation on screen behind the drawer. */
+  active?: boolean;
   onOpen: () => void;
   onPin: () => void;
   /**
@@ -35,6 +37,7 @@ interface DrawerThreadRowProps {
 export function DrawerThreadRow({
   thread,
   title,
+  active = false,
   onOpen,
   onPin,
   onRename,
@@ -69,10 +72,11 @@ export function DrawerThreadRow({
         accessibilityRole="button"
         accessibilityLabel={activityLabel ? `${title}, ${activityLabel}` : title}
         accessibilityHint={strings.a11y.threadActions}
+        accessibilityState={{ selected: active }}
         testID={`drawer-thread-${thread.threadId}`}
         highlightInset="flush"
         highlightRadius={radius.card}
-        style={[styles.childRow, { backgroundColor: t.bg }]}
+        style={[styles.childRow, { backgroundColor: active ? t.overlaySubtle : t.bg }]}
         onPress={onOpen}
         onLongPress={() => {
           haptics.selection();

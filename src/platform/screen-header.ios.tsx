@@ -9,7 +9,7 @@ import { LogoHeader } from '@/components/icons';
 import { useI18n } from '@/i18n/I18nProvider';
 import { typeScale, useTokens } from '@/theme';
 
-import type { ScreenHeaderProps } from './screen-header';
+import type { ComposeSymbol, ScreenHeaderProps } from './screen-header';
 
 /** iOS renders the system navigation bar instead of a drawn one. */
 export const NATIVE_HEADERS = true;
@@ -18,6 +18,16 @@ export const NATIVE_HEADERS = true;
 export const TOP_EDGES: Edge[] = [];
 
 const HIT_SLOP = { top: 12, bottom: 12, left: 12, right: 12 };
+
+const COMPOSE_SYMBOLS: Record<ComposeSymbol, SFSymbol> = {
+  newChat: 'plus.bubble',
+  newRoutine: 'calendar.badge.plus',
+};
+
+/** Bar buttons dim while held, like the system's own. */
+function pressedFeedback({ pressed }: { pressed: boolean }) {
+  return pressed ? styles.pressed : null;
+}
 
 /**
  * iOS screen chrome: nothing is drawn here — the information is handed to the
@@ -37,7 +47,7 @@ export function ScreenHeader({
   onBack,
   onCompose,
   composeLabel,
-  composeSymbol,
+  composeSymbol = 'newChat',
 }: ScreenHeaderProps) {
   const navigation = useNavigation();
   const { t: strings } = useI18n();
@@ -88,6 +98,7 @@ export function ScreenHeader({
               accessibilityLabel={strings.a11y.menu}
               testID="header-menu"
               hitSlop={HIT_SLOP}
+              style={pressedFeedback}
               onPress={() => handlers.current.onMenu?.()}
             >
               <SymbolView
@@ -105,6 +116,7 @@ export function ScreenHeader({
                 accessibilityLabel={strings.a11y.back}
                 testID="header-back"
                 hitSlop={HIT_SLOP}
+                style={pressedFeedback}
                 onPress={() => handlers.current.onBack?.()}
               >
                 <ChevronLeft size={24} color={t.textBody} />
@@ -118,10 +130,15 @@ export function ScreenHeader({
               accessibilityLabel={composeLabel ?? strings.a11y.compose}
               testID="header-compose"
               hitSlop={HIT_SLOP}
+              style={pressedFeedback}
               onPress={() => handlers.current.onCompose?.()}
             >
               <SymbolView
-                name={(composeSymbol ?? 'plus.bubble') as SFSymbol}
+                name={
+                  ((composeSymbol in COMPOSE_SYMBOLS
+                    ? COMPOSE_SYMBOLS[composeSymbol as ComposeSymbol]
+                    : composeSymbol) ?? 'plus.bubble') as SFSymbol
+                }
                 size={22}
                 weight="regular"
                 tintColor={t.textBody}
@@ -154,6 +171,9 @@ export function ScreenHeader({
 }
 
 const styles = StyleSheet.create({
+  pressed: {
+    opacity: 0.35,
+  },
   titleStack: {
     alignItems: 'center',
     gap: 1,

@@ -24,6 +24,8 @@ export interface AppShellValue {
   /** Called by the drawer once its close animation completes. */
   finishDrawerClose: () => void;
   drawerGroups: DrawerTaskGroup[];
+  /** The conversation on screen when the drawer opened, if any. */
+  drawerActiveChat: ActiveChat | null;
   /** Refetches the drawer tree (agents + threads) from the server. */
   reload: () => void;
   /** The conversation currently on screen, if any. */
@@ -33,6 +35,11 @@ export interface AppShellValue {
   loadGroupThreads: (group: DrawerTaskGroup) => void;
   /** Opens an existing conversation thread. */
   openThread: (group: DrawerTaskGroup, thread: { threadId: string; title: string }) => void;
+  /**
+   * Opens a conversation from anywhere (drawer, notification tap) without
+   * stacking a second conversation screen.
+   */
+  openConversation: (agentId: string, threadId: string, title?: string) => void;
   /** Chat screens register the conversation currently on screen. */
   setActiveChat: (chat: ActiveChat | null) => void;
   /** Clear only if `chat` is still the registered active conversation. */
