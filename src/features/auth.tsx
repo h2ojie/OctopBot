@@ -10,7 +10,7 @@ import {
   type ReactNode,
 } from 'react';
 
-import { AuthApi, isMfaChallenge } from '@/core/api/auth';
+import { AuthApi, isMfaChallenge, sendLogout } from '@/core/api/auth';
 import { OctopApiError } from '@/core/api/errors';
 import { HttpClient } from '@/core/api/http';
 import { normalizeBaseUrl } from '@/core/api/urls';
@@ -362,18 +362,24 @@ export function AuthProvider({
 
   const logout = useMemo<AuthContextValue['logout']>(
     () => async () => {
-      // Clear the token first so a subsequent 401 from logout() does not
-      // flip sessionExpired (dropSession only flags when a token was present).
+      // The server records auth.logout only for an authenticated request:
+      // send it with the token captured here, before anything is cleared.
+      // Not awaited — offline, a sign-out must not wait on the network.
+      const signingOut = tokenRef.current;
+      if (baseUrl && signingOut) {
+        void sendLogout(baseUrl, signingOut);
+      }
+      // New generation before clearing, so late renewals and 401s from this
+      // session cannot touch the next one or flip sessionExpired.
       bumpSessionGeneration();
       resetChatEntry();
       tokenRef.current = null;
-      void new AuthApi(httpClient).logout().catch(() => undefined);
       await storage.delete(TOKEN_KEY);
       setToken(null);
       setUser(null);
       setSessionExpired(false);
     },
-    [httpClient, storage, bumpSessionGeneration],
+    [baseUrl, storage, bumpSessionGeneration],
   );
 
   const changePassword = useCallback(

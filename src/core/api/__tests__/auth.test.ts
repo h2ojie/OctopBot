@@ -1,4 +1,4 @@
-import { AuthApi, isMfaChallenge } from '../auth';
+import { AuthApi, isMfaChallenge, LOGOUT_TIMEOUT_MS, sendLogout } from '../auth';
 import { HttpClient } from '../http';
 import { readableText } from '../threads';
 
@@ -116,5 +116,47 @@ describe('readableText', () => {
 
   it('returns empty string when nothing is readable', () => {
     expect(readableText([{ type: 'thinking', thinking: 'x' }])).toBe('');
+  });
+});
+
+describe('sendLogout', () => {
+  it('posts with the token being signed out', async () => {
+    (globalThis.fetch as jest.Mock).mockImplementation(() => new Response(null, { status: 204 }));
+
+    await sendLogout('https://octop.example.com/', 'signing-out-token');
+
+    const [url, init] = (globalThis.fetch as jest.Mock).mock.calls[0] as [string, RequestInit];
+    expect(url).toBe('https://octop.example.com/api/auth/logout');
+    expect(init.method).toBe('POST');
+    expect((init.headers as Record<string, string>).Authorization).toBe('Bearer signing-out-token');
+  });
+
+  it('swallows an already expired token', async () => {
+    (globalThis.fetch as jest.Mock).mockImplementation(() =>
+      jsonResponse(401, { error: { code: 'TOKEN_EXPIRED', message: 'expired' } }),
+    );
+    await expect(sendLogout('https://octop.example.com', 'old')).resolves.toBeUndefined();
+  });
+
+  it('gives up quietly when the server cannot be reached', async () => {
+    (globalThis.fetch as jest.Mock).mockImplementation(() =>
+      Promise.reject(new TypeError('Network request failed')),
+    );
+    await expect(sendLogout('https://octop.example.com', 'tok')).resolves.toBeUndefined();
+  });
+
+  it('stops waiting after the timeout', async () => {
+    // A server that never answers: the request only ends when aborted.
+    (globalThis.fetch as jest.Mock).mockImplementation(
+      (_url: string, init: RequestInit) =>
+        new Promise((_resolve, reject) => {
+          init.signal?.addEventListener('abort', () => {
+            reject(new DOMException('Aborted', 'AbortError'));
+          });
+        }),
+    );
+    const started = Date.now();
+    await expect(sendLogout('https://octop.example.com', 'tok', 20)).resolves.toBeUndefined();
+    expect(Date.now() - started).toBeLessThan(LOGOUT_TIMEOUT_MS);
   });
 });
