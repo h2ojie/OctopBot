@@ -1,6 +1,7 @@
 import { createContext, useContext } from 'react';
 
 import type { DrawerRoute, DrawerTaskGroup, DrawerThread } from '@/components/AppDrawer';
+import type { ThreadActivity } from '@/core/chat/thread-activity';
 
 /**
  * Isolated from `app-shell.tsx` so Fast Refresh of provider logic does not
@@ -38,6 +39,11 @@ export interface AppShellValue {
   clearActiveChatIf: (chat: ActiveChat) => void;
   /** Zeroes a thread's local unread badge after the server confirm arrives. */
   markThreadRead: (agentId: string, threadId: string) => void;
+  /**
+   * The conversation on screen reports a reply starting or ending, or an
+   * approval appearing, so its drawer row changes without a refetch.
+   */
+  reportThreadActivity: (agentId: string, threadId: string, activity: ThreadActivity) => void;
   pinThread: (group: DrawerTaskGroup, thread: DrawerThread) => void;
   /** Optimistic rename; rolls back and alerts when the server refuses. */
   renameThread: (group: DrawerTaskGroup, thread: DrawerThread, title: string) => void;

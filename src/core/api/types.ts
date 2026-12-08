@@ -133,7 +133,13 @@ export interface ThreadSummary {
   created_at: string | number | null;
   pinned: boolean;
   unread_count: number;
+  /** A turn is still running server-side. */
   turn_active: boolean;
+  /**
+   * The thread is paused on an approval or an `ask_user_question` answer.
+   * Treated as false when absent.
+   */
+  awaiting_user?: boolean;
   conversation_mode: ConversationMode | null;
   model_ref: string | null;
   /** This user's dashboard session is bound to the thread. */

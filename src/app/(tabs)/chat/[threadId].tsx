@@ -75,6 +75,7 @@ import {
   type HitlCardQuestion,
   type HitlDecisionType,
 } from '@/core/chat/turn-reducer';
+import { liveThreadActivity, type ThreadActivity } from '@/core/chat/thread-activity';
 import { useAppShell } from '@/features/app-shell';
 import { useAuth } from '@/features/auth';
 import { useChatPreferences } from '@/features/chat-preferences-context';
@@ -174,7 +175,14 @@ export default function ThreadScreen() {
   // Message text follows the reader's size choice; Dynamic Type stacks on top.
   const textScale = chatTextScale(chatPreferences.textSize);
   const reduceMotion = useReducedMotion();
-  const { setActiveChat, clearActiveChatIf, markThreadRead, openDrawer, drawerGroups } = useAppShell();
+  const {
+    setActiveChat,
+    clearActiveChatIf,
+    markThreadRead,
+    openDrawer,
+    drawerGroups,
+    reportThreadActivity,
+  } = useAppShell();
   const { clearLiveUnread, notifyReply, askPermissionInContext } = useNotifications();
   const deviceTools = useDeviceTools();
   const router = useRouter();
@@ -1033,6 +1041,24 @@ export default function ThreadScreen() {
     });
     return () => subscription.remove();
   }, [ackThreadRead, navigation]);
+
+  // The drawer row follows this conversation's reply / approval state as the
+  // socket sees it change. The first value after a thread attaches is only a
+  // baseline: a screen that has not heard from a running turn yet must not
+  // overwrite the server's snapshot with "idle".
+  const liveActivity = liveThreadActivity(chat);
+  const reportedActivityRef = useRef<{ threadId: string; activity: ThreadActivity } | null>(null);
+  useEffect(() => {
+    const threadId = chat.threadId;
+    if (!threadId) {
+      return;
+    }
+    const previous = reportedActivityRef.current;
+    reportedActivityRef.current = { threadId, activity: liveActivity };
+    if (previous?.threadId === threadId && previous.activity !== liveActivity) {
+      reportThreadActivity(agentId, threadId, liveActivity);
+    }
+  }, [agentId, chat.threadId, liveActivity, reportThreadActivity]);
 
   const scrollToBottom = useCallback(
     (animated = true, knownHeight?: number) => {

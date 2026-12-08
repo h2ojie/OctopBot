@@ -6,6 +6,12 @@ import type { DrawerRoute, DrawerTaskGroup, DrawerThread } from '@/components/Ap
 import type { ThreadSummary } from '@/core/api/types';
 import { OctopApiError } from '@/core/api/errors';
 import { ThreadsApi } from '@/core/api/threads';
+import {
+  agentsWithActivity,
+  threadActivityFromSummary,
+  withThreadActivity,
+  type ThreadActivity,
+} from '@/core/chat/thread-activity';
 import { createRequestSequence, type RequestTicket } from '@/core/request-sequence';
 import { fetchAgents, useAuth } from '@/features/auth';
 import {
@@ -20,10 +26,24 @@ import { threadActivityTime } from '@/utils/drawer-threads';
 export type { DrawerRoute };
 export { useAppShell };
 
+/**
+ * How often the open drawer re-reads the lists that show a reply in progress
+ * or a pending approval. The session socket announces neither state change,
+ * so without this a row would keep saying "replying" while it is on screen.
+ */
+const LIVE_REFRESH_MS = 5000;
+
 function mapThread(
   t: Pick<
     ThreadSummary,
-    'thread_id' | 'title' | 'pinned' | 'unread_count' | 'last_active' | 'created_at'
+    | 'thread_id'
+    | 'title'
+    | 'pinned'
+    | 'unread_count'
+    | 'last_active'
+    | 'created_at'
+    | 'turn_active'
+    | 'awaiting_user'
   >,
 ): DrawerThread {
   return {
@@ -32,6 +52,7 @@ function mapThread(
     pinned: t.pinned,
     unreadCount: t.unread_count ?? 0,
     lastActive: threadActivityTime(t),
+    activity: threadActivityFromSummary(t),
   };
 }
 
@@ -331,6 +352,27 @@ export function AppShellProvider({ children }: { children: ReactNode }) {
     );
   }, []);
 
+  const reportThreadActivity = useCallback(
+    (agentId: string, threadId: string, activity: ThreadActivity) => {
+      setGroups(prev => {
+        let changed = false;
+        const next = prev.map(g => {
+          if (g.agentId !== agentId) {
+            return g;
+          }
+          const items = withThreadActivity(g.items, threadId, activity);
+          if (items === g.items) {
+            return g;
+          }
+          changed = true;
+          return { ...g, items };
+        });
+        return changed ? next : prev;
+      });
+    },
+    [],
+  );
+
   const clearActiveChatIf = useCallback((chat: { agentId: string; threadId: string }) => {
     const open = openChatRef.current;
     if (open && open.agentId === chat.agentId && open.threadId === chat.threadId) {
@@ -465,11 +507,34 @@ export function AppShellProvider({ children }: { children: ReactNode }) {
   const openDrawer = useCallback(() => {
     setDrawerPresented(true);
     setDrawerOpen(true);
+    // The open conversation's expert, plus every expert whose rows still
+    // show a reply or an approval from the last read — those may be over.
+    const agentIds = new Set(agentsWithActivity(groupsRef.current));
     const active = openChatRef.current;
     if (active) {
-      refreshAgentThreads(active.agentId);
+      agentIds.add(active.agentId);
+    }
+    for (const agentId of agentIds) {
+      refreshAgentThreads(agentId);
     }
   }, [refreshAgentThreads]);
+
+  // While the drawer is up, keep re-reading the experts that have a live row
+  // until those states settle. Keyed on the agent list, not the tree, so a
+  // refresh that changes nothing does not restart the timer.
+  const liveAgentsKey = useMemo(() => agentsWithActivity(groups).join('\n'), [groups]);
+  useEffect(() => {
+    if (!drawerPresented || liveAgentsKey === '') {
+      return;
+    }
+    const agentIds = liveAgentsKey.split('\n');
+    const timer = setInterval(() => {
+      for (const agentId of agentIds) {
+        refreshAgentThreads(agentId);
+      }
+    }, LIVE_REFRESH_MS);
+    return () => clearInterval(timer);
+  }, [drawerPresented, liveAgentsKey, refreshAgentThreads]);
   const closeDrawer = useCallback(() => setDrawerOpen(false), []);
   const finishDrawerClose = useCallback(() => setDrawerPresented(false), []);
 
@@ -485,6 +550,7 @@ export function AppShellProvider({ children }: { children: ReactNode }) {
       reload,
       getActiveChat,
       markThreadRead,
+      reportThreadActivity,
       navigate: route => {
         setDrawerOpen(false);
         if (route === 'knowledge') {
@@ -521,6 +587,7 @@ export function AppShellProvider({ children }: { children: ReactNode }) {
       reload,
       getActiveChat,
       markThreadRead,
+      reportThreadActivity,
       loadGroupThreads,
       openThread,
       setActiveChat,

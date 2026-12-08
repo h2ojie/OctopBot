@@ -22,18 +22,38 @@ const DELAYS = [0, 160, 320] as const;
  * "The expert is replying" indicator shown between the user's turn and the
  * first streamed token. Under Reduce Motion the dots hold a steady dim — an
  * opacity wave that never ends is exactly the motion the setting removes.
+ *
+ * `compact` is the inline size for a list row (the drawer). Without a
+ * `label` the dots are decoration: the row that holds them says the state in
+ * its own accessibility label.
  */
-export function TypingDots({ label }: { label: string }) {
+export function TypingDots({
+  label,
+  compact = false,
+  color,
+}: {
+  label?: string;
+  compact?: boolean;
+  color?: string;
+}) {
   const t = useTokens();
   const reduceMotion = useReducedMotion();
+  const announced = label !== undefined;
   return (
-    <View accessible accessibilityRole="progressbar" accessibilityLabel={label} style={styles.row}>
+    <View
+      accessible={announced}
+      accessibilityRole={announced ? 'progressbar' : undefined}
+      accessibilityLabel={label}
+      accessibilityElementsHidden={!announced}
+      importantForAccessibility={announced ? 'auto' : 'no-hide-descendants'}
+      style={compact ? styles.rowCompact : styles.row}
+    >
       {DELAYS.map(delay => (
         <Animated.View
           key={delay}
           style={[
-            styles.dot,
-            { backgroundColor: t.textSecondary },
+            compact ? styles.dotCompact : styles.dot,
+            { backgroundColor: color ?? t.textSecondary },
             reduceMotion ? styles.dotStill : wave,
             { animationDelay: delay },
           ]}
@@ -54,6 +74,16 @@ const styles = StyleSheet.create({
     width: 7,
     height: 7,
     borderRadius: 3.5,
+  },
+  rowCompact: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 3,
+  },
+  dotCompact: {
+    width: 5,
+    height: 5,
+    borderRadius: 2.5,
   },
   // Reduce Motion stand-in: a fixed mid-opacity, no wave.
   dotStill: {

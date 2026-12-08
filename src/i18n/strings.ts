@@ -34,6 +34,14 @@ const zh = {
     renameTitle: '重命名对话',
     renameSave: '保存',
     renameFailed: '重命名失败，请重试',
+    activity: {
+      replying: '正在回复',
+      needsAnswer: '待你回复',
+    },
+    groupActivity: {
+      replying: '有对话正在回复',
+      needsAnswer: '有对话待你回复',
+    },
   },
   a11y: {
     menu: '菜单',
@@ -613,6 +621,14 @@ const en: Dict = {
     renameTitle: 'Rename conversation',
     renameSave: 'Save',
     renameFailed: 'Could not rename. Try again.',
+    activity: {
+      replying: 'Replying',
+      needsAnswer: 'Needs your answer',
+    },
+    groupActivity: {
+      replying: 'A conversation is replying',
+      needsAnswer: 'A conversation needs your answer',
+    },
   },
   a11y: {
     menu: 'Menu',

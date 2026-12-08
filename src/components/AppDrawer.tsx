@@ -36,7 +36,9 @@ import { DrawerThreadRow } from '@/components/DrawerThreadRow';
 import { EmptyState } from '@/components/ListStates';
 import { PressableHighlight } from '@/components/PressableHighlight';
 import { SearchField } from '@/components/SearchField';
+import { TypingDots } from '@/components/TypingDots';
 import { UnreadBadge } from '@/components/UnreadBadge';
+import { strongestActivity, type ThreadActivity } from '@/core/chat/thread-activity';
 import { useI18n } from '@/i18n/I18nProvider';
 import { haptics } from '@/platform/haptics';
 import { TextPrompt } from '@/platform/text-prompt';
@@ -105,6 +107,8 @@ export interface DrawerThread {
   unreadCount: number;
   /** Epoch ms of the last activity (falls back to creation); null when unknown. */
   lastActive: number | null;
+  /** Reply in progress / waiting on the person / nothing to show. */
+  activity: ThreadActivity;
 }
 
 export interface DrawerTaskGroup {
@@ -388,6 +392,14 @@ export function AppDrawer({
                 // Conversations with unread messages — the group capsule
                 // counts rows, mirroring what each row shows.
                 const groupUnread = group.items.filter(item => item.unreadCount > 0).length;
+                // Live state the rows cannot show — the group is collapsed,
+                // or the conversation is folded past the preview — moves up
+                // to the group header.
+                const hiddenActivity = strongestActivity(
+                  (expanded ? group.items.slice(visible.length) : group.items).map(
+                    item => item.activity,
+                  ),
+                );
                 const renderRow = (item: DrawerThread) => {
                   const title = item.title || strings.chat.newThread;
                   return (
@@ -413,6 +425,7 @@ export function AppDrawer({
                       group={group}
                       expanded={expanded}
                       unreadCount={groupUnread}
+                      activity={hiddenActivity}
                       onPress={() => {
                         if (searching) {
                           return;
@@ -520,16 +533,22 @@ function MoreThreadsRow({
   );
 }
 
-/** Agent group header: avatar, name, unread capsule and the chevron. */
+/**
+ * Agent group header: avatar, name, live-state marker, unread capsule and
+ * the chevron.
+ */
 function GroupRow({
   group,
   expanded,
   unreadCount,
+  activity,
   onPress,
 }: {
   group: DrawerTaskGroup;
   expanded: boolean;
   unreadCount: number;
+  /** Strongest state among the conversations not shown as rows. */
+  activity: ThreadActivity;
   onPress: () => void;
 }) {
   const t = useTokens();
@@ -539,10 +558,12 @@ function GroupRow({
     strings.experts.remoteTag,
   );
   const tap = useTap(onPress);
+  const activityLabel = activity === 'idle' ? null : strings.drawer.groupActivity[activity];
+  const accessibilityLabel = [group.name, tag, activityLabel].filter(Boolean).join(', ');
   return (
     <PressableHighlight
       accessibilityRole="button"
-      accessibilityLabel={tag ? `${group.name}, ${tag}` : group.name}
+      accessibilityLabel={accessibilityLabel}
       accessibilityState={{ expanded }}
       testID={`drawer-group-${group.agentId}`}
       highlightInset="flush"
@@ -569,6 +590,16 @@ function GroupRow({
         <Text style={[styles.groupTag, { color: t.textTertiary }]} numberOfLines={1}>
           {tag}
         </Text>
+      ) : null}
+      {activity === 'replying' ? <TypingDots compact color={t.accent} /> : null}
+      {activity === 'needsAnswer' ? (
+        // A ringed dot: the solid capsule beside it already means unread.
+        <View
+          testID={`drawer-group-needs-answer-${group.agentId}`}
+          style={[styles.needsAnswerRing, { backgroundColor: t.accentSoft }]}
+        >
+          <View style={[styles.needsAnswerCore, { backgroundColor: t.accent }]} />
+        </View>
       ) : null}
       {unreadCount > 0 ? <UnreadBadge count={unreadCount} /> : null}
       <Chevron expanded={expanded} color={t.textTertiary} />
@@ -695,6 +726,18 @@ const styles = StyleSheet.create({
   groupName: {
     flex: 1,
     ...typeScale.body,
+  },
+  needsAnswerRing: {
+    width: 14,
+    height: 14,
+    borderRadius: 7,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  needsAnswerCore: {
+    width: 8,
+    height: 8,
+    borderRadius: 4,
   },
   moreRow: {
     minHeight: layout.rowMinHeight,
