@@ -1,4 +1,4 @@
-import { CronApi, KnowledgeApi } from '../knowledge';
+import { CronApi, KnowledgeApi, PREVIEW_TIMEOUT_MS } from '../knowledge';
 import type { HttpClient } from '../http';
 
 function fakeHttp() {
@@ -51,7 +51,21 @@ describe('KnowledgeApi request shapes', () => {
       }),
     } as unknown as HttpClient;
     await expect(new KnowledgeApi(http).preview('kb1', 'd1')).resolves.toBe('# Hello\n\nbody');
-    expect(http.get).toHaveBeenCalledWith('/api/knowledge-bases/kb1/documents/d1/preview');
+    expect(http.get).toHaveBeenCalledWith('/api/knowledge-bases/kb1/documents/d1/preview', {
+      signal: undefined,
+      timeoutMs: PREVIEW_TIMEOUT_MS,
+    });
+  });
+
+  it('gives the preview a long timeout and forwards cancellation', async () => {
+    const http = { get: jest.fn().mockResolvedValue({ text: 'x' }) } as unknown as HttpClient;
+    const controller = new AbortController();
+    await new KnowledgeApi(http).preview('kb1', 'd1', { signal: controller.signal });
+    expect(http.get).toHaveBeenCalledWith(expect.any(String), {
+      signal: controller.signal,
+      timeoutMs: PREVIEW_TIMEOUT_MS,
+    });
+    expect(PREVIEW_TIMEOUT_MS).toBeGreaterThan(15_000);
   });
 
   it('accepts a plain-string preview response', async () => {

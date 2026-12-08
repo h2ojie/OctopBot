@@ -1,6 +1,12 @@
 import type { HttpClient } from './http';
 import type { CronJob, CronTaskType, CronTrigger, KnowledgeBase, KnowledgeDocument } from './types';
 
+/**
+ * Preview requests extract text server-side (PDF/Office parsing, OCR for
+ * scans) before answering; two minutes covers large scanned files.
+ */
+export const PREVIEW_TIMEOUT_MS = 120_000;
+
 export class KnowledgeApi {
   constructor(private readonly http: HttpClient) {}
 
@@ -17,11 +23,17 @@ export class KnowledgeApi {
   /**
    * Extracted plain text for a file document. The server returns a JSON
    * envelope `{ id, filename, text }` — normalize to the text body so
-   * screens stay string-only.
+   * screens stay string-only. The server parses (and may OCR) the file during
+   * the request, so it gets far longer than the default JSON timeout.
    */
-  async preview(kbId: string, docId: string): Promise<string> {
+  async preview(
+    kbId: string,
+    docId: string,
+    options: { signal?: AbortSignal } = {},
+  ): Promise<string> {
     const raw = await this.http.get<KnowledgePreviewResponse | string>(
       `/api/knowledge-bases/${kbId}/documents/${docId}/preview`,
+      { signal: options.signal, timeoutMs: PREVIEW_TIMEOUT_MS },
     );
     if (typeof raw === 'string') {
       return raw;

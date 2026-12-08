@@ -165,6 +165,29 @@ describe('HttpClient', () => {
     });
   });
 
+  it('lets a single GET outwait the default timeout', async () => {
+    jest.useFakeTimers();
+    const { client } = makeClient({ timeoutMs: 100 });
+    let resolveFetch: (response: Response) => void = () => undefined;
+    let aborted = false;
+    (globalThis.fetch as jest.Mock).mockImplementation(
+      (_url: unknown, init?: RequestInit) =>
+        new Promise<Response>(resolve => {
+          resolveFetch = resolve;
+          init?.signal?.addEventListener('abort', () => {
+            aborted = true;
+          });
+        }),
+    );
+
+    const pending = client.get<{ ok: boolean }>('/api/slow', { timeoutMs: 1000 });
+    await Promise.resolve();
+    await jest.advanceTimersByTimeAsync(500);
+    expect(aborted).toBe(false);
+    resolveFetch(jsonResponse(200, { ok: true }));
+    await expect(pending).resolves.toEqual({ ok: true });
+  });
+
   it('aborts after the timeout and reports it', async () => {
     jest.useFakeTimers();
     const { client } = makeClient({ timeoutMs: 100 });

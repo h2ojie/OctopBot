@@ -290,6 +290,8 @@ const zh = {
     previewError: '无法加载预览',
     previewEmptyTitle: '无法预览',
     previewEmptyHint: '没能从这个文件中提取到文字。',
+    previewPreparing: '正在准备预览…',
+    previewPreparingHint: '服务器需要先从文件中提取文字，大文件或扫描件可能要等一会儿。',
     folder: '文件夹',
     shared: '共享',
   },
@@ -848,6 +850,9 @@ const en: Dict = {
     previewError: 'Could not load preview',
     previewEmptyTitle: 'Nothing to preview',
     previewEmptyHint: 'No text could be extracted from this file.',
+    previewPreparing: 'Preparing preview…',
+    previewPreparingHint:
+      'The server extracts the text from the file first. Large files and scans can take a while.',
     folder: 'Folder',
     shared: 'Shared',
   },

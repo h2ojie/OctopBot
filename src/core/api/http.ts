@@ -38,6 +38,8 @@ interface RequestOptions {
    */
   suppressUnauthorized?: boolean;
   signal?: AbortSignal;
+  /** Overrides the client's default timeout for a slow endpoint. */
+  timeoutMs?: number;
 }
 
 const DEFAULT_TIMEOUT_MS = 15_000;
@@ -70,7 +72,7 @@ export class HttpClient {
    */
   async get<T>(
     path: string,
-    options: { anonymous?: boolean; signal?: AbortSignal } = {},
+    options: { anonymous?: boolean; signal?: AbortSignal; timeoutMs?: number } = {},
   ): Promise<T> {
     try {
       return await this.request<T>(path, { method: 'GET', ...options });
@@ -198,6 +200,7 @@ export class HttpClient {
       anonymous = false,
       suppressUnauthorized = false,
       signal,
+      timeoutMs,
     } = options;
     return this.sendJson<T>(path, {
       method,
@@ -206,6 +209,7 @@ export class HttpClient {
       anonymous,
       suppressUnauthorized,
       signal,
+      timeoutMs,
     });
   }
 

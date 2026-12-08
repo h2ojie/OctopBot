@@ -135,7 +135,7 @@ Not in upstream 1.0.3b4 yet; served by the `feat/device-tools` branch (hub: `src
 ## Knowledge bases (`src/octop/api/routers/knowledge_bases.py`)
 
 - `GET /api/knowledge-bases` → visible KBs (`{knowledge_base_id, name, description, visibility fields, owner_username…}`).
-- `GET /{kb_id}/documents?prefix=` → immediate children of that relative path (empty/`omit` = roots). Each row includes `{id, path, filename, is_dir, byte_size, …}` (`is_dir: true` for folders). `GET /{kb_id}/documents/{doc_id}/preview` → `{id, filename, text}` (extracted text for files only), `GET …/chunks`, `GET …/file?disposition=`, `GET/PUT …/content`.
+- `GET /{kb_id}/documents?prefix=` → immediate children of that relative path (empty/`omit` = roots). Each row includes `{id, path, filename, is_dir, byte_size, …}` (`is_dir: true` for folders). `GET /{kb_id}/documents/{doc_id}/preview` → `{id, filename, text}` (extracted text for files only; the server parses — and may OCR — the file during the request and truncates `text` at 200,000 characters, so the app gives this call a 120 s timeout instead of the default 15 s), `GET …/chunks`, `GET …/file?disposition=`, `GET/PUT …/content`.
 - Mutations: `POST /{kb_id}/documents` (multipart), `POST …/text`, `POST …/rename`, `DELETE …/{doc_id}`, `POST …/reindex`.
 - No HTTP semantic search — retrieval happens via the agent's `search_knowledge` tool during a turn.
 
