@@ -1,0 +1,42 @@
+# A stopped expert says so and can be started from its chat. Requires a
+# logged-in session (octopbot://dev-session when needed) and an expert named
+# "Case Stopped" that the signed-in user owns, stopped from the web console
+# before the run.
+appId: com.tencent.octopbot
+---
+- launchApp
+- runFlow:
+    file: subflows/home-resume.yaml
+
+# The roster marks the expert as stopped instead of hiding it.
+- tapOn:
+    id: 'tab-experts'
+- extendedWaitUntil:
+    visible:
+      id: 'experts-list'
+    timeout: 30000
+- scrollUntilVisible:
+    element:
+      text: '.*Case Stopped.*'
+    direction: DOWN
+    timeout: 20000
+- assertVisible: '.*(Stopped|已停止).*'
+
+# Its chat explains the state above the composer and offers Start.
+- tapOn:
+    text: '.*Case Stopped.*'
+- extendedWaitUntil:
+    visible:
+      id: 'expert-runtime-banner'
+    timeout: 15000
+- assertVisible: 'This expert is stopped|这位专家已停止'
+- tapOn:
+    id: 'expert-runtime-start'
+
+# Once the server reports it running the banner goes away.
+- extendedWaitUntil:
+    notVisible:
+      id: 'expert-runtime-banner'
+    timeout: 60000
+- assertVisible:
+    id: 'composer-input'

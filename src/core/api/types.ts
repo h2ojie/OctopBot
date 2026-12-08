@@ -94,6 +94,10 @@ export interface AgentSummary {
   description: string | null;
   kind: AgentKind;
   state: string;
+  /** Why the last start failed; null once the expert runs. */
+  last_error?: string | null;
+  /** Viewer owns the expert (Octop 1.0.3b5+); absent on older servers. */
+  is_owner?: boolean;
   default_model: string | null;
   icon_name: string | null;
   icon_url: string | null;

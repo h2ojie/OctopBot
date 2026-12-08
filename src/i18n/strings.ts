@@ -546,6 +546,20 @@ const zh = {
     // Experts reached through a connected bridge link to another Octop.
     remoteTag: (connection: string) => (connection ? `远端 · ${connection}` : '远端'),
   },
+  expertRuntime: {
+    status: { stopped: '已停止', failed: '启动失败', starting: '启动中', stopping: '停止中' },
+    stoppedTitle: '这位专家已停止',
+    failedTitle: '这位专家没有启动成功',
+    startingTitle: '正在启动这位专家',
+    stoppingTitle: '这位专家正在停止',
+    startHint: '启动后才能对话',
+    ownerOnlyHint: '只有它的创建者或管理员可以启动',
+    start: '启动',
+    retry: '重试',
+    startA11y: (name: string) => `启动 ${name}`,
+    startFailed: '没能启动，请重试',
+    notAllowed: '你没有启动这位专家的权限',
+  },
   usage: {
     title: 'Token 统计',
     range: '统计范围',
@@ -1200,6 +1214,25 @@ const en: Dict = {
     errorTitle: 'Could not load experts',
     // Experts reached through a connected bridge link to another Octop.
     remoteTag: (connection: string) => (connection ? `Remote · ${connection}` : 'Remote'),
+  },
+  expertRuntime: {
+    status: {
+      stopped: 'Stopped',
+      failed: 'Failed to start',
+      starting: 'Starting',
+      stopping: 'Stopping',
+    },
+    stoppedTitle: 'This expert is stopped',
+    failedTitle: 'This expert failed to start',
+    startingTitle: 'Starting this expert',
+    stoppingTitle: 'This expert is stopping',
+    startHint: 'Start it to chat',
+    ownerOnlyHint: 'Only its owner or an admin can start it',
+    start: 'Start',
+    retry: 'Retry',
+    startA11y: (name: string) => `Start ${name}`,
+    startFailed: 'Could not start it. Try again.',
+    notAllowed: 'You do not have permission to start this expert',
   },
   usage: {
     title: 'Token usage',

@@ -6,6 +6,7 @@ import { ChevronDown } from 'lucide-react-native';
 
 import { ScreenHeader, TOP_EDGES } from '@/platform/screen-header';
 import { useTabBarFootprint } from '@/platform/tab-bar';
+import { AgentRuntimeBanner } from '@/components/AgentRuntimeBanner';
 import { BottomSheet } from '@/components/BottomSheet';
 import { ChatInput } from '@/components/ChatInput';
 import { SuggestionPill } from '@/components/ChatPieces';
@@ -34,6 +35,7 @@ import {
 import { putChatHandoff } from '@/features/chat-handoff';
 import { composerDrafts } from '@/features/composer-drafts';
 import { readLastAgentId, writeLastAgentId } from '@/features/last-agent-store';
+import { useAgentRuntime } from '@/features/useAgentRuntime';
 import { useImageAttachments } from '@/features/useImageAttachments';
 import { useI18n } from '@/i18n/I18nProvider';
 import { remoteExpertTag } from '@/utils/remote-expert';
@@ -75,6 +77,9 @@ export default function ChatHomeScreen() {
   // Uploads target the selected expert's workspace; switching experts drops chips.
   const attachmentFlow = useImageAttachments(selected?.agent_id ?? 'main');
   const clearAttachments = attachmentFlow.clear;
+  // A stopped or failed pick says so above the composer instead of letting
+  // the first message fail in the thread.
+  const runtime = useAgentRuntime(selected?.agent_id ?? null, selected);
   // Bumped by "new conversation": this screen already is a blank chat, so it
   // resets and replays its entrance in place instead of pushing an empty page.
   const [freshKey, setFreshKey] = useState(0);
@@ -518,6 +523,16 @@ export default function ChatHomeScreen() {
           )}
           {holdForResume ? null : (
             <View style={[styles.inputWrap, gutters]}>
+              {selected ? (
+                <AgentRuntimeBanner
+                  agentName={selected.name}
+                  phase={runtime.phase}
+                  lastError={runtime.lastError}
+                  canManage={runtime.canManage}
+                  actionError={runtime.actionError}
+                  onStart={() => void runtime.start()}
+                />
+              ) : null}
               <ChatInput
                 // A new conversation starts with an empty composer.
                 key={freshKey}
@@ -530,7 +545,7 @@ export default function ChatHomeScreen() {
                     attachmentFlow.pending.filter(p => p.status === 'ready').map(p => p.id),
                   )
                 }
-                canSend={selected !== null}
+                canSend={selected !== null && !runtime.blocked}
                 onPickImages={selected ? attachmentFlow.pick : undefined}
                 pendingAttachments={attachmentFlow.pending}
                 onRemovePending={attachmentFlow.remove}

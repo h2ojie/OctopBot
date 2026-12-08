@@ -1,8 +1,8 @@
 import { RefreshControl, ScrollView, StyleSheet, View } from 'react-native';
 import { Search, Users } from 'lucide-react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { useCallback, useEffect, useMemo, useState } from 'react';
-import { useRouter } from 'expo-router';
+import { useCallback, useMemo, useState } from 'react';
+import { useFocusEffect, useRouter } from 'expo-router';
 
 import { ScreenHeader, TOP_EDGES } from '@/platform/screen-header';
 import { useTabBarFootprint } from '@/platform/tab-bar';
@@ -10,6 +10,7 @@ import { AgentAvatar } from '@/components/AgentAvatar';
 import { ListGroup, ListRow } from '@/components/List';
 import { EmptyState, LoadErrorState, RefreshNotice, SkeletonList } from '@/components/ListStates';
 import { SearchField } from '@/components/SearchField';
+import { agentRuntimePhase } from '@/core/agent-runtime';
 import type { AgentSummary } from '@/core/api/types';
 import { classifyLoadError, type LoadErrorKind } from '@/core/api/load-error';
 import { createRequestSequence } from '@/core/request-sequence';
@@ -69,9 +70,8 @@ export default function ExpertsScreen() {
       });
   }, [ready, user, httpClient, requests]);
 
-  useEffect(() => {
-    load();
-  }, [load]);
+  // Re-read on focus: an expert started from its chat shows as running here.
+  useFocusEffect(load);
 
   const refresh = () => {
     setRefreshing(true);
@@ -141,14 +141,25 @@ export default function ExpertsScreen() {
             <ListGroup key={group.key} header={showGroupHeaders ? group.label : undefined}>
               {group.agents.map((agent, index) => {
                 // A stopped expert is not an error state: it stays in the
-                // list and recedes instead of being labelled twice over.
+                // list and recedes, with its state as the trailing value.
+                // Its chat offers Start / Retry; a failed start shows why.
+                const phase = agentRuntimePhase(agent.state);
                 const muted = agent.state !== 'running';
+                const status =
+                  phase === 'running' || phase === 'unknown'
+                    ? undefined
+                    : strings.expertRuntime.status[phase];
+                const subtitle =
+                  phase === 'failed' && agent.last_error
+                    ? agent.last_error
+                    : (agent.description ?? undefined);
                 return (
                   <ListRow
                     tag={remoteExpertTag(agent, strings.experts.remoteTag)}
                     key={agent.agent_id}
                     title={agent.name}
-                    subtitle={agent.description ?? undefined}
+                    subtitle={subtitle}
+                    value={status}
                     leading={
                       <AgentAvatar
                         name={agent.name}

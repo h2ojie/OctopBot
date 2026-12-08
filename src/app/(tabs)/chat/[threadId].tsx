@@ -35,6 +35,7 @@ import Markdown, { MarkdownIt } from 'react-native-markdown-display';
 import { ScreenHeader, TOP_EDGES } from '@/platform/screen-header';
 import { useTabBarFootprint } from '@/platform/tab-bar';
 import { ChatInput } from '@/components/ChatInput';
+import { AgentRuntimeBanner } from '@/components/AgentRuntimeBanner';
 import { ChatSkeleton, EmptyState } from '@/components/ListStates';
 import { ProcessCard, SpeakerLabel, UserBubble, type BubbleImage } from '@/components/ChatPieces';
 import { CodeFence, InlineCode } from '@/components/MarkdownCode';
@@ -46,6 +47,7 @@ import { mediaPreviewPath } from '@/core/api/attachments';
 import { ChatApi, type HitlDecision } from '@/core/api/chat';
 import { processCountsFromHistory, ThreadsApi } from '@/core/api/threads';
 import type { HistoryMessage, ServerFrame, TurnAttachment } from '@/core/api/types';
+import { isAgentUnavailableCode } from '@/core/agent-runtime';
 import { ChatSocket, type ChatConnectionStatus } from '@/core/chat/chat-socket';
 import {
   historyRetryDelay,
@@ -79,6 +81,7 @@ import { liveThreadActivity, type ThreadActivity } from '@/core/chat/thread-acti
 import { useAppShell } from '@/features/app-shell';
 import { useAuth } from '@/features/auth';
 import { useChatPreferences } from '@/features/chat-preferences-context';
+import { useAgentRuntime } from '@/features/useAgentRuntime';
 import { useNotifications } from '@/features/notifications-context';
 import { useDeviceTools } from '@/features/device-tools-context';
 import { markFreshChatRise } from '@/features/chat-entry';
@@ -225,6 +228,10 @@ export default function ThreadScreen() {
   const navigation = useNavigation<TransitionAwareNavigation>();
   // Defaults to the default expert on a fresh server install.
   const agentId = params.agent ?? 'main';
+  // A stopped or failed expert rejects turns; the banner over the composer
+  // says so and offers Start / Retry to its owner.
+  const runtime = useAgentRuntime(agentId);
+  const refreshRuntime = runtime.refresh;
   const attachmentFlow = useImageAttachments(agentId);
   // Draft handoffs carry already-uploaded chips staged on the home composer.
   useEffect(() => {
@@ -647,6 +654,10 @@ export default function ThreadScreen() {
       }
       // Buffered text lands before any terminal / structural frame.
       flushTokens();
+      if (frame.type === 'error' && isAgentUnavailableCode(frame.error_code)) {
+        // The expert went down since the screen opened: show the banner.
+        void refreshRuntime();
+      }
       if (!foreign && endsStopWait(frame)) {
         // Disarm the stop watchdog here, not only in the state-watching
         // effect: while a blurred screen is frozen the effect cannot run,
@@ -669,7 +680,7 @@ export default function ThreadScreen() {
         at: Date.now(),
       });
     },
-    [flushTokens, notifyReply, agentId, playReplyHaptic],
+    [flushTokens, notifyReply, agentId, playReplyHaptic, refreshRuntime],
   );
 
   // httpClient flows through a ref: identity changes (logout, URL switch)
@@ -1725,6 +1736,14 @@ export default function ThreadScreen() {
             ) : null}
           </View>
           <View style={[styles.inputWrap, gutters]}>
+            <AgentRuntimeBanner
+              agentName={params.title ?? strings.chat.agentName}
+              phase={runtime.phase}
+              lastError={runtime.lastError}
+              canManage={runtime.canManage}
+              actionError={runtime.actionError}
+              onStart={() => void runtime.start()}
+            />
             <ChatInput
               onSend={sendWithAttachments}
               onPickImages={attachmentFlow.pick}
@@ -1738,6 +1757,7 @@ export default function ThreadScreen() {
               draftKey={composerDraftKey}
               canSend={
                 !chat.busy &&
+                !runtime.blocked &&
                 (connection === 'open' ||
                   connection === 'connecting' ||
                   connection === 'reconnecting' ||
