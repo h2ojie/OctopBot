@@ -224,6 +224,8 @@ export interface HistoryPage {
   turn_active: boolean;
   /** The open approval / question of a paused turn, or null. */
   hitl_pending: HitlPendingPayload | null;
+  /** Chat-wide approval policy; absent on servers without session policies. */
+  hitl_policy?: unknown;
 }
 
 /** `hitl_pending` of a history page: what is needed to answer the pause. */

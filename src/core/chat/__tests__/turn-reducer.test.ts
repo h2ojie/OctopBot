@@ -130,7 +130,7 @@ describe('reduceChatTurn', () => {
       defaults: { hitlTitle: 'Confirm', sendFailed: 'failed' },
     });
     expect(state.hitl).toMatchObject({ pendingId: 'p-1', summary: 'Allow shell?' });
-    expect(state.hitl?.detail).toContain('bash');
+    expect(state.hitl?.calls).toEqual([{ name: 'bash', primary: [], extra: [] }]);
     expect(state.busy).toBe(true);
 
     state = reduceChatTurn(initialChatTurnState(), {
@@ -348,6 +348,35 @@ describe('interactive HITL question cards', () => {
     expect(parsed.allowedDecisions).toEqual(['approve', 'reject']);
     expect(parsed.actions).toHaveLength(1);
     expect(parsed.summary).toBe('Write the file?');
+    expect(parsed.calls).toEqual([
+      {
+        name: 'write_file',
+        actionIndex: 0,
+        primary: [{ key: 'path', value: '/tmp/x' }],
+        extra: [],
+      },
+    ]);
+  });
+
+  it('never uses the machine args dump as the card headline', () => {
+    const parsed = parseHitlRequest(
+      {
+        pending_id: 'p-4',
+        description: 'Tool execution requires approval\n\nTool: execute\nArgs: {"command": "ls"}',
+        action_requests: [
+          {
+            name: 'execute',
+            args: { command: 'ls' },
+            description:
+              'Tool execution requires approval\n\nTool: execute\nArgs: {"command": "ls"}',
+          },
+        ],
+      },
+      'Confirmation needed',
+    );
+    expect(parsed.summary).toBe('Confirmation needed');
+    expect(parsed.calls[0]).toMatchObject({ name: 'execute', description: undefined });
+    expect(parsed.calls[0]?.primary).toEqual([{ key: 'command', value: 'ls' }]);
   });
 
   it('keeps one action spec per action request so every one gets a decision', () => {

@@ -1,4 +1,5 @@
 import { turnAttachmentsFromInbound } from './attachments';
+import type { HitlSessionPolicy } from '../chat/hitl-policy';
 import type { HttpClient } from './http';
 import { agentPath } from './paths';
 import type {
@@ -23,6 +24,7 @@ export interface ThreadUpdate {
   model_ref?: string;
   reasoning_mode?: ReasoningMode;
   conversation_mode?: ConversationMode;
+  hitl_policy?: HitlSessionPolicy;
 }
 
 /** New-thread marker returned by create(). */

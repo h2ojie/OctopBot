@@ -1,0 +1,40 @@
+# Tool approval: readable card → allow the tool for this chat → turn
+# confirmations back on from the composer notice.
+# Requires a logged-in session (octopbot://dev-session when needed), tool
+# approval enabled on the server, and an agent whose model calls a gated tool
+# (e.g. `execute`) for the prompt below.
+appId: com.tencent.octopbot
+---
+- launchApp
+- extendedWaitUntil:
+    visible:
+      id: 'composer-input'
+    timeout: 180000
+- tapOn:
+    id: 'composer-input'
+- inputText: 'run ls in the workspace'
+- tapOn:
+    id: 'composer-send'
+# The card names the tool and shows its command, not a JSON dump.
+- extendedWaitUntil:
+    visible:
+      id: 'hitl-approve-once'
+    timeout: 120000
+- assertVisible:
+    id: 'hitl-args-0'
+- tapOn:
+    id: 'hitl-allow-tools'
+- extendedWaitUntil:
+    visible:
+      id: 'hitl-policy-notice'
+    timeout: 30000
+- extendedWaitUntil:
+    visible:
+      id: 'composer-voice'
+    timeout: 120000
+- tapOn:
+    id: 'hitl-policy-reset'
+- extendedWaitUntil:
+    notVisible:
+      id: 'hitl-policy-notice'
+    timeout: 30000

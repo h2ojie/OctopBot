@@ -70,6 +70,15 @@ import {
   stripCitationMarkers,
   type KnowledgeCitation,
 } from '@/core/chat/knowledge-citations';
+import {
+  isBypassPolicy,
+  nextSessionPolicy,
+  parseHitlSessionPolicy,
+  sessionApprovalTools,
+  ASK_POLICY,
+  type HitlSessionChoice,
+  type HitlSessionPolicy,
+} from '@/core/chat/hitl-policy';
 import { emptyProcessCounts } from '@/core/chat/process-counts';
 import { markdownPlainText } from '@/core/chat/plain-text';
 import { createReplyHapticTracker, type ReplyHaptic } from '@/core/chat/reply-haptics';
@@ -91,6 +100,7 @@ import {
   reduceChatTurn,
   type ChatTurn,
   type HitlActionSpec,
+  type HitlCallView,
   type HitlCardQuestion,
   type HitlDecisionType,
 } from '@/core/chat/turn-reducer';
@@ -99,12 +109,14 @@ import { useAppShell } from '@/features/app-shell';
 import { useAuth } from '@/features/auth';
 import { useChatPreferences } from '@/features/chat-preferences-context';
 import { useAgentRuntime } from '@/features/useAgentRuntime';
+import { HitlCallSummary, HitlPolicyNotice, HitlSessionChoices } from '@/features/chat-hitl';
 import { useNotifications } from '@/features/notifications-context';
 import { useDeviceTools } from '@/features/device-tools-context';
 import { markFreshChatRise } from '@/features/chat-entry';
 import { takeChatHandoff } from '@/features/chat-handoff';
 import { useImageAttachments } from '@/features/useImageAttachments';
 import { useThreadShare } from '@/features/useThreadShare';
+import { useToolLabel } from '@/features/tool-labels';
 import { useTransitionGate, type TransitionAwareNavigation } from '@/features/use-transition-gate';
 import { useI18n } from '@/i18n/I18nProvider';
 import { ActionSheet, type ActionSheetItem } from '@/platform/action-sheet';
@@ -179,6 +191,8 @@ interface HitlAnswer {
   message?: string;
   /** Keyed by `String(actionIndex)`; `HITL_PLAIN_CHOICE_KEY` for a plain approval. */
   choices: Record<string, HitlChoice>;
+  /** Approve every action and stop asking for these (or all) tools in this chat. */
+  session?: HitlSessionChoice;
 }
 
 /** Join per-question answers the way the IM channel does: `Answered: a; b`. */
@@ -351,6 +365,17 @@ export default function ThreadScreen() {
       [presentedThreadId, presentThread],
     ),
   );
+  const toolLabel = useToolLabel();
+  // Chat-wide tool-approval policy of the open thread: undefined until known,
+  // null when the server keeps no such policy (cards then offer approve /
+  // reject only).
+  const [policyState, setPolicyState] = useState<{
+    threadId: string;
+    policy: HitlSessionPolicy | null;
+  } | null>(null);
+  const hitlPolicy =
+    policyState !== null && policyState.threadId === chat.threadId ? policyState.policy : undefined;
+  const [policyResetting, setPolicyResetting] = useState(false);
   const [connection, setConnection] = useState<ChatConnectionStatus>('idle');
   // Reopening a thread: skeleton while the history loads, inline Retry when
   // it cannot be read (the header only reports the socket).
@@ -751,6 +776,33 @@ export default function ThreadScreen() {
     httpClientRef.current = httpClient;
   }, [httpClient]);
 
+  // A thread started here has no history response to read the policy from:
+  // look it up once an approval card needs to know whether to offer the
+  // chat-wide choices.
+  const policyProbeThread =
+    chat.hitl !== null && !chat.hitl.deviceCall && hitlPolicy === undefined ? chat.threadId : null;
+  useEffect(() => {
+    if (!policyProbeThread) {
+      return undefined;
+    }
+    let alive = true;
+    new ThreadsApi(httpClientRef.current)
+      .history(agentId, policyProbeThread, { limit: 1 })
+      .then(page => {
+        if (alive) {
+          setPolicyState({
+            threadId: policyProbeThread,
+            policy: parseHitlSessionPolicy(page.hitl_policy),
+          });
+        }
+      })
+      // Unknown stays unknown: the card keeps approve / reject only.
+      .catch(() => undefined);
+    return () => {
+      alive = false;
+    };
+  }, [agentId, policyProbeThread]);
+
   useEffect(() => {
     if (!baseUrl || !user) {
       return;
@@ -910,6 +962,7 @@ export default function ThreadScreen() {
           page.hasMore,
         );
         setOlderState(olderOffsetRef.current === null ? 'none' : 'more');
+        setPolicyState({ threadId, policy: parseHitlSessionPolicy(page.hitl_policy) });
         applyHistory(threadId, page, page.messages);
         setHistoryStatus('idle');
         instantScrollRef.current = true;
@@ -1267,8 +1320,16 @@ export default function ThreadScreen() {
     // One decision per action request — the server checks
     // `len(decisions) == len(action_requests)`.
     const actions = pending?.actions ?? [];
-    const decisions: HitlDecision[] =
-      actions.length > 0
+    // A chat-wide choice approves every action and stores the policy on the
+    // thread before the run continues.
+    const sessionTools = answer.session ? sessionApprovalTools(actions) : null;
+    const nextPolicy =
+      answer.session && sessionTools
+        ? nextSessionPolicy(hitlPolicy, answer.session, sessionTools)
+        : undefined;
+    const decisions: HitlDecision[] = nextPolicy
+      ? actions.map(() => ({ type: 'approve' }))
+      : actions.length > 0
         ? actions.map((action, index) => {
             const explicit = answer.choices[String(index)];
             if (action.name === ASK_USER_TOOL_NAME) {
@@ -1292,6 +1353,9 @@ export default function ThreadScreen() {
                 : { type: 'approve' },
             ];
     dispatch({ type: 'hitlDecide', userMessage: answer.message, at: Date.now() });
+    if (nextPolicy) {
+      setPolicyState({ threadId, policy: nextPolicy });
+    }
     const controller = new AbortController();
     hitlAbortRef.current = controller;
     const run = { timedOut: false, sawTerminal: false };
@@ -1303,7 +1367,7 @@ export default function ThreadScreen() {
       try {
         await new ChatApi(httpClientRef.current).resumeHitl(
           agentId,
-          { thread_id: threadId, pending_id: pendingId, decisions },
+          { thread_id: threadId, pending_id: pendingId, decisions, hitl_policy: nextPolicy },
           frame => {
             // Late frames after abort / unmount are ignored.
             if (controller.signal.aborted) {
@@ -1337,6 +1401,13 @@ export default function ThreadScreen() {
             message: stringsRef.current.chat.hitlFailed,
             restore: pending ?? null,
           });
+          if (nextPolicy) {
+            // Whether the server stored the policy is unknown now; forget the
+            // optimistic value so the restored card looks it up again.
+            setPolicyState(null);
+          }
+          reloadHistoryRef.current?.();
+          return;
         }
       } finally {
         clearTimeout(timeout);
@@ -1346,6 +1417,29 @@ export default function ThreadScreen() {
         decidingRef.current = false;
       }
     })();
+  };
+
+  // Back to asking before every tool in this chat (the composer notice).
+  const resetHitlPolicy = () => {
+    const threadId = threadRef.current;
+    if (!threadId || policyResetting) {
+      return;
+    }
+    haptics.selection();
+    setPolicyResetting(true);
+    new ThreadsApi(httpClientRef.current)
+      .update(agentId, threadId, { hitl_policy: ASK_POLICY })
+      .then(row => {
+        const echoed = parseHitlSessionPolicy((row as { hitl_policy?: unknown }).hitl_policy);
+        setPolicyState({ threadId, policy: echoed ?? ASK_POLICY });
+      })
+      .catch(() => {
+        haptics.notify('error');
+        Alert.alert(stringsRef.current.chat.hitlPolicyResetFailed);
+      })
+      .finally(() => {
+        setPolicyResetting(false);
+      });
   };
 
   const onScroll = (event: NativeSyntheticEvent<NativeScrollEvent>) => {
@@ -1792,6 +1886,7 @@ export default function ThreadScreen() {
             steps={chat.trace}
             defaultExpanded={chatPreferences.expandThinking}
             onToggle={onProcessToggle}
+            labelTool={toolLabel}
           />
         ) : null}
         {showTyping ? <TypingDots label={strings.chat.replying} /> : null}
@@ -1842,6 +1937,11 @@ export default function ThreadScreen() {
             questions={item.questions}
             allowedDecisions={item.allowedDecisions}
             actions={item.actions}
+            calls={item.calls}
+            toolLabel={toolLabel}
+            sessionTools={
+              hitlPolicy && !chat.hitl?.deviceCall ? sessionApprovalTools(item.actions) : null
+            }
             approveLabel={strings.chat.hitlApprove}
             rejectLabel={strings.chat.hitlReject}
             submitLabel={strings.chat.hitlSubmit}
@@ -1861,6 +1961,7 @@ export default function ThreadScreen() {
               thinking={item.process.thinking}
               steps={item.process.steps}
               onToggle={onProcessToggle}
+              labelTool={toolLabel}
             />
             {card}
           </View>
@@ -1884,6 +1985,7 @@ export default function ThreadScreen() {
             onProcessToggle={onProcessToggle}
             citations={item.citations}
             onOpenCitation={openCitation}
+            labelTool={toolLabel}
             onRegenerate={prompt ? () => retrySend(prompt.text, prompt.attachments) : undefined}
             onMenu={openMessageMenu}
           />
@@ -2066,6 +2168,13 @@ export default function ThreadScreen() {
               actionError={runtime.actionError}
               onStart={() => void runtime.start()}
             />
+            {hitlPolicy && isBypassPolicy(hitlPolicy) ? (
+              <HitlPolicyNotice
+                policy={hitlPolicy}
+                resetting={policyResetting}
+                onReset={resetHitlPolicy}
+              />
+            ) : null}
             <ChatInput
               ref={composerRef}
               onSend={sendWithAttachments}
@@ -2259,6 +2368,7 @@ const AssistantTurnItem = memo(function AssistantTurnItem({
   onProcessToggle,
   citations,
   onOpenCitation,
+  labelTool,
   onRegenerate,
   speaker,
   onMenu,
@@ -2275,6 +2385,7 @@ const AssistantTurnItem = memo(function AssistantTurnItem({
   /** Knowledge documents the answer drew on, shown as chips under it. */
   citations?: KnowledgeCitation[];
   onOpenCitation: (citation: KnowledgeCitation) => void;
+  labelTool?: (name: string) => string;
   /** Re-asks the same prompt; only the newest answer offers it. */
   onRegenerate?: () => void;
   speaker: string;
@@ -2317,6 +2428,7 @@ const AssistantTurnItem = memo(function AssistantTurnItem({
           thinking={process.thinking}
           steps={process.steps}
           onToggle={onProcessToggle}
+          labelTool={labelTool}
         />
       ) : null}
       {/* Not an accessibility element itself: links inside stay reachable, and
@@ -2423,6 +2535,9 @@ const HitlCard = memo(function HitlCard({
   questions,
   allowedDecisions,
   actions,
+  calls,
+  toolLabel,
+  sessionTools,
   approveLabel,
   rejectLabel,
   submitLabel,
@@ -2437,6 +2552,11 @@ const HitlCard = memo(function HitlCard({
   questions?: HitlCardQuestion[];
   allowedDecisions?: HitlDecisionType[];
   actions?: HitlActionSpec[];
+  /** Readable tool calls of the pause (localized name, key arguments). */
+  calls?: HitlCallView[];
+  toolLabel: (name: string) => string;
+  /** Tools a chat-wide choice would allow; null hides those choices. */
+  sessionTools: string[] | null;
   approveLabel: string;
   rejectLabel: string;
   submitLabel: string;
@@ -2615,6 +2735,23 @@ const HitlCard = memo(function HitlCard({
   const showApprove = !allowedDecisions || allowedDecisions.includes('approve');
   const showReject = !allowedDecisions || allowedDecisions.includes('reject');
   const plainApproval = !showQuestionFlow && decisionRows.length === 0;
+  // Every action is an approvable tool and the server keeps a chat policy:
+  // one set of four answers covers the whole pause, as on the dashboard.
+  const sessionChoices =
+    !showQuestionFlow &&
+    sessionTools !== null &&
+    sessionTools.length > 0 &&
+    indexedActions.length > 0;
+  const callFor = (index: number) => calls?.find(call => call.actionIndex === index);
+  const legacyCalls = (calls ?? []).filter(call => call.actionIndex === undefined);
+  const decideAll = (choice: HitlChoice, session?: HitlSessionChoice) => {
+    haptics.impact('light');
+    const all: Record<string, HitlChoice> = {};
+    for (const { index } of indexedActions) {
+      all[String(index)] = choice;
+    }
+    onDecide({ choices: all, session });
+  };
 
   return (
     <View
@@ -2630,6 +2767,38 @@ const HitlCard = memo(function HitlCard({
           {detail ? (
             <Text style={[styles.hitlDetail, { color: tokens.textSecondary }]}>{detail}</Text>
           ) : null}
+          {plainApproval
+            ? legacyCalls.map(call => (
+                <HitlCallSummary key={`call-${call.name}`} call={call} toolLabel={toolLabel} />
+              ))
+            : null}
+        </>
+      ) : null}
+
+      {sessionChoices ? (
+        <>
+          {indexedActions.map(({ action, index }) => {
+            const call = callFor(index);
+            return call ? (
+              <HitlCallSummary key={`call-${index}`} call={call} toolLabel={toolLabel} />
+            ) : (
+              <Text
+                key={`call-${index}`}
+                style={[styles.hitlDecisionName, { color: tokens.textSecondary }]}
+              >
+                {toolLabel(action.name)}
+              </Text>
+            );
+          })}
+          <HitlSessionChoices
+            toolCount={sessionTools.length}
+            showReject={indexedActions.every(({ action }) =>
+              action.allowedDecisions.includes('reject'),
+            )}
+            onApprove={() => decideAll('approve')}
+            onSession={choice => decideAll('approve', choice)}
+            onReject={() => decideAll('reject')}
+          />
         </>
       ) : null}
 
@@ -2794,7 +2963,7 @@ const HitlCard = memo(function HitlCard({
         </View>
       ) : null}
 
-      {decisionRows.length > 0 ? (
+      {decisionRows.length > 0 && !sessionChoices ? (
         <View style={styles.hitlDecisionRows}>
           {decisionRows.map(({ action, index }) => {
             const selected = choices[String(index)];
@@ -2805,11 +2974,16 @@ const HitlCard = memo(function HitlCard({
               : `hitl-action-${action.name}`;
             const rejectSelected = !immediateDecision && selected === 'reject';
             const approveSelected = immediateDecision || selected === 'approve';
+            const call = isAskAction ? undefined : callFor(index);
             return (
               <View key={`action-${index}`} style={styles.hitlDecisionRow}>
-                <Text style={[styles.hitlDecisionName, { color: tokens.textSecondary }]}>
-                  {action.name}
-                </Text>
+                {call ? (
+                  <HitlCallSummary call={call} toolLabel={toolLabel} />
+                ) : (
+                  <Text style={[styles.hitlDecisionName, { color: tokens.textSecondary }]}>
+                    {toolLabel(action.name)}
+                  </Text>
+                )}
                 <View style={styles.hitlActions}>
                   {action.allowedDecisions.includes('reject') ? (
                     <PressableScale
@@ -2870,7 +3044,7 @@ const HitlCard = memo(function HitlCard({
         </View>
       ) : null}
 
-      {needsSubmitButton ? (
+      {needsSubmitButton && !sessionChoices ? (
         <PressableScale
           accessibilityRole="button"
           accessibilityState={{ disabled: !canSubmit }}

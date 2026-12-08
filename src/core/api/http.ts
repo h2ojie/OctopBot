@@ -40,6 +40,8 @@ interface RequestOptions {
   signal?: AbortSignal;
   /** Overrides the client's default timeout for a slow endpoint. */
   timeoutMs?: number;
+  /** Extra request headers (e.g. `Accept-Language` for localized catalogs). */
+  headers?: Record<string, string>;
 }
 
 const DEFAULT_TIMEOUT_MS = 15_000;
@@ -72,7 +74,12 @@ export class HttpClient {
    */
   async get<T>(
     path: string,
-    options: { anonymous?: boolean; signal?: AbortSignal; timeoutMs?: number } = {},
+    options: {
+      anonymous?: boolean;
+      signal?: AbortSignal;
+      timeoutMs?: number;
+      headers?: Record<string, string>;
+    } = {},
   ): Promise<T> {
     try {
       return await this.request<T>(path, { method: 'GET', ...options });
@@ -201,6 +208,7 @@ export class HttpClient {
       suppressUnauthorized = false,
       signal,
       timeoutMs,
+      headers,
     } = options;
     return this.sendJson<T>(path, {
       method,
@@ -210,6 +218,7 @@ export class HttpClient {
       suppressUnauthorized,
       signal,
       timeoutMs,
+      headers,
     });
   }
 
@@ -242,11 +251,12 @@ export class HttpClient {
       suppressUnauthorized?: boolean;
       signal?: AbortSignal;
       timeoutMs?: number;
+      headers?: Record<string, string>;
     },
   ): Promise<T> {
     const { method, body, contentType, anonymous, suppressUnauthorized, signal, timeoutMs } =
       options;
-    const headers: Record<string, string> = { Accept: 'application/json' };
+    const headers: Record<string, string> = { ...options.headers, Accept: 'application/json' };
     if (contentType) {
       headers['Content-Type'] = contentType;
     }

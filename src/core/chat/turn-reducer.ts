@@ -5,6 +5,7 @@
 
 import type { HitlRequest, ServerFrame, TurnAttachment } from '../api/types';
 import { mergeChatFiles, type ChatFile } from './chat-files';
+import { hitlCallViews, isMachineHitlDescription, type HitlCallView } from './hitl-view';
 import {
   applyProcessFrame,
   emptyProcessCounts,
@@ -26,7 +27,7 @@ import {
   type KnowledgeCitation,
 } from './knowledge-citations';
 
-export type { KnowledgeCitation, TurnProcess };
+export type { KnowledgeCitation, TurnProcess, HitlCallView };
 
 /** Decisions the resume endpoint accepts (`_DECISION_TYPES` on the server). */
 export type HitlDecisionType = 'approve' | 'reject' | 'respond' | 'edit';
@@ -101,6 +102,8 @@ export type ChatTurn =
       questions?: HitlCardQuestion[];
       allowedDecisions?: HitlDecisionType[];
       actions?: HitlActionSpec[];
+      /** Tool calls of the pause, readable form (see `hitl-view`). */
+      calls?: HitlCallView[];
       process?: TurnProcess;
     };
 
@@ -115,6 +118,8 @@ export interface HitlPending {
   allowedDecisions?: HitlDecisionType[];
   /** One entry per action request — one decision each is sent on resume. */
   actions?: HitlActionSpec[];
+  /** Tool calls of the pause, readable form (see `hitl-view`). */
+  calls?: HitlCallView[];
   process?: TurnProcess;
 }
 
@@ -414,38 +419,14 @@ function endResumed(state: ChatTurnState): ChatTurnState {
     : state;
 }
 
-function hitlSummary(
-  request: { pending_id: string; [key: string]: unknown },
-  fallback: string,
-): { summary: string; detail?: string } {
-  let summary = fallback;
-  if (typeof request.message === 'string' && request.message.trim()) {
-    summary = request.message;
-  } else if (typeof request.description === 'string' && request.description.trim()) {
-    summary = request.description;
-  }
-  const detailParts: string[] = [];
-  if (typeof request.tool === 'string' && request.tool.trim()) {
-    detailParts.push(request.tool);
-  } else if (typeof request.name === 'string' && request.name.trim()) {
-    detailParts.push(request.name);
-  }
-  if (typeof request.action === 'string' && request.action.trim()) {
-    detailParts.push(request.action);
-  }
-  const args = request.arguments ?? request.args;
-  if (args !== undefined) {
-    try {
-      const rendered = typeof args === 'string' ? args : JSON.stringify(args, null, 2);
-      if (rendered && rendered !== '{}' && rendered !== 'null') {
-        detailParts.push(rendered);
-      }
-    } catch {
-      // ignore non-serializable payloads
+/** Card headline: the pause's own prose when it has some, else the title. */
+function hitlSummary(request: HitlRequest, fallback: string): string {
+  for (const candidate of [request.message, request.description]) {
+    if (typeof candidate === 'string' && candidate.trim() && !isMachineHitlDescription(candidate)) {
+      return candidate.trim();
     }
   }
-  const detail = detailParts.length > 0 ? detailParts.join('\n') : undefined;
-  return { summary, detail };
+  return fallback;
 }
 
 const ASK_USER_TOOL_NAME = 'ask_user_question';
@@ -532,11 +513,11 @@ export function parseHitlRequest(
   questionFallbackTitle: string = fallbackTitle,
 ): {
   summary: string;
-  detail?: string;
   actionType: 'question' | 'approval';
   questions?: HitlCardQuestion[];
   allowedDecisions: HitlDecisionType[];
   actions: HitlActionSpec[];
+  calls: HitlCallView[];
 } {
   const actionRequests = Array.isArray(request.action_requests) ? request.action_requests : [];
   const reviewConfigs = Array.isArray(request.review_configs) ? request.review_configs : [];
@@ -562,6 +543,7 @@ export function parseHitlRequest(
       name === ASK_USER_TOOL_NAME ? ['respond'] : ['approve', 'reject'];
     return { name, allowedDecisions: allowed.length > 0 ? allowed : fallback };
   });
+  const calls = hitlCallViews(request);
 
   // Questions may ride on any number of ask actions — merge them in order.
   const questions: HitlCardQuestion[] = [];
@@ -586,6 +568,7 @@ export function parseHitlRequest(
       questions,
       allowedDecisions,
       actions,
+      calls,
     };
   }
 
@@ -597,12 +580,12 @@ export function parseHitlRequest(
       action.allowedDecisions = ['approve', 'reject'];
     }
   }
-  const { summary, detail } = hitlSummary(request, fallbackTitle);
+  const summary = hitlSummary(request, fallbackTitle);
   const allowedDecisions =
     actions.length > 0
       ? actions[0].allowedDecisions
       : (['approve', 'reject'] as HitlDecisionType[]);
-  return { summary, detail, actionType: 'approval', allowedDecisions, actions };
+  return { summary, actionType: 'approval', allowedDecisions, actions, calls };
 }
 
 function turnDedupeKey(turn: ChatTurn): string {
@@ -1057,6 +1040,7 @@ export function reduceChatTurn(state: ChatTurnState, action: ChatTurnAction): Ch
           questions: restore.questions,
           allowedDecisions: restore.allowedDecisions,
           actions: restore.actions,
+          calls: restore.calls,
           process: restore.process,
         });
       }
@@ -1249,11 +1233,11 @@ export function reduceChatTurn(state: ChatTurnState, action: ChatTurnAction): Ch
           const hitl: HitlPending = {
             pendingId,
             summary: parsed.summary,
-            detail: parsed.detail,
             actionType: parsed.actionType,
             questions: parsed.questions,
             allowedDecisions: parsed.allowedDecisions,
             actions: parsed.actions,
+            calls: parsed.calls,
             process: hitlProcess,
           };
           return {
@@ -1272,11 +1256,11 @@ export function reduceChatTurn(state: ChatTurnState, action: ChatTurnAction): Ch
                 id,
                 pendingId,
                 summary: parsed.summary,
-                detail: parsed.detail,
                 actionType: parsed.actionType,
                 questions: parsed.questions,
                 allowedDecisions: parsed.allowedDecisions,
                 actions: parsed.actions,
+                calls: parsed.calls,
                 process: hitlProcess,
               },
             ],

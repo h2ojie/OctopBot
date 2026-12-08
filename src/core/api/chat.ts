@@ -1,3 +1,4 @@
+import type { HitlSessionPolicy } from '../chat/hitl-policy';
 import { OctopApiError } from './errors';
 import type { FetchLike, HttpClient } from './http';
 import { SseParser } from './sse';
@@ -11,6 +12,8 @@ export interface HitlResumeBody {
   thread_id: string;
   decisions: HitlDecision[];
   pending_id?: string;
+  /** Chat-wide approval policy the server stores on the thread before resuming. */
+  hitl_policy?: HitlSessionPolicy;
 }
 
 export interface HitlResumeOptions {

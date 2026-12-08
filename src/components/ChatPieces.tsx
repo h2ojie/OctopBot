@@ -222,6 +222,7 @@ export function ProcessCard({
   steps,
   defaultExpanded = false,
   onToggle,
+  labelTool,
 }: {
   tools: number;
   thinking: number;
@@ -229,6 +230,8 @@ export function ProcessCard({
   steps?: ProcessStep[];
   /** Start open (the reader's "expand thinking" preference); a tap still folds it. */
   defaultExpanded?: boolean;
+  /** Localized display name for a tool step; the raw name shows without it. */
+  labelTool?: (name: string) => string;
   /** Reports the new state so the transcript can keep the body in view. */
   onToggle?: (expanded: boolean) => void;
 }) {
