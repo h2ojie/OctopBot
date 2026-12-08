@@ -1,12 +1,18 @@
 import type { AttachSource } from '@/core/api/attachments';
+import {
+  MAX_IMAGE_EDGE,
+  RESIZED_JPEG_QUALITY,
+  planImageResize,
+  type ResizePlan,
+} from '@/core/image-resize';
 
 /**
  * Image selection for chat attachments.
  *
- * The ONLY place expo-image-picker / expo-file-system are imported for
- * attachments (AGENTS.md wrapper hygiene). Native modules are required lazily
- * so a rebuild lag does not crash the app at import time — pick then fails
- * closed with `unavailable`.
+ * The ONLY place expo-image-picker / expo-image-manipulator / expo-file-system
+ * are imported for attachments (AGENTS.md wrapper hygiene). Native modules are
+ * required lazily so a rebuild lag does not crash the app at import time —
+ * pick then fails closed with `unavailable`, and downscaling is skipped.
  */
 
 export interface PickedImage {
@@ -42,6 +48,10 @@ const PICKER_OPTIONS = { mediaTypes: ['images' as const], quality: 0.85 };
 
 type ImagePickerModule = typeof import('expo-image-picker');
 type ImagePickerResult = import('expo-image-picker').ImagePickerResult;
+type ImagePickerAsset = import('expo-image-picker').ImagePickerAsset;
+type ImageManipulatorModule = typeof import('expo-image-manipulator');
+type ImageManipulatorContext = import('expo-image-manipulator').ImageManipulatorContext;
+type ImageRef = import('expo-image-manipulator').ImageRef;
 
 function loadImagePicker(): ImagePickerModule {
   try {
@@ -91,14 +101,62 @@ async function withByteSize(image: PickedImage): Promise<PickedImage> {
   }
 }
 
+/**
+ * Re-encodes a large photo so its longest edge is `MAX_IMAGE_EDGE`. The bound
+ * is applied while decoding (orientation already baked in), so a 12 MP image
+ * is never fully held in memory. Any failure — including a build without the
+ * native module — uploads the original instead.
+ */
+async function downscale(image: PickedImage, plan: ResizePlan): Promise<PickedImage> {
+  let manipulator: ImageManipulatorModule;
+  try {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports -- lazy: linked only after a native rebuild
+    manipulator = require('expo-image-manipulator') as ImageManipulatorModule;
+  } catch {
+    return image;
+  }
+  const { ImageManipulator, SaveFormat } = manipulator;
+  let context: ImageManipulatorContext | null = null;
+  let rendered: ImageRef | null = null;
+  try {
+    context = ImageManipulator.manipulate(image.uri, {
+      maxWidth: MAX_IMAGE_EDGE,
+      maxHeight: MAX_IMAGE_EDGE,
+    });
+    rendered = await context.renderAsync();
+    const saved = await rendered.saveAsync(
+      plan.format === 'png'
+        ? { format: SaveFormat.PNG }
+        : { format: SaveFormat.JPEG, compress: RESIZED_JPEG_QUALITY },
+    );
+    return { uri: saved.uri, filename: plan.filename, mimeType: plan.mimeType };
+  } catch {
+    return image;
+  } finally {
+    // Native bitmaps are freed now rather than whenever the JS GC runs.
+    rendered?.release();
+    context?.release();
+  }
+}
+
+/** Describes one picked asset, shrinking it first when it is a large photo. */
+async function prepare(asset: ImagePickerAsset, index: number, now: number): Promise<PickedImage> {
+  const image = describeAsset(asset, index, now);
+  const plan = planImageResize({
+    width: asset.width,
+    height: asset.height,
+    mimeType: image.mimeType,
+    filename: image.filename,
+  });
+  return withByteSize(plan ? await downscale(image, plan) : image);
+}
+
 async function finish(result: ImagePickerResult): Promise<PickedImage[]> {
   if (result.canceled) {
     return [];
   }
   const now = Date.now();
-  return Promise.all(
-    result.assets.map((asset, index) => withByteSize(describeAsset(asset, index, now))),
-  );
+  return Promise.all(result.assets.map((asset, index) => prepare(asset, index, now)));
 }
 
 /**

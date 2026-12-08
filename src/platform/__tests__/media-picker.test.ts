@@ -1,4 +1,5 @@
 import * as ImagePicker from 'expo-image-picker';
+import { ImageManipulator } from 'expo-image-manipulator';
 import { getInfoAsync } from 'expo-file-system/legacy';
 
 import { MediaPickerError, describeAsset, pickImages } from '../media-picker';
@@ -9,9 +10,24 @@ jest.mock('expo-image-picker', () => ({
   launchImageLibraryAsync: jest.fn(),
 }));
 jest.mock('expo-file-system/legacy', () => ({ getInfoAsync: jest.fn() }));
+jest.mock('expo-image-manipulator', () => ({
+  ImageManipulator: { manipulate: jest.fn() },
+  SaveFormat: { JPEG: 'jpeg', PNG: 'png', WEBP: 'webp' },
+}));
 
 const picker = jest.mocked(ImagePicker);
 const info = jest.mocked(getInfoAsync);
+const manipulate = jest.mocked(ImageManipulator.manipulate);
+
+/** A manipulator context whose render saves to `savedUri`. */
+function fakeContext(savedUri: string) {
+  const rendered = {
+    saveAsync: jest.fn(() => Promise.resolve({ uri: savedUri, width: 2048, height: 1536 })),
+    release: jest.fn(),
+  };
+  const context = { renderAsync: jest.fn(() => Promise.resolve(rendered)), release: jest.fn() };
+  return { context, rendered };
+}
 
 describe('describeAsset', () => {
   it('keeps picker-provided metadata', () => {
@@ -80,5 +96,92 @@ describe('pickImages', () => {
     picker.launchImageLibraryAsync.mockRejectedValue(new Error('no native module'));
     await expect(pickImages('library')).rejects.toBeInstanceOf(MediaPickerError);
     await expect(pickImages('library')).rejects.toMatchObject({ code: 'unavailable' });
+  });
+
+  it('shrinks a large photo before upload and reports the new size', async () => {
+    const { context, rendered } = fakeContext('file:///cache/small.jpg');
+    manipulate.mockReturnValue(context as unknown as ReturnType<typeof manipulate>);
+    picker.launchCameraAsync.mockResolvedValue({
+      canceled: false,
+      assets: [
+        {
+          uri: 'file:///big.heic',
+          fileName: 'big.heic',
+          mimeType: 'image/heic',
+          fileSize: 5_000_000,
+          width: 4032,
+          height: 3024,
+        },
+      ],
+    });
+    picker.requestCameraPermissionsAsync.mockResolvedValue({
+      granted: true,
+    } as ImagePicker.PermissionResponse);
+    info.mockResolvedValue({
+      exists: true,
+      size: 400_000,
+      uri: 'file:///cache/small.jpg',
+      isDirectory: false,
+      modificationTime: 0,
+    });
+    const [image] = await pickImages('camera');
+    expect(manipulate).toHaveBeenCalledWith('file:///big.heic', {
+      maxWidth: 2048,
+      maxHeight: 2048,
+    });
+    expect(rendered.saveAsync).toHaveBeenCalledWith({ format: 'jpeg', compress: 0.85 });
+    expect(image).toEqual({
+      uri: 'file:///cache/small.jpg',
+      filename: 'big.jpg',
+      mimeType: 'image/jpeg',
+      byteSize: 400_000,
+    });
+    expect(rendered.release).toHaveBeenCalled();
+    expect(context.release).toHaveBeenCalled();
+  });
+
+  it('keeps small photos untouched', async () => {
+    picker.launchImageLibraryAsync.mockResolvedValue({
+      canceled: false,
+      assets: [
+        {
+          uri: 'file:///s.png',
+          fileName: 's.png',
+          mimeType: 'image/png',
+          fileSize: 3,
+          width: 640,
+          height: 480,
+        },
+      ],
+    });
+    const [image] = await pickImages('library');
+    expect(manipulate).not.toHaveBeenCalled();
+    expect(image.uri).toBe('file:///s.png');
+  });
+
+  it('uploads the original when downscaling fails', async () => {
+    manipulate.mockImplementation(() => {
+      throw new Error('decode failed');
+    });
+    picker.launchImageLibraryAsync.mockResolvedValue({
+      canceled: false,
+      assets: [
+        {
+          uri: 'file:///big.jpg',
+          fileName: 'big.jpg',
+          mimeType: 'image/jpeg',
+          fileSize: 9,
+          width: 4000,
+          height: 3000,
+        },
+      ],
+    });
+    const [image] = await pickImages('library');
+    expect(image).toEqual({
+      uri: 'file:///big.jpg',
+      filename: 'big.jpg',
+      mimeType: 'image/jpeg',
+      byteSize: 9,
+    });
   });
 });
