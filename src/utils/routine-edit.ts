@@ -88,3 +88,38 @@ export function routinePatch(job: CronJob, draft: RoutineEditDraft): Partial<Cro
   }
   return Object.keys(patch).length > 0 ? patch : null;
 }
+
+/**
+ * Whether closing the create builder would throw typed input away: a prompt
+ * or a custom cron expression with more than whitespace in it.
+ */
+export function hasRoutineDraft(prompt: string, customExpr: string): boolean {
+  return prompt.trim().length > 0 || customExpr.trim().length > 0;
+}
+
+/**
+ * The builder's expert: the one picked in this sheet, else the one the last
+ * routine was created for, else the first. Ids that are no longer in the
+ * list are skipped.
+ */
+export function pickRoutineExpert<T extends { agent_id: string }>(
+  agents: readonly T[],
+  pickedId: string | null,
+  lastUsedId: string | null,
+): T | null {
+  return (
+    agents.find(agent => agent.agent_id === pickedId) ??
+    agents.find(agent => agent.agent_id === lastUsedId) ??
+    agents[0] ??
+    null
+  );
+}
+
+/**
+ * Put a row back where it was after a failed delete. The index is clamped,
+ * since the list may have changed while the request was in flight.
+ */
+export function reinsertJob<T>(jobs: readonly T[], job: T, index: number): T[] {
+  const at = index < 0 ? jobs.length : Math.min(index, jobs.length);
+  return [...jobs.slice(0, at), job, ...jobs.slice(at)];
+}

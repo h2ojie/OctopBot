@@ -36,6 +36,12 @@ interface BottomSheetProps {
   visible: boolean;
   /** Asked to close by the scrim, a swipe, the hardware back button or Done. */
   onClose: () => void;
+  /**
+   * Close guard for a sheet holding unsaved input. When set, the scrim, a
+   * swipe and the hardware back button call this instead of `onClose`, and a
+   * swipe settles back; the owner asks, then closes by flipping `visible`.
+   */
+  onRequestClose?: () => void;
   /** Fired once the sheet has finished sliding off screen. */
   onDismissed?: () => void;
   /** Fired once the modal is presented, e.g. to focus a field inside it. */
@@ -79,6 +85,7 @@ interface BottomSheetProps {
 export function BottomSheet({
   visible,
   onClose,
+  onRequestClose,
   onDismissed,
   onShow,
   dismissLabel,
@@ -110,6 +117,12 @@ export function BottomSheet({
   // reopened by a late effect run.
   const closing = useSharedValue(0);
   const gestureClosing = useRef(false);
+  // Mirrors `onRequestClose` for the pan worklet.
+  const guarded = useSharedValue(onRequestClose !== undefined);
+  useEffect(() => {
+    guarded.set(onRequestClose !== undefined);
+  }, [guarded, onRequestClose]);
+  const requestClose = onRequestClose ?? onClose;
 
   const duration = reduceMotion ? 0 : motion.sheet;
 
@@ -171,6 +184,10 @@ export function BottomSheet({
     onClose();
   }, [onClose]);
 
+  const askToClose = useCallback(() => {
+    onRequestClose?.();
+  }, [onRequestClose]);
+
   const pan = usePanGesture({
     // Vertical drags move the sheet; horizontal ones belong to the content.
     // The pair is [lower bound, upper bound] — it must straddle zero, or the
@@ -199,6 +216,12 @@ export function BottomSheet({
       }
       const released = Math.max(0, dragStart.get() + event.translationY);
       if (released > DISMISS_DISTANCE || event.velocityY > DISMISS_VELOCITY) {
+        if (guarded.get()) {
+          // Guarded: settle back and let the owner decide.
+          translate.set(withTiming(0, { duration: motion.state, easing: EASE_SHEET }));
+          scheduleOnRN(askToClose);
+          return;
+        }
         closing.set(1);
         // The sheet finishes its own exit here: the parent flips `visible`
         // in the same beat and must not start a second animation. Exit past
@@ -282,7 +305,7 @@ export function BottomSheet({
       animationType="none"
       statusBarTranslucent
       // Hardware back reaches the sheet, not the screen behind it.
-      onRequestClose={onClose}
+      onRequestClose={requestClose}
       onShow={onShow}
     >
       {/* A Modal is its own native root on Android; the drag needs a root
@@ -293,7 +316,7 @@ export function BottomSheet({
             accessibilityRole="button"
             accessibilityLabel={dismissLabel}
             style={[StyleSheet.absoluteFill, { backgroundColor: t.scrim }]}
-            onPress={onClose}
+            onPress={requestClose}
             testID={testID ? `${testID}-scrim` : undefined}
           />
         </Animated.View>

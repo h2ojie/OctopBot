@@ -26,8 +26,17 @@ onFlowError:
     visible:
       id: 'routine-builder'
     timeout: 15000
+# The expert row opens a picker only when there is more than one expert;
+# with one, it is already the choice.
 - tapOn:
-    id: 'routine-expert-KMC325'
+    id: 'routine-expert'
+- runFlow:
+    when:
+      visible:
+        id: 'routine-expert-picker'
+    commands:
+      - tapOn:
+          id: 'routine-expert-KMC325'
 - tapOn:
     id: 'routine-prompt'
 - inputText: 'E2E edit check'

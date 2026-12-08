@@ -3,7 +3,10 @@ import type { CronJob } from '@/core/api/types';
 import { CRON_PRESETS } from '../cron-trigger';
 import {
   editableSchedule,
+  hasRoutineDraft,
   isPromptEditable,
+  pickRoutineExpert,
+  reinsertJob,
   routinePatch,
   triggerForChoice,
 } from '../routine-edit';
@@ -94,5 +97,56 @@ describe('routinePatch', () => {
     const script = job({ task_type: 'script', prompt: 'print(1)' });
     expect(isPromptEditable(script)).toBe(false);
     expect(routinePatch(script, { name: 'Daily check', prompt: '', trigger: null })).toBeNull();
+  });
+});
+
+describe('hasRoutineDraft', () => {
+  it('is false for an untouched or whitespace-only draft', () => {
+    expect(hasRoutineDraft('', '')).toBe(false);
+    expect(hasRoutineDraft('  \n', ' ')).toBe(false);
+  });
+
+  it('is true once a prompt or a custom expression is typed', () => {
+    expect(hasRoutineDraft('Summarize my day', '')).toBe(true);
+    expect(hasRoutineDraft('', '0 9 * * *')).toBe(true);
+  });
+});
+
+describe('pickRoutineExpert', () => {
+  const agents = [{ agent_id: 'a' }, { agent_id: 'b' }, { agent_id: 'c' }];
+
+  it('prefers the pick made in this sheet', () => {
+    expect(pickRoutineExpert(agents, 'c', 'b')?.agent_id).toBe('c');
+  });
+
+  it('falls back to the last-used expert, then the first', () => {
+    expect(pickRoutineExpert(agents, null, 'b')?.agent_id).toBe('b');
+    expect(pickRoutineExpert(agents, null, null)?.agent_id).toBe('a');
+  });
+
+  it('skips ids that are no longer listed', () => {
+    expect(pickRoutineExpert(agents, 'gone', 'also-gone')?.agent_id).toBe('a');
+  });
+
+  it('is null without experts', () => {
+    expect(pickRoutineExpert([], 'a', 'b')).toBeNull();
+  });
+});
+
+describe('reinsertJob', () => {
+  it('puts the row back at its old position', () => {
+    expect(reinsertJob(['a', 'c'], 'b', 1)).toEqual(['a', 'b', 'c']);
+    expect(reinsertJob(['b', 'c'], 'a', 0)).toEqual(['a', 'b', 'c']);
+  });
+
+  it('clamps a position past the end and appends an unknown one', () => {
+    expect(reinsertJob(['a'], 'b', 5)).toEqual(['a', 'b']);
+    expect(reinsertJob(['a'], 'b', -1)).toEqual(['a', 'b']);
+  });
+
+  it('does not mutate the input', () => {
+    const jobs = ['a', 'c'];
+    reinsertJob(jobs, 'b', 1);
+    expect(jobs).toEqual(['a', 'c']);
   });
 });

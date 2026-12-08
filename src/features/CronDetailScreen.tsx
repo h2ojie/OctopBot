@@ -62,7 +62,9 @@ export function CronDetailScreen() {
   const [refreshing, setRefreshing] = useState(false);
   const [failed, setFailed] = useState(false);
   const [notFound, setNotFound] = useState(false);
-  const [runNowState, setRunNowState] = useState<'idle' | 'started' | 'failed'>('idle');
+  const [runNowState, setRunNowState] = useState<'idle' | 'starting' | 'started' | 'failed'>(
+    'idle',
+  );
   const [editOpen, setEditOpen] = useState(false);
   // Bumped per edit so the sheet remounts and seeds its draft from the
   // latest saved job.
@@ -137,7 +139,8 @@ export function CronDetailScreen() {
           if (fetchedAgent) {
             seedCronDetail(fetchedAgent, fetchedJob);
           }
-          setRunNowState('idle');
+          // A refresh mid-request must not re-enable Run now.
+          setRunNowState(state => (state === 'starting' ? state : 'idle'));
         } catch {
           if (isCancelled?.() || seq !== requestSeq.current) {
             return;
@@ -239,9 +242,11 @@ export function CronDetailScreen() {
   };
 
   const runNow = () => {
-    if (!job || !agentId) {
+    // One run per tap: a second request would start a second model turn.
+    if (!job || !agentId || runNowState === 'starting') {
       return;
     }
+    setRunNowState('starting');
     void new CronApi(httpClient)
       .runNow(agentId, job.id)
       .then(() => {
@@ -277,6 +282,7 @@ export function CronDetailScreen() {
         text: strings.automation.delete,
         style: 'destructive',
         onPress: () => {
+          setActionError(null);
           void new CronApi(httpClient)
             .remove(agentId, job.id)
             .then(() => {
@@ -468,12 +474,16 @@ export function CronDetailScreen() {
                 <SettingsRow
                   title={strings.automation.runNow}
                   value={
-                    runNowState === 'started'
-                      ? strings.automation.runNowStarted
-                      : runNowState === 'failed'
-                        ? strings.automation.runNowFailed
-                        : undefined
+                    runNowState === 'starting'
+                      ? strings.automation.runNowStarting
+                      : runNowState === 'started'
+                        ? strings.automation.runNowStarted
+                        : runNowState === 'failed'
+                          ? strings.automation.runNowFailed
+                          : undefined
                   }
+                  action
+                  disabled={runNowState === 'starting'}
                   onPress={runNow}
                   testID="cron-detail-run-now"
                 />

@@ -1,14 +1,14 @@
 import { useRef, useState } from 'react';
-import { StyleSheet, Text, TextInput, View } from 'react-native';
+import { Alert, StyleSheet, Text, TextInput, View } from 'react-native';
 
 import { BottomSheet } from '@/components/BottomSheet';
 import { ListGroup, ListRow } from '@/components/List';
-import { AgentAvatar } from '@/components/AgentAvatar';
 import { PressableScale } from '@/components/PressableScale';
 import { CronApi } from '@/core/api/knowledge';
 import type { AgentSummary, CronJob } from '@/core/api/types';
 import { useAuth } from '@/features/auth';
 import { useI18n } from '@/i18n/I18nProvider';
+import { ActionSheet } from '@/platform/action-sheet';
 import { INPUT_TEXT_METRICS } from '@/platform/font-metrics';
 import { haptics } from '@/platform/haptics';
 import { continuousCorners, layout, radius, typeScale, useTokens } from '@/theme';
@@ -21,10 +21,16 @@ import {
 import {
   ROUTINE_NAME_MAX_LENGTH,
   editableSchedule,
+  hasRoutineDraft,
   isPromptEditable,
+  pickRoutineExpert,
   routinePatch,
   triggerForChoice,
 } from '@/utils/routine-edit';
+
+// The expert the last routine was created for, so the next builder starts
+// there. Kept for the app session only.
+let lastUsedExpertId: string | null = null;
 
 const CHIP_HEIGHT = 36;
 const CHIP_SLOP = (layout.hitTarget - CHIP_HEIGHT) / 2;
@@ -49,7 +55,13 @@ type RoutineBuilderSheetProps = {
   visible: boolean;
   onClose: () => void;
 } & (
-  | { mode?: 'create'; agents: AgentSummary[]; onCreated: () => void }
+  | {
+      mode?: 'create';
+      agents: AgentSummary[];
+      /** Server timezone the presets run in, when known. */
+      timezone?: string | null;
+      onCreated: () => void;
+    }
   | {
       mode: 'edit';
       agentId: string;
@@ -83,6 +95,8 @@ export function RoutineBuilderSheet(props: RoutineBuilderSheetProps) {
     editing ? editableSchedule(editing.job.trigger) : null,
   );
   const [agentId, setAgentId] = useState<string | null>(null);
+  const [lastUsedId] = useState(() => lastUsedExpertId);
+  const [expertPickerOpen, setExpertPickerOpen] = useState(false);
   const [name, setName] = useState(() => editing?.job.name ?? '');
   const [prompt, setPrompt] = useState(() => editing?.job.prompt ?? '');
   const [schedule, setSchedule] = useState<ScheduleChoice>(
@@ -96,7 +110,8 @@ export function RoutineBuilderSheet(props: RoutineBuilderSheetProps) {
   // effects (haptics, reload, second dismiss) into a closed/reopened sheet.
   const requestToken = useRef(0);
 
-  const picked = agents.find(a => a.agent_id === agentId) ?? agents[0] ?? null;
+  const picked = pickRoutineExpert(agents, agentId, lastUsedId);
+  const timezone = props.mode === 'edit' ? props.timezone : (props.timezone ?? null);
 
   // The draft clears on dismiss (an event, not an effect), so the next open
   // starts fresh while the expert pick persists across openings.
@@ -170,6 +185,21 @@ export function RoutineBuilderSheet(props: RoutineBuilderSheetProps) {
     (schedule !== 'custom' || customValid);
 
   const canSubmit = editing ? canSave : canCreate;
+
+  // Typed input is not thrown away by a stray scrim tap, swipe or back press.
+  // Only while open: edit mode keeps its fields during the exit slide, and a
+  // tap on the fading scrim must not ask again.
+  const dirty = visible && (editing ? editPatch !== null : hasRoutineDraft(prompt, customExpr));
+  const confirmDiscard = () => {
+    Alert.alert(
+      editing ? strings.automation.discardChangesTitle : strings.automation.discardTitle,
+      undefined,
+      [
+        { text: strings.automation.keepEditing, style: 'cancel' },
+        { text: strings.automation.discard, style: 'destructive', onPress: dismiss },
+      ],
+    );
+  };
 
   const save = async () => {
     if (!editing || !editPatch || !canSave) {
@@ -269,6 +299,7 @@ export function RoutineBuilderSheet(props: RoutineBuilderSheetProps) {
       if (stale()) {
         return;
       }
+      lastUsedExpertId = picked.agent_id;
       haptics.notify('success');
       onCreated();
       dismiss();
@@ -288,6 +319,7 @@ export function RoutineBuilderSheet(props: RoutineBuilderSheetProps) {
     <BottomSheet
       visible={visible}
       onClose={dismiss}
+      onRequestClose={dirty ? confirmDiscard : undefined}
       dismissLabel={strings.a11y.closeSheet}
       title={editing ? strings.automation.editTitle : strings.automation.builderTitle}
       scroll
@@ -296,7 +328,7 @@ export function RoutineBuilderSheet(props: RoutineBuilderSheetProps) {
       <View style={styles.body}>
         {editing ? (
           <>
-            <Text style={[styles.label, { color: t.textSecondary }]}>
+            <Text accessibilityRole="header" style={[styles.label, { color: t.textSecondary }]}>
               {strings.automation.nameLabel}
             </Text>
             <TextInput
@@ -322,41 +354,31 @@ export function RoutineBuilderSheet(props: RoutineBuilderSheetProps) {
             />
           </>
         ) : null}
-        {editing ? null : (
-          <Text style={[styles.label, { color: t.textSecondary }]}>
-            {strings.automation.expertLabel}
-          </Text>
-        )}
         {editing ? null : agents.length === 0 ? (
           <Text style={[styles.hint, { color: t.textTertiary }]}>{strings.chatHome.noExperts}</Text>
         ) : (
+          // One row with the current choice; the list of experts opens on
+          // demand so it never pushes the prompt and schedule off screen.
           <ListGroup>
-            {agents.map((agent, index) => (
-              <ListRow
-                key={agent.agent_id}
-                title={agent.name}
-                leading={
-                  <AgentAvatar
-                    name={agent.name}
-                    iconName={agent.icon_name}
-                    iconUrl={agent.icon_url}
-                    color={agent.color}
-                    size={24}
-                    fallbackTextSecondary={t.textSecondary}
-                  />
-                }
-                selected={picked?.agent_id === agent.agent_id}
-                onPress={() => {
-                  if (creating) {
-                    return;
-                  }
-                  haptics.selection();
-                  setAgentId(agent.agent_id);
-                }}
-                testID={`routine-expert-${agent.agent_id}`}
-                last={index === agents.length - 1}
-              />
-            ))}
+            <ListRow
+              title={strings.automation.expertLabel}
+              value={picked?.name}
+              disclosure={agents.length > 1}
+              onPress={
+                agents.length > 1
+                  ? () => {
+                      if (creating) {
+                        return;
+                      }
+                      haptics.selection();
+                      setExpertPickerOpen(true);
+                    }
+                  : undefined
+              }
+              accessibilityHint={agents.length > 1 ? strings.automation.chooseExpert : undefined}
+              testID="routine-expert"
+              last
+            />
           </ListGroup>
         )}
 
@@ -372,10 +394,11 @@ export function RoutineBuilderSheet(props: RoutineBuilderSheetProps) {
           </Text>
         ) : (
           <>
-            <Text style={[styles.label, { color: t.textSecondary }]}>
+            <Text accessibilityRole="header" style={[styles.label, { color: t.textSecondary }]}>
               {strings.automation.promptLabel}
             </Text>
             <TextInput
+              accessibilityLabel={strings.automation.promptLabel}
               style={[
                 styles.promptField,
                 continuousCorners,
@@ -392,16 +415,20 @@ export function RoutineBuilderSheet(props: RoutineBuilderSheetProps) {
           </>
         )}
 
-        <Text style={[styles.label, { color: t.textSecondary }]}>
+        <Text accessibilityRole="header" style={[styles.label, { color: t.textSecondary }]}>
           {strings.automation.scheduleLabel}
         </Text>
-        <View style={styles.chips}>
+        <View
+          accessibilityRole="radiogroup"
+          accessibilityLabel={strings.automation.scheduleLabel}
+          style={styles.chips}
+        >
           {scheduleOrder.map(choice => {
             const active = schedule === choice;
             return (
               <PressableScale
                 key={choice}
-                accessibilityRole="button"
+                accessibilityRole="radio"
                 accessibilityState={{ selected: active, disabled: creating }}
                 disabled={creating}
                 // The 36pt chip reaches the 44pt target through slop; the
@@ -431,6 +458,7 @@ export function RoutineBuilderSheet(props: RoutineBuilderSheetProps) {
           <>
             <TextInput
               {...INPUT_TEXT_METRICS}
+              accessibilityLabel={strings.automation.customCron}
               style={[
                 styles.cronField,
                 continuousCorners,
@@ -457,9 +485,9 @@ export function RoutineBuilderSheet(props: RoutineBuilderSheetProps) {
           </>
         ) : null}
 
-        {editing?.timezone ? (
+        {timezone ? (
           <Text style={[styles.note, { color: t.textTertiary }]}>
-            {strings.automation.scheduleTimezone(editing.timezone)}
+            {strings.automation.scheduleTimezone(timezone)}
           </Text>
         ) : null}
 
@@ -495,6 +523,20 @@ export function RoutineBuilderSheet(props: RoutineBuilderSheetProps) {
                 : strings.automation.create}
           </Text>
         </PressableScale>
+        {/* The expert picker; the system sheet on iOS, drawn elsewhere. */}
+        <ActionSheet
+          visible={expertPickerOpen}
+          title={strings.automation.chooseExpert}
+          items={agents.map(agent => ({
+            label: agent.name,
+            onPress: () => setAgentId(agent.agent_id),
+            testID: `routine-expert-${agent.agent_id}`,
+          }))}
+          cancelLabel={strings.common.cancel}
+          dismissLabel={strings.a11y.closeSheet}
+          onClose={() => setExpertPickerOpen(false)}
+          testID="routine-expert-picker"
+        />
       </View>
     </BottomSheet>
   );

@@ -70,6 +70,13 @@ interface SettingsRowProps {
   disclosure?: boolean;
   /** Destructive action: centered title in the danger color. */
   destructive?: boolean;
+  /**
+   * Action row (e.g. Run now): accent, semibold title so it reads as a
+   * command rather than a value, also under the monochrome ink palette.
+   */
+  action?: boolean;
+  /** Pending or unavailable: not tappable, title receded. */
+  disabled?: boolean;
   /** The last row of a group draws no separator. */
   last?: boolean;
   onPress?: () => void;
@@ -82,6 +89,8 @@ export function SettingsRow({
   selected,
   disclosure,
   destructive,
+  action,
+  disabled,
   last,
   onPress,
   testID,
@@ -90,13 +99,20 @@ export function SettingsRow({
   const isChoice = selected !== undefined;
   // At accessibility sizes the value moves under the title (iOS Settings).
   const stacked = useAccessibilityTextSize() && !!value;
+  const titleColor = disabled
+    ? t.textTertiary
+    : destructive
+      ? t.danger
+      : action
+        ? t.accent
+        : t.textBody;
   const a11y = {
     accessibilityRole: isChoice
       ? ('radio' as const)
       : onPress
         ? ('button' as const)
         : ('text' as const),
-    accessibilityState: isChoice ? { selected } : undefined,
+    accessibilityState: isChoice ? { selected, disabled } : disabled ? { disabled } : undefined,
     accessibilityLabel: value ? `${title}, ${value}` : title,
     testID,
   };
@@ -109,8 +125,9 @@ export function SettingsRow({
         <Text
           style={[
             styles.rowTitle,
-            { color: destructive ? t.danger : t.textBody },
+            { color: titleColor },
             destructive ? styles.rowTitleCentered : null,
+            action ? styles.rowTitleAction : null,
           ]}
         >
           {title}
@@ -146,6 +163,7 @@ export function SettingsRow({
   return (
     <PressableHighlight
       {...a11y}
+      disabled={disabled === true}
       highlightInset="inset"
       highlightRadius={radius.field}
       onPress={onPress}
@@ -251,6 +269,9 @@ const styles = StyleSheet.create({
   rowTitleCentered: {
     textAlign: 'center',
     fontWeight: '500',
+  },
+  rowTitleAction: {
+    fontWeight: '600',
   },
   rowValue: {
     ...typeScale.body,

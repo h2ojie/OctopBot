@@ -10,6 +10,8 @@ export interface ActionSheetItem {
   onPress: () => void;
   /** Red label for an action that deletes, discards or disconnects. */
   destructive?: boolean;
+  /** Stable E2E id for the drawn row; defaults to `<sheet testID>-<index>`. */
+  testID?: string;
 }
 
 export interface ActionSheetProps {
@@ -86,7 +88,7 @@ export function ActionSheet({
               key={item.label}
               accessibilityRole="button"
               accessibilityLabel={item.label}
-              testID={testID ? `${testID}-${index}` : undefined}
+              testID={item.testID ?? (testID ? `${testID}-${index}` : undefined)}
               highlightInset="inset"
               highlightRadius={radius.card}
               onPress={() => choose(item)}
