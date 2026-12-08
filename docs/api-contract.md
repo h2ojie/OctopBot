@@ -68,6 +68,8 @@ Setup flow (`/api/setup/*`) exists for first-run bootstrap; the mobile app targe
 
 `WS /api/agents/{agent_id}/chat/ws?token=<JWT>`. Close codes: `4001` bad token, `4003` forbidden, `4404` agent not found, `1011` gateway not ready.
 
+The server sends `4001` / `4003` / `4404` **before** accepting the socket, and a close before accept usually arrives as a codeless `1006`. After a refused handshake the app asks over HTTP why: `GET /api/agents/{agent_id}` for the chat socket (same token and access checks as the handshake; bridge experts `bridge:…` use `GET /api/auth/me`) and `GET /api/auth/me` for the session socket. `401` signs out as for `4001`; `403` / `404` on the agent closes as for `4003` / `4404`; anything else keeps the normal retry. Close codes still win when a server does deliver them.
+
 Client → server (a bare non-JSON string is treated as `user_turn`):
 
 - `{"type":"user_turn", "text"|"messages", "thread_id?", "model"?, "reasoning_mode"?:"auto"|"enabled"|"disabled", "reasoning_effort"?, "conversation_mode"?:"ask"|"plan"|"craft", "knowledge_base_ids"?, "mcp_servers"?, "skills"?, "delivery"?:"auto"|"steer"|"follow_up", "client_pending_id"?, "expected_turn_id"?}` — **attachments must be embedded in `messages[].content`**, not a top-level `attachments` field (Pydantic `ChatTurnBody` drops the latter). Image/file blocks: `{type:"image"|"file", workspace_path, filename?, media_type?, source?, preview_url?}` referencing prior uploads. History replays them as `inbound_attachments: [{filename, media_type, kind, workspace_path}]` on the user message.
@@ -100,6 +102,8 @@ Only delivery tools push files (`send_file`, `send_file_to_user`, `generate_imag
 ## HITL resume — SSE (`src/octop/api/routers/chat/routes.py`, `sse.py`)
 
 `POST /api/agents/{agent_id}/chat/hitl/resume` with `{thread_id, decisions[], pending_id?}`; decision = `{"type":"approve"}` | `{"type":"reject","message"?}` | `{"type":"edit","edited_action":{…}}` | `{"type":"respond","message"}`. Response is `text/event-stream`, single event name `chunk`, data = same JSON frames as WS, ending in `done` (or `done {hitl_paused:true}` when another card appears). Legacy `chat/stream` SSE endpoint is gone.
+
+**Stream lifetime**: the server marks the pause resolved before it starts streaming, and a client that disconnects mid-stream does not stop the turn — it finishes and lands in thread history. A second resume for the same `pending_id` therefore gets a single `chunk` `{type:"error", message}` (localized `hitl.expired` text, no error code) instead of an HTTP error. There are no keep-alive comments: one long tool call can leave the stream silent for minutes. The app reads the body incrementally (`expo/fetch` via `src/platform/streaming-fetch.ts`), abandons it only after `HITL_IDLE_TIMEOUT_MS` without a byte, and after an accepted stream breaks off (or ends with `error`) reloads history instead of offering the card again. HTTP errors before the stream (e.g. `400` on a decision-count mismatch) leave the pause pending.
 
 **Decision count**: the server checks `len(decisions) == len(action_requests)` — a resume must carry exactly one decision per action request of the pause. A pause with a single action request (the common case) therefore takes a single decision.
 

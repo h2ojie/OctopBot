@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } fro
 import { AppState } from 'react-native';
 
 import { ChatSocket, type ChatConnectionStatus } from '@/core/chat/chat-socket';
+import { sessionSocketProbe } from '@/core/chat/handshake-probe';
 import type { ClientFrame, ServerFrame } from '@/core/api/types';
 import { useAuth } from '@/features/auth';
 import { SessionSocketContext, type SessionSocketValue } from '@/features/session-socket-context';
@@ -17,7 +18,7 @@ type FrameHandler = (frame: ServerFrame) => void;
  * exists while a thread screen is mounted, so it costs no background battery.
  */
 export function SessionSocketProvider({ children }: { children: ReactNode }) {
-  const { baseUrl, token, user, ready, sessionGeneration } = useAuth();
+  const { baseUrl, token, user, ready, sessionGeneration, httpClient } = useAuth();
   const [status, setStatus] = useState<ChatConnectionStatus>('idle');
   const socketRef = useRef<ChatSocket | null>(null);
   const handlersRef = useRef(new Set<FrameHandler>());
@@ -28,6 +29,11 @@ export function SessionSocketProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     tokenRef.current = token;
   }, [token]);
+  // Same for the client the refused-handshake probe uses.
+  const httpClientRef = useRef(httpClient);
+  useEffect(() => {
+    httpClientRef.current = httpClient;
+  }, [httpClient]);
 
   useEffect(() => {
     if (!ready || !user || !baseUrl) {
@@ -38,6 +44,9 @@ export function SessionSocketProvider({ children }: { children: ReactNode }) {
       path: '/api/notifications/ws',
       name: 'session',
       tokenFactory: () => Promise.resolve(tokenRef.current),
+      // An expired token surfaces as 'unauthorized' (the provider signs
+      // out) instead of a reconnect loop that can never succeed.
+      probeRejection: sessionSocketProbe(() => httpClientRef.current),
       onFrame: frame => {
         for (const handler of handlersRef.current) {
           handler(frame);
@@ -66,10 +75,9 @@ export function SessionSocketProvider({ children }: { children: ReactNode }) {
       if (!socket) {
         return;
       }
+      // resume() restarts a socket that gave up on its own. A server
+      // rejection stays down; connect() here would open it again.
       socket.resume();
-      if (socket.status === 'closed') {
-        void socket.connect().catch(() => undefined);
-      }
     });
     return () => subscription.remove();
   }, []);

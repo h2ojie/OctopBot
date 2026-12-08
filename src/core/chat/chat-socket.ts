@@ -1,6 +1,7 @@
 import { serializeUserTurn } from '../api/attachments';
 import type { ClientFrame, ServerFrame, UserTurnFrame } from '../api/types';
 import { logConnection, type ConnectionSocket } from '../connection-log';
+import type { HandshakeRejection } from './handshake-probe';
 
 export type ChatConnectionStatus =
   'idle' | 'connecting' | 'open' | 'reconnecting' | 'closed' | 'unauthorized';
@@ -22,6 +23,13 @@ export interface ChatSocketOptions {
   initialAttempts?: number;
   /** Label used in the connection diagnostics log; defaults to the chat socket. */
   name?: ConnectionSocket;
+  /**
+   * Asks the server, over HTTP, why a handshake was refused. Servers close
+   * unauthorized sockets before accepting them, which the client only sees
+   * as a codeless 1006; without this, an expired token would be retried
+   * forever. A rejection ends the socket the same way its close code would.
+   */
+  probeRejection?: () => Promise<HandshakeRejection | null>;
 }
 
 const DEFAULT_RECONNECT_DELAYS = [1000, 2000, 5000, 10000, 30000];
@@ -42,7 +50,9 @@ const INITIAL_ATTEMPTS = 6;
  * (the caller's connect() still rejects so the UI is not blocked), a missed
  * pong is detected within `pongTimeoutMs` instead of the next tick, and
  * `resume()` probes or reconnects immediately when the app returns to the
- * foreground rather than waiting out a backoff timer.
+ * foreground rather than waiting out a backoff timer — also after the
+ * first-connection retries ran out — and `reconnect()` lets the user (a tap,
+ * a send) start over from any `closed` state except the client's own close.
  */
 export class ChatSocket {
   private readonly options: Required<
@@ -66,6 +76,16 @@ export class ChatSocket {
   private connectPromise: Promise<void> | null = null;
   /** Bumped on close so a late open after teardown cannot stick. */
   private connectGeneration = 0;
+  /**
+   * Why the socket is `closed`: the client's own close() is final for this
+   * instance; a server rejection (4003/4404, or the handshake probe's
+   * answer) only retries when the user asks; spent first-connection retries
+   * also retry on foreground.
+   */
+  private closedBy: 'client' | 'server' | 'retries' | null = null;
+  /** Counts opens, so a probe answer that predates an open is discarded. */
+  private openCount = 0;
+  private probing = false;
 
   constructor(options: ChatSocketOptions) {
     this.options = {
@@ -173,6 +193,7 @@ export class ChatSocket {
     });
 
     const isCurrent = () => generation === this.connectGeneration && this.socket === socket;
+    let opened = false;
 
     socket.addEventListener('open', () => {
       if (!isCurrent()) {
@@ -184,7 +205,10 @@ export class ChatSocket {
         settleFail(new Error('connect aborted'));
         return;
       }
+      opened = true;
+      this.openCount += 1;
       this.everOpened = true;
+      this.closedBy = null;
       this.attempt = 0;
       this.awaitingPong = false;
       this.setStatus('open');
@@ -237,13 +261,21 @@ export class ChatSocket {
       // on retry — surface them as terminal instead of reconnect-looping.
       if (event.code === 4003 || event.code === 4404) {
         const reason = `server closed the connection: ${event.code}`;
+        this.closedBy = 'server';
         this.setStatus('closed', reason);
         settleFail(new Error(reason));
         return;
       }
+      if (!opened) {
+        // A refused handshake carries no code — ask the server why, while
+        // the usual retry runs.
+        this.probeRefusal();
+      }
       if (!this.everOpened && this.initialAttempts >= this.options.initialAttempts) {
         // Handshake rejected and the background retries ran out (HTTP
-        // rejections surface as a generic 1006): stop hammering the server.
+        // rejections surface as a generic 1006): stop hammering the server
+        // until the app returns to the foreground or the user asks.
+        this.closedBy = 'retries';
         this.setStatus('closed', 'connection refused');
         settleFail(new Error('connection refused'));
         return;
@@ -311,6 +343,7 @@ export class ChatSocket {
   close(): void {
     this.connectGeneration += 1;
     this.connectPromise = null;
+    this.closedBy = 'client';
     this.setStatus('closed');
     this.stopHeartbeat();
     if (this.reconnectTimer !== null) {
@@ -341,14 +374,99 @@ export class ChatSocket {
       }
       return;
     }
+    if (this.state === 'closed' && this.closedBy === 'retries') {
+      // The network may be back; start over with a fresh retry budget.
+      this.restartRetries();
+      this.connectNow();
+      return;
+    }
     if (this.state !== 'reconnecting' && this.state !== 'connecting') {
       return;
     }
+    this.connectNow();
+  }
+
+  /**
+   * The user asked for a connection (a Reconnect tap, a send): connect now
+   * from any `closed` state but the client's own close(), with a fresh retry
+   * budget, or skip a pending backoff. An open, connecting or unauthorized
+   * socket is left alone.
+   */
+  reconnect(): void {
+    if (this.state === 'closed') {
+      if (this.closedBy === 'client') {
+        return;
+      }
+      this.restartRetries();
+    } else if (this.state !== 'reconnecting') {
+      return;
+    }
+    this.connectNow();
+  }
+
+  private restartRetries(): void {
+    this.closedBy = null;
+    this.initialAttempts = 0;
+    this.attempt = 0;
+  }
+
+  private connectNow(): void {
     if (this.reconnectTimer !== null) {
       clearTimeout(this.reconnectTimer);
       this.reconnectTimer = null;
     }
     void this.connect().catch(() => undefined);
+  }
+
+  private probeRefusal(): void {
+    const probe = this.options.probeRejection;
+    if (!probe || this.probing) {
+      return;
+    }
+    this.probing = true;
+    const generation = this.connectGeneration;
+    const opens = this.openCount;
+    void probe()
+      .catch(() => null)
+      .then(rejection => {
+        this.probing = false;
+        const stale =
+          generation !== this.connectGeneration ||
+          opens !== this.openCount ||
+          this.state === 'unauthorized';
+        if (rejection === null || stale) {
+          return;
+        }
+        this.rejectAfterProbe(rejection);
+      });
+  }
+
+  /** Ends the socket for a rejection the probe found, as its close code would. */
+  private rejectAfterProbe(rejection: HandshakeRejection): void {
+    // Abandon a retry in flight and any pending one.
+    this.connectGeneration += 1;
+    this.connectPromise = null;
+    if (this.reconnectTimer !== null) {
+      clearTimeout(this.reconnectTimer);
+      this.reconnectTimer = null;
+    }
+    this.stopHeartbeat();
+    const socket = this.socket;
+    this.socket = null;
+    try {
+      socket?.close(1000, 'handshake rejected');
+    } catch {
+      // ignore
+    }
+    if (rejection === 'unauthorized') {
+      this.closedBy = null;
+      this.setStatus('unauthorized', 'token rejected (probe)');
+    } else {
+      // Like a 4003/4404 close: only the user's reconnect() retries, never
+      // resume() — even when the answer lands after the retries ran out.
+      this.closedBy = 'server';
+      this.setStatus('closed', `server rejected the connection: ${rejection}`);
+    }
   }
 
   private rawSend(frame: ClientFrame): boolean {

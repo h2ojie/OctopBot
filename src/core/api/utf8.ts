@@ -35,3 +35,40 @@ export function decodeUtf8(bytes: Uint8Array): string {
   }
   return out;
 }
+
+/**
+ * Incremental UTF-8 decoding for a body that arrives in chunks: a chunk may
+ * end in the middle of a multi-byte character (CJK is three bytes), so the
+ * incomplete tail is held back until the next chunk completes it.
+ */
+export class Utf8StreamDecoder {
+  private pending = new Uint8Array(0);
+
+  /** Decodes `chunk`; `final` flushes whatever is still held back. */
+  decode(chunk: Uint8Array, final = false): string {
+    let bytes = chunk;
+    if (this.pending.length > 0) {
+      bytes = new Uint8Array(this.pending.length + chunk.length);
+      bytes.set(this.pending);
+      bytes.set(chunk, this.pending.length);
+    }
+    const cut = final ? bytes.length : completeLength(bytes);
+    this.pending = bytes.slice(cut);
+    return decodeUtf8(bytes.subarray(0, cut));
+  }
+}
+
+/** Length of the prefix of `bytes` that ends on a whole character. */
+function completeLength(bytes: Uint8Array): number {
+  const n = bytes.length;
+  for (let back = 1; back <= Math.min(3, n); back += 1) {
+    const b = bytes[n - back];
+    if ((b & 0xc0) === 0x80) {
+      // Continuation byte — keep looking for the lead byte.
+      continue;
+    }
+    const need = b >= 0xf0 ? 4 : b >= 0xe0 ? 3 : b >= 0xc0 ? 2 : 1;
+    return need > back ? n - back : n;
+  }
+  return n;
+}

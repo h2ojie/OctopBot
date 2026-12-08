@@ -1,4 +1,4 @@
-import { decodeUtf8 } from '../utf8';
+import { Utf8StreamDecoder, decodeUtf8 } from '../utf8';
 
 function bytes(...nums: number[]): Uint8Array {
   return new Uint8Array(nums);
@@ -32,5 +32,29 @@ describe('decodeUtf8', () => {
 
   it('returns empty for empty input', () => {
     expect(decodeUtf8(bytes())).toBe('');
+  });
+});
+
+describe('Utf8StreamDecoder', () => {
+  it('holds back a character split across chunks', () => {
+    const decoder = new Utf8StreamDecoder();
+    // 研 = E7 A0 94, split after the first byte; 🐙 = F0 9F 90 99 split in half.
+    expect(decoder.decode(bytes(0x61, 0xe7))).toBe('a');
+    expect(decoder.decode(bytes(0xa0, 0x94, 0xf0, 0x9f))).toBe('研');
+    expect(decoder.decode(bytes(0x90, 0x99))).toBe('🐙');
+  });
+
+  it('decodes any chunking of a mixed string back to the original', () => {
+    const s = '研究主题 research 🐙 é';
+    const encoded = new TextEncoder().encode(s);
+    for (let size = 1; size <= 5; size += 1) {
+      const decoder = new Utf8StreamDecoder();
+      let out = '';
+      for (let i = 0; i < encoded.length; i += size) {
+        out += decoder.decode(encoded.slice(i, i + size));
+      }
+      out += decoder.decode(new Uint8Array(0), true);
+      expect(out).toBe(s);
+    }
   });
 });

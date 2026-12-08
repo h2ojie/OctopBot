@@ -1,5 +1,8 @@
-import type { HttpClient } from './http';
+import { OctopApiError } from './errors';
+import type { FetchLike, HttpClient } from './http';
+import { SseParser } from './sse';
 import type { ServerFrame } from './types';
+import { decodeUtf8, Utf8StreamDecoder } from './utf8';
 
 export type HitlDecision =
   { type: 'approve' } | { type: 'reject'; message?: string } | { type: 'respond'; message: string };
@@ -10,12 +13,41 @@ export interface HitlResumeBody {
   pending_id?: string;
 }
 
+export interface HitlResumeOptions {
+  signal?: AbortSignal;
+  /** Transport whose body streams; without one the body is read whole. */
+  fetch?: FetchLike;
+  /** Give up after this long without a byte from the server (no limit when unset). */
+  idleTimeoutMs?: number;
+}
+
+/**
+ * The server accepted the resume — it resolves the pause before streaming —
+ * but the stream broke off (`idle`: nothing arrived within the idle limit;
+ * `network`: the read failed). The pause is gone, so the card must not come
+ * back; the turn's outcome is in the thread history.
+ */
+export class ResumeStreamInterrupted extends Error {
+  constructor(readonly reason: 'idle' | 'network') {
+    super(`hitl resume stream interrupted (${reason})`);
+    this.name = 'ResumeStreamInterrupted';
+  }
+}
+
+interface StreamBody {
+  getReader?: () => {
+    read: () => Promise<{ done: boolean; value?: Uint8Array }>;
+  };
+}
+
 /**
  * HITL resume over SSE (`POST …/chat/hitl/resume`). Frames mirror the chat
- * WebSocket; the caller folds them into the same turn reducer.
+ * WebSocket; the caller folds them into the same turn reducer, frame by
+ * frame as they arrive when the transport streams the body.
  *
- * The body is read as text (not streamed) so this stays compatible with
- * React Native's fetch, which does not always expose ReadableStream.
+ * Failures before the response (network, HTTP error) reject with
+ * `OctopApiError` — the pause is still pending and can be answered again.
+ * Failures after it reject with `ResumeStreamInterrupted`.
  */
 export class ChatApi {
   constructor(private readonly http: HttpClient) {}
@@ -24,37 +56,106 @@ export class ChatApi {
     agentId: string,
     body: HitlResumeBody,
     onFrame: (frame: ServerFrame) => void,
-    options: { signal?: AbortSignal } = {},
+    options: HitlResumeOptions = {},
   ): Promise<void> {
-    const response = await this.http.requestRaw(`/api/agents/${agentId}/chat/hitl/resume`, {
-      method: 'POST',
-      body,
-      signal: options.signal,
-    });
-    const text = await response.text();
-    // Accept both LF and CRLF event framing (sse-starlette uses CRLF).
-    for (const part of text.split(/\r?\n\r?\n+/)) {
-      const dataLine = part
-        .split(/\r?\n/)
-        .map(line => line.trimEnd())
-        .find(line => line.startsWith('data:'));
-      if (!dataLine) {
-        continue;
+    const outer = options.signal;
+    const controller = new AbortController();
+    const forwardAbort = () => controller.abort();
+    if (outer?.aborted) {
+      controller.abort();
+    }
+    outer?.addEventListener('abort', forwardAbort);
+    let idle = false;
+    let idleTimer: ReturnType<typeof setTimeout> | null = null;
+    const armIdle = () => {
+      if (options.idleTimeoutMs === undefined) {
+        return;
       }
-      const raw = dataLine.slice('data:'.length).trim();
-      if (!raw || raw === '[DONE]') {
-        continue;
+      if (idleTimer !== null) {
+        clearTimeout(idleTimer);
       }
-      let parsed: unknown;
-      try {
-        parsed = JSON.parse(raw) as unknown;
-      } catch {
-        // Malformed chunk — skip; later events may still complete the turn.
-        continue;
+      idleTimer = setTimeout(() => {
+        idle = true;
+        controller.abort();
+      }, options.idleTimeoutMs);
+    };
+
+    const parser = new SseParser();
+    const emit = (payloads: string[]) => {
+      for (const payload of payloads) {
+        const frame = parseSseFrame(payload);
+        if (frame) {
+          onFrame(frame);
+        }
       }
-      if (typeof parsed === 'object' && parsed !== null && 'type' in parsed) {
-        onFrame(parsed as ServerFrame);
+    };
+
+    let accepted = false;
+    try {
+      armIdle();
+      const response = await this.http.requestRaw(`/api/agents/${agentId}/chat/hitl/resume`, {
+        method: 'POST',
+        body,
+        signal: controller.signal,
+        fetch: options.fetch,
+      });
+      accepted = true;
+      armIdle();
+      const stream = (response as { body?: StreamBody | null }).body;
+      const reader = typeof stream?.getReader === 'function' ? stream.getReader() : null;
+      if (!reader) {
+        // A transport without body streaming: everything arrives at the end.
+        const bytes = new Uint8Array(await response.arrayBuffer());
+        emit(parser.push(decodeUtf8(bytes)));
+        emit(parser.end());
+        return;
       }
+      const decoder = new Utf8StreamDecoder();
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) {
+          break;
+        }
+        armIdle();
+        if (value) {
+          emit(parser.push(decoder.decode(value)));
+        }
+      }
+      emit(parser.push(decoder.decode(new Uint8Array(0), true)));
+      emit(parser.end());
+    } catch (error) {
+      if (outer?.aborted) {
+        throw error;
+      }
+      if (accepted) {
+        throw new ResumeStreamInterrupted(idle ? 'idle' : 'network');
+      }
+      if (idle) {
+        throw new OctopApiError(0, 'NETWORK_ERROR', 'request timed out');
+      }
+      throw error;
+    } finally {
+      if (idleTimer !== null) {
+        clearTimeout(idleTimer);
+      }
+      outer?.removeEventListener('abort', forwardAbort);
     }
   }
+}
+
+/** One SSE `data` payload as a frame; `[DONE]` and malformed chunks drop. */
+function parseSseFrame(raw: string): ServerFrame | null {
+  const text = raw.trim();
+  if (!text || text === '[DONE]') {
+    return null;
+  }
+  try {
+    const parsed = JSON.parse(text) as unknown;
+    if (typeof parsed === 'object' && parsed !== null && 'type' in parsed) {
+      return parsed as ServerFrame;
+    }
+  } catch {
+    // Malformed chunk — skip; later events may still complete the turn.
+  }
+  return null;
 }

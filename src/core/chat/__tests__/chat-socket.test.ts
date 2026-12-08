@@ -335,6 +335,301 @@ describe('ChatSocket', () => {
     expect(socket.status).toBe('closed');
   });
 
+  /** Drives a fresh socket through a refused handshake and all 6 retries. */
+  async function exhaustRetries(socket: ChatSocket): Promise<void> {
+    const connecting = socket.connect().catch(() => undefined);
+    await Promise.resolve();
+    FakeSocket.created[0].serverClose(1006);
+    await connecting;
+    for (let attempt = 1; attempt <= 6; attempt += 1) {
+      await jest.advanceTimersByTimeAsync(30);
+      FakeSocket.created[attempt].serverClose(1006);
+    }
+    expect(socket.status).toBe('closed');
+  }
+
+  it('resume() starts over after the first-connection retries ran out', async () => {
+    jest.useFakeTimers();
+    const { socket, statuses } = makeSocket();
+    socket.subscribe('thr-1');
+    await exhaustRetries(socket);
+
+    // Back in the foreground (network may be back): a new attempt right away.
+    socket.resume();
+    await jest.advanceTimersByTimeAsync(0);
+    expect(FakeSocket.created).toHaveLength(8);
+    FakeSocket.created[7].open();
+    expect(statuses.at(-1)?.status).toBe('open');
+    expect(JSON.parse(FakeSocket.created[7].sent[0])).toMatchObject({
+      type: 'subscribe',
+      thread_id: 'thr-1',
+    });
+    socket.close();
+  });
+
+  it('a revived socket gets the full retry budget again', async () => {
+    jest.useFakeTimers();
+    const { socket } = makeSocket();
+    await exhaustRetries(socket);
+
+    socket.reconnect();
+    await jest.advanceTimersByTimeAsync(0);
+    FakeSocket.created[7].serverClose(1006);
+    // Still retrying in the background rather than closing at once.
+    expect(socket.status).toBe('reconnecting');
+    for (let attempt = 8; attempt <= 13; attempt += 1) {
+      await jest.advanceTimersByTimeAsync(30);
+      FakeSocket.created[attempt].serverClose(1006);
+    }
+    expect(socket.status).toBe('closed');
+    expect(FakeSocket.created).toHaveLength(14);
+  });
+
+  it('resume() leaves a server rejection alone; reconnect() retries it on request', async () => {
+    jest.useFakeTimers();
+    const { socket } = makeSocket();
+    const connecting = socket.connect().catch(() => undefined);
+    await Promise.resolve();
+    FakeSocket.created[0].serverClose(4404);
+    await connecting;
+    expect(socket.status).toBe('closed');
+
+    socket.resume();
+    await jest.advanceTimersByTimeAsync(1_000);
+    expect(FakeSocket.created).toHaveLength(1);
+
+    socket.reconnect();
+    await jest.advanceTimersByTimeAsync(0);
+    expect(FakeSocket.created).toHaveLength(2);
+    FakeSocket.created[1].open();
+    expect(socket.status).toBe('open');
+    socket.close();
+  });
+
+  it('reconnect() skips a pending backoff and never revives a client close', async () => {
+    jest.useFakeTimers();
+    const { socket } = makeSocket();
+    const connecting = socket.connect();
+    await Promise.resolve();
+    FakeSocket.created[0].open();
+    await connecting;
+    FakeSocket.created[0].serverClose(1006);
+    expect(socket.status).toBe('reconnecting');
+
+    // Open and reconnecting sockets: no extra attempt beyond the skipped wait.
+    socket.reconnect();
+    await jest.advanceTimersByTimeAsync(0);
+    expect(FakeSocket.created).toHaveLength(2);
+    FakeSocket.created[1].open();
+    socket.reconnect();
+    await jest.advanceTimersByTimeAsync(0);
+    expect(FakeSocket.created).toHaveLength(2);
+
+    socket.close();
+    socket.reconnect();
+    socket.resume();
+    await jest.advanceTimersByTimeAsync(60_000);
+    expect(FakeSocket.created).toHaveLength(2);
+    expect(socket.status).toBe('closed');
+  });
+
+  describe('refused handshake probe', () => {
+    function makeProbedSocket(
+      probe: () => Promise<'unauthorized' | 'forbidden' | 'not_found' | null>,
+    ) {
+      const statuses: { status: ChatConnectionStatus; detail?: string }[] = [];
+      const probeRejection = jest.fn(probe);
+      const socket = new ChatSocket({
+        baseUrl: 'https://octop.example.com',
+        path: '/api/agents/a1/chat/ws',
+        tokenFactory: () => Promise.resolve('jwt-token'),
+        onFrame: () => undefined,
+        onStatus: (status, detail) => statuses.push({ status, detail }),
+        socketFactory: url => new FakeSocket(url) as unknown as WebSocket,
+        reconnectDelaysMs: [10, 20],
+        heartbeatMs: 30_000,
+        pongTimeoutMs: 10_000,
+        probeRejection,
+      });
+      return { socket, statuses, probeRejection };
+    }
+
+    it('signs out instead of retrying when the token turned out expired', async () => {
+      jest.useFakeTimers();
+      const { socket, statuses, probeRejection } = makeProbedSocket(() =>
+        Promise.resolve('unauthorized'),
+      );
+      const connecting = socket.connect().catch(() => undefined);
+      await Promise.resolve();
+      // Server closed before accept: the client only sees 1006.
+      FakeSocket.created[0].serverClose(1006);
+      await connecting;
+      await jest.advanceTimersByTimeAsync(0);
+      expect(probeRejection).toHaveBeenCalledTimes(1);
+      expect(statuses.at(-1)?.status).toBe('unauthorized');
+      await jest.advanceTimersByTimeAsync(60_000);
+      expect(FakeSocket.created).toHaveLength(1);
+    });
+
+    it('stops the 30 s loop of a socket that once connected', async () => {
+      jest.useFakeTimers();
+      let verdict: 'unauthorized' | null = null;
+      const { socket, statuses, probeRejection } = makeProbedSocket(() => Promise.resolve(verdict));
+      const connecting = socket.connect();
+      await Promise.resolve();
+      FakeSocket.created[0].open();
+      await connecting;
+      // An ordinary drop of an open socket asks nothing.
+      FakeSocket.created[0].serverClose(1006);
+      expect(probeRejection).not.toHaveBeenCalled();
+
+      // The token expired meanwhile: the reconnect handshake is refused.
+      verdict = 'unauthorized';
+      await jest.advanceTimersByTimeAsync(10);
+      FakeSocket.created[1].serverClose(1006);
+      await jest.advanceTimersByTimeAsync(0);
+      expect(statuses.at(-1)?.status).toBe('unauthorized');
+      await jest.advanceTimersByTimeAsync(60_000);
+      expect(FakeSocket.created).toHaveLength(2);
+    });
+
+    it('ends on a missing expert the way close 4404 does', async () => {
+      jest.useFakeTimers();
+      const { socket, statuses } = makeProbedSocket(() => Promise.resolve('not_found'));
+      const connecting = socket.connect().catch(() => undefined);
+      await Promise.resolve();
+      FakeSocket.created[0].serverClose(1006);
+      await connecting;
+      await jest.advanceTimersByTimeAsync(0);
+      expect(statuses.at(-1)).toMatchObject({ status: 'closed' });
+      await jest.advanceTimersByTimeAsync(60_000);
+      expect(FakeSocket.created).toHaveLength(1);
+    });
+
+    it('keeps retrying when the probe finds nothing, one probe at a time', async () => {
+      jest.useFakeTimers();
+      let answer: (value: null) => void = () => undefined;
+      const { socket, probeRejection } = makeProbedSocket(
+        () =>
+          new Promise(resolve => {
+            answer = resolve;
+          }),
+      );
+      const connecting = socket.connect().catch(() => undefined);
+      await Promise.resolve();
+      FakeSocket.created[0].serverClose(1006);
+      await connecting;
+      // The retry fails again while the first probe is still out.
+      await jest.advanceTimersByTimeAsync(10);
+      FakeSocket.created[1].serverClose(1006);
+      expect(probeRejection).toHaveBeenCalledTimes(1);
+      answer(null);
+      await jest.advanceTimersByTimeAsync(20);
+      expect(socket.status).not.toBe('unauthorized');
+      expect(FakeSocket.created).toHaveLength(3);
+      FakeSocket.created[2].open();
+      expect(socket.status).toBe('open');
+      socket.close();
+    });
+
+    it('ignores a verdict that arrives after the client closed', async () => {
+      let answer: (value: 'unauthorized') => void = () => undefined;
+      const { socket, statuses } = makeProbedSocket(
+        () =>
+          new Promise(resolve => {
+            answer = resolve;
+          }),
+      );
+      const connecting = socket.connect().catch(() => undefined);
+      await Promise.resolve();
+      FakeSocket.created[0].serverClose(1006);
+      await connecting;
+      socket.close();
+      answer('unauthorized');
+      await Promise.resolve();
+      await Promise.resolve();
+      expect(statuses.at(-1)?.status).toBe('closed');
+    });
+
+    it('still honours a real 4001 close without probing', async () => {
+      const { socket, statuses, probeRejection } = makeProbedSocket(() => Promise.resolve(null));
+      const connecting = socket.connect().catch(() => undefined);
+      await Promise.resolve();
+      FakeSocket.created[0].serverClose(4001);
+      await connecting;
+      expect(statuses.at(-1)?.status).toBe('unauthorized');
+      expect(probeRejection).not.toHaveBeenCalled();
+    });
+
+    /** Refuses the first handshake and all 6 retries while one probe is out. */
+    async function exhaustWhileProbing(socket: ChatSocket): Promise<void> {
+      const connecting = socket.connect().catch(() => undefined);
+      await Promise.resolve();
+      FakeSocket.created[0].serverClose(1006);
+      await connecting;
+      for (let attempt = 1; attempt <= 6; attempt += 1) {
+        await jest.advanceTimersByTimeAsync(20);
+        FakeSocket.created[attempt].serverClose(1006);
+      }
+      expect(socket.status).toBe('closed');
+    }
+
+    it('an expired token found after the retries ran out is not retried again', async () => {
+      jest.useFakeTimers();
+      let answer: (value: 'unauthorized') => void = () => undefined;
+      const { socket, statuses, probeRejection } = makeProbedSocket(
+        () =>
+          new Promise(resolve => {
+            answer = resolve;
+          }),
+      );
+      await exhaustWhileProbing(socket);
+      expect(probeRejection).toHaveBeenCalledTimes(1);
+
+      answer('unauthorized');
+      await jest.advanceTimersByTimeAsync(0);
+      expect(statuses.at(-1)?.status).toBe('unauthorized');
+
+      // Neither the foreground nor a send may revive it into another loop.
+      socket.resume();
+      socket.reconnect();
+      await jest.advanceTimersByTimeAsync(60_000);
+      expect(FakeSocket.created).toHaveLength(7);
+      expect(socket.status).toBe('unauthorized');
+    });
+
+    it('a probe rejection is final for resume() but retried on reconnect()', async () => {
+      jest.useFakeTimers();
+      let answer: (value: 'forbidden') => void = () => undefined;
+      const { socket, statuses } = makeProbedSocket(
+        () =>
+          new Promise(resolve => {
+            answer = resolve;
+          }),
+      );
+      await exhaustWhileProbing(socket);
+
+      answer('forbidden');
+      await jest.advanceTimersByTimeAsync(0);
+      expect(statuses.at(-1)).toMatchObject({
+        status: 'closed',
+        detail: 'server rejected the connection: forbidden',
+      });
+
+      // Unlike spent retries, coming back to the foreground does not retry.
+      socket.resume();
+      await jest.advanceTimersByTimeAsync(1_000);
+      expect(FakeSocket.created).toHaveLength(7);
+
+      socket.reconnect();
+      await jest.advanceTimersByTimeAsync(0);
+      expect(FakeSocket.created).toHaveLength(8);
+      FakeSocket.created[7].open();
+      expect(socket.status).toBe('open');
+      socket.close();
+    });
+  });
+
   it('recovers from a refused first handshake and re-subscribes on the late open', async () => {
     jest.useFakeTimers();
     const { socket, statuses } = makeSocket();

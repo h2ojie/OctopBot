@@ -13,6 +13,20 @@ export interface HttpClientOptions {
   timeoutMs?: number;
 }
 
+/**
+ * The part of `fetch` the client calls. Lets the platform layer hand in a
+ * transport whose response body can be read as it arrives.
+ */
+export type FetchLike = (
+  url: string,
+  init: {
+    method: string;
+    headers: Record<string, string>;
+    body?: string;
+    signal?: AbortSignal;
+  },
+) => Promise<Response>;
+
 interface RequestOptions {
   method?: 'GET' | 'POST' | 'PATCH' | 'PUT' | 'DELETE';
   body?: unknown;
@@ -131,9 +145,12 @@ export class HttpClient {
       body?: unknown;
       anonymous?: boolean;
       signal?: AbortSignal;
+      /** Transport override, e.g. one that streams the body. */
+      fetch?: FetchLike;
     } = {},
   ): Promise<Response> {
     const { method = 'GET', body, anonymous = false, signal } = options;
+    const transport: FetchLike = options.fetch ?? fetch;
     const headers: Record<string, string> = { Accept: 'text/event-stream, application/json' };
     if (body !== undefined) {
       headers['Content-Type'] = 'application/json';
@@ -146,7 +163,7 @@ export class HttpClient {
     }
     let response: Response;
     try {
-      response = await fetch(`${this.options.baseUrl}${path}`, {
+      response = await transport(`${this.options.baseUrl}${path}`, {
         method,
         headers,
         body: body === undefined ? undefined : JSON.stringify(body),

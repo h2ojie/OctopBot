@@ -50,7 +50,7 @@ import { IconButton } from '@/components/IconButton';
 import { PressableScale } from '@/components/PressableScale';
 import { TypingDots } from '@/components/TypingDots';
 import { mediaPreviewPath } from '@/core/api/attachments';
-import { ChatApi, type HitlDecision } from '@/core/api/chat';
+import { ChatApi, ResumeStreamInterrupted, type HitlDecision } from '@/core/api/chat';
 import { processCountsFromHistory, ThreadsApi } from '@/core/api/threads';
 import type { ServerFrame, TurnAttachment } from '@/core/api/types';
 import { ChatSocket, type ChatConnectionStatus } from '@/core/chat/chat-socket';
@@ -67,6 +67,7 @@ import {
   steerCanWithdraw,
   type SteerNotice,
 } from '@/core/chat/steer';
+import { chatSocketProbe } from '@/core/chat/handshake-probe';
 import { emptyProcessCounts } from '@/core/chat/process-counts';
 import {
   chatFileFromFrame,
@@ -97,6 +98,7 @@ import { useI18n } from '@/i18n/I18nProvider';
 import { copyText } from '@/platform/clipboard';
 import { haptics } from '@/platform/haptics';
 import { KeyboardInsetView } from '@/platform/keyboard';
+import { streamingFetch } from '@/platform/streaming-fetch';
 import { confirmOpenAppActionUrl, confirmOpenHttpUrl } from '@/platform/linking';
 import { EASE_OUT, continuousCorners, layout, motion, radius, typeScale, useTheme } from '@/theme';
 import { balanceStreamingMarkdown } from '@/utils/streaming-markdown';
@@ -120,8 +122,12 @@ type MdRules = Record<string, MdRule>;
 
 /** Stop waits this long for a terminal frame before surfacing an error. */
 const STOP_TIMEOUT_MS = 45_000;
-/** A HITL resume request is abandoned after this long. */
-const HITL_TIMEOUT_MS = 120_000;
+/**
+ * A HITL resume stream is abandoned after this long without a byte. The
+ * server sends no keep-alives, so this has to outlast one long tool call;
+ * a turn that keeps streaming may run as long as it needs.
+ */
+const HITL_IDLE_TIMEOUT_MS = 180_000;
 /** The server rejects a resume message longer than this. */
 const HITL_MESSAGE_MAX = 8000;
 /** Tool name of the interactive-question action request. */
@@ -155,6 +161,8 @@ const JUMP_ENTER = FadeInDown.duration(motion.state).easing(EASE_OUT);
 const JUMP_EXIT = FadeOutDown.duration(motion.press).easing(EASE_OUT);
 const JUMP_ENTER_REDUCED = FadeIn.duration(motion.press).easing(EASE_OUT);
 const JUMP_EXIT_REDUCED = FadeOut.duration(motion.press).easing(EASE_OUT);
+const NOTICE_ENTER = FadeIn.duration(motion.state).easing(EASE_OUT);
+const NOTICE_EXIT = FadeOut.duration(motion.press).easing(EASE_OUT);
 
 /**
  * 主聊天 — a real chat turn over the WebSocket contract: create thread,
@@ -274,6 +282,7 @@ export default function ThreadScreen() {
   const threadRef = useRef<string | null>(null);
   const scrollRef = useRef<FlatList<ChatTurn>>(null);
   const ensureThreadRef = useRef<(() => Promise<string | null>) | null>(null);
+  const reloadHistoryRef = useRef<(() => void) | null>(null);
   const nearBottomRef = useRef(true);
   const contentHeightRef = useRef(0);
   const scrollEndTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -620,6 +629,10 @@ export default function ThreadScreen() {
       baseUrl,
       path: `/api/agents/${agentId}/chat/ws`,
       tokenFactory: () => Promise.resolve(tokenRef.current),
+      // An expired token or a missing expert closes before accept, which
+      // arrives as a codeless 1006. Ask over HTTP so we sign out or stop
+      // instead of retrying a handshake that cannot succeed.
+      probeRejection: chatSocketProbe(() => httpClientRef.current, agentId),
       onFrame: frame => {
         if (!disposed) {
           handleFrame(frame);
@@ -638,6 +651,32 @@ export default function ThreadScreen() {
     // share the in-flight promise and a failure clears it for the next try.
     const scope = `${agentId}:${sessionGeneration}`;
     let inflight: { scope: string; promise: Promise<string | null> } | null = null;
+
+    const reloadHistory = (threadId: string): Promise<boolean> =>
+      new ThreadsApi(httpClientRef.current).history(agentId, threadId, { limit: 50 }).then(page => {
+        if (disposed || threadRef.current !== threadId) {
+          return false;
+        }
+        const replay = turnsFromHistory(agentId, page.messages);
+        const counts = processCountsFromHistory(page.messages);
+        dispatch({
+          type: 'historyLoaded',
+          threadId,
+          turns: replay,
+          // History only says "pending" without a pending_id — nothing
+          // actionable to show, so fail closed (no card).
+          hitl: null,
+          process: { ...emptyProcessCounts(), tools: counts.tools, thinking: counts.thinking },
+          trace: stepsFromHistory(page.messages),
+        });
+        return true;
+      });
+    reloadHistoryRef.current = () => {
+      const threadId = threadRef.current;
+      if (threadId) {
+        void reloadHistory(threadId).catch(() => undefined);
+      }
+    };
 
     const loadThread = async (): Promise<string | null> => {
       // Start the handshake but do not block the history replay on it: a
@@ -738,16 +777,24 @@ export default function ThreadScreen() {
       if (inflight?.scope === scope) {
         return inflight.promise;
       }
-      const promise: Promise<string | null> = loadThread().catch(() => {
-        if (inflight?.promise === promise) {
-          inflight = null;
-        }
-        // An auth rejection keeps its own status so the session drops.
-        if (!disposed && socket.status !== 'unauthorized') {
-          setConnection('closed');
-        }
-        return null;
-      });
+      const promise: Promise<string | null> = loadThread()
+        .then(threadId => {
+          // A retried load must not leave the "closed" set by an earlier failure.
+          if (threadId && !disposed) {
+            setConnection(socket.status);
+          }
+          return threadId;
+        })
+        .catch(() => {
+          if (inflight?.promise === promise) {
+            inflight = null;
+          }
+          // An auth rejection keeps its own status so the session drops.
+          if (!disposed && socket.status !== 'unauthorized') {
+            setConnection('closed');
+          }
+          return null;
+        });
       inflight = { scope, promise };
       return promise;
     };
@@ -811,6 +858,7 @@ export default function ThreadScreen() {
       socket.close();
       socketRef.current = null;
       ensureThreadRef.current = null;
+      reloadHistoryRef.current = null;
     };
     // agentId / params.thread are stable for the life of this route instance.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -877,6 +925,14 @@ export default function ThreadScreen() {
     return () => subscription.remove();
   }, [ackThreadRead, navigation]);
 
+  const reconnect = () => {
+    haptics.selection();
+    socketRef.current?.reconnect();
+    if (threadRef.current || existingThreadId) {
+      void ensureThreadRef.current?.();
+    }
+  };
+
   const scrollToBottom = useCallback((animated = true, knownHeight?: number) => {
     nearBottomRef.current = true;
     setAtBottom(true);
@@ -901,6 +957,10 @@ export default function ThreadScreen() {
     // The user now has a reason to want notifications (an answer is coming)
     // — the one-shot permission ask belongs here, not at launch.
     askPermissionInContext();
+    // A send is a request to be connected: a socket that gave up starts over.
+    if (socketRef.current?.status === 'closed') {
+      socketRef.current.reconnect();
+    }
     void (async () => {
       const threadId = await ensureThreadRef.current?.();
       const socket = socketRef.current;
@@ -971,6 +1031,11 @@ export default function ThreadScreen() {
     attachments?: TurnAttachment[],
     clearChips = true,
   ): boolean => {
+    // Queueing does not call send(), but a parked draft still needs the link
+    // back so it can leave once the reply ends.
+    if (socketRef.current?.status === 'closed') {
+      socketRef.current.reconnect();
+    }
     if (shouldQueue(queueRef.current, chatRef.current.busy)) {
       if (queueRef.current.items.length >= MESSAGE_QUEUE_LIMIT) {
         haptics.notify('error');
@@ -1227,11 +1292,7 @@ export default function ThreadScreen() {
     dispatch({ type: 'hitlDecide', userMessage: answer.message });
     const controller = new AbortController();
     hitlAbortRef.current = controller;
-    const run = { timedOut: false, sawTerminal: false };
-    const timeout = setTimeout(() => {
-      run.timedOut = true;
-      controller.abort();
-    }, HITL_TIMEOUT_MS);
+    const run = { sawTerminal: false, sawError: false };
     void (async () => {
       try {
         await new ChatApi(httpClientRef.current).resumeHitl(
@@ -1249,9 +1310,16 @@ export default function ThreadScreen() {
             ) {
               run.sawTerminal = true;
             }
+            if (frame.type === 'error') {
+              run.sawError = true;
+            }
             handleFrame(frame);
           },
-          { signal: controller.signal },
+          {
+            signal: controller.signal,
+            fetch: streamingFetch,
+            idleTimeoutMs: HITL_IDLE_TIMEOUT_MS,
+          },
         );
         if (controller.signal.aborted) {
           return;
@@ -1260,19 +1328,39 @@ export default function ThreadScreen() {
           // Stream closed without a terminal frame — release the busy state.
           handleFrame({ type: 'turn_status', thread_id: threadId, active: false });
         }
-      } catch {
-        // Unmount aborts silently; a timeout or network error surfaces.
-        if (!controller.signal.aborted || run.timedOut) {
-          // Restore the pending so the same pause can be retried — the answer
-          // is not lost with the failed request.
+        if (run.sawError) {
+          // The pause expired or the resume failed: the error is on screen
+          // and no card comes back. Re-read the thread so it shows what happened.
+          reloadHistoryRef.current?.();
+        }
+      } catch (error) {
+        // Unmount aborts silently.
+        if (controller.signal.aborted) {
+          return;
+        }
+        if (error instanceof ResumeStreamInterrupted) {
+          if (run.sawTerminal) {
+            // The turn already ended; only the connection close was messy.
+            return;
+          }
+          // The server already resolved the pause, so the card must not come
+          // back. The rest of the turn lands in the thread history.
           dispatch({
             type: 'hitlFailed',
-            message: stringsRef.current.chat.hitlFailed,
-            restore: pending ?? null,
+            message: stringsRef.current.chat.hitlInterrupted,
+            restore: null,
           });
+          reloadHistoryRef.current?.();
+          return;
         }
+        // The request never reached the server's resume: restore the pending
+        // so the same pause can be retried — the answer is not lost.
+        dispatch({
+          type: 'hitlFailed',
+          message: stringsRef.current.chat.hitlFailed,
+          restore: pending ?? null,
+        });
       } finally {
-        clearTimeout(timeout);
         if (hitlAbortRef.current === controller) {
           hitlAbortRef.current = null;
         }
@@ -1589,6 +1677,31 @@ export default function ThreadScreen() {
               onEdit={editQueued}
               onCancel={cancelQueued}
             />
+            {connection === 'closed' && connectionIssue ? (
+              <Animated.View
+                entering={reduceMotion ? undefined : NOTICE_ENTER}
+                exiting={reduceMotion ? undefined : NOTICE_EXIT}
+                style={[
+                  styles.reconnectBar,
+                  { backgroundColor: tokens.overlaySubtle, borderColor: tokens.borderSubtle },
+                ]}
+              >
+                <Text style={[styles.reconnectText, { color: tokens.textSecondary }]}>
+                  {strings.chat.disconnected}
+                </Text>
+                <PressableScale
+                  accessibilityRole="button"
+                  accessibilityLabel={strings.chat.reconnect}
+                  testID="chat-reconnect"
+                  onPress={reconnect}
+                  style={[styles.errorAction, { backgroundColor: tokens.surface }]}
+                >
+                  <Text style={[styles.errorActionLabel, { color: tokens.textPrimary }]}>
+                    {strings.chat.reconnect}
+                  </Text>
+                </PressableScale>
+              </Animated.View>
+            ) : null}
             <ChatInput
               onSend={submitComposer}
               onPickImages={attachmentFlow.pick}
@@ -1599,12 +1712,7 @@ export default function ThreadScreen() {
               initialText={draftText ?? undefined}
               restoreToken={restore?.token ?? 0}
               restoreText={restore?.text ?? ''}
-              canSend={
-                connection === 'open' ||
-                connection === 'connecting' ||
-                connection === 'reconnecting' ||
-                connection === 'idle'
-              }
+              canSend={connection !== 'unauthorized'}
             />
           </View>
         </KeyboardInsetView>
@@ -2474,6 +2582,19 @@ const styles = StyleSheet.create({
     borderWidth: StyleSheet.hairlineWidth,
   },
   errorText: { ...typeScale.subheadline },
+  reconnectBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    marginBottom: 8,
+    paddingVertical: 6,
+    paddingLeft: 14,
+    paddingRight: 6,
+    borderRadius: radius.pill,
+    ...continuousCorners,
+    borderWidth: StyleSheet.hairlineWidth,
+  },
+  reconnectText: { ...typeScale.subheadline, flex: 1 },
   errorAction: {
     alignSelf: 'flex-start',
     minHeight: layout.hitTarget,
