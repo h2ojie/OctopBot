@@ -1,16 +1,20 @@
 import { useCallback, useRef, useState } from 'react';
-import { RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Alert, RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useNavigation, useRouter } from 'expo-router';
-import { BookOpen } from 'lucide-react-native';
+import { BookOpen, CloudOff, Plus } from 'lucide-react-native';
 
 import { ScreenHeader, TOP_EDGES } from '@/platform/screen-header';
+import { ActionSheet } from '@/platform/action-sheet';
 import { EmptyState, LoadErrorState, RefreshNotice, SkeletonList } from '@/components/ListStates';
 import { PressableHighlight } from '@/components/PressableHighlight';
 import type { KnowledgeBase } from '@/core/api/types';
 import { KnowledgeApi } from '@/core/api/knowledge';
 import { classifyLoadError, type LoadErrorKind } from '@/core/api/load-error';
+import { canCreateKnowledgeBase, canWriteKnowledgeBase } from '@/core/knowledge/access';
 import { useAuth } from '@/features/auth';
+import { KnowledgeFormSheet } from '@/features/KnowledgeFormSheet';
+import { knowledgeErrorMessage } from '@/features/knowledge-errors';
 import {
   useGatedLoad,
   useTransitionGate,
@@ -27,7 +31,14 @@ import {
   useReadableGutters,
 } from '@/theme';
 
-/** Knowledge-base list — browse only; opened from the drawer. */
+type BaseForm = { kind: 'create' } | { kind: 'rename'; base: KnowledgeBase };
+
+/**
+ * Knowledge-base list, opened from the drawer. Users with the knowledge
+ * permission create bases from the header; bases they own (all of them for
+ * an admin) take rename / delete from a long press. Shared bases owned by
+ * someone else stay read-only, with no actions offered.
+ */
 export function KnowledgeListScreen() {
   const tokens = useTokens();
   const { t: strings } = useI18n();
@@ -45,6 +56,14 @@ export function KnowledgeListScreen() {
   const [pending, setPending] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const requestSeq = useRef(0);
+  const [actionBase, setActionBase] = useState<KnowledgeBase | null>(null);
+  const [form, setForm] = useState<BaseForm | null>(null);
+  // A fresh key per opening resets the form's fields.
+  const [formKey, setFormKey] = useState(0);
+  // A created base opens once its sheet has left the screen.
+  const openAfterDismiss = useRef<string | null>(null);
+
+  const canCreate = canCreateKnowledgeBase(user);
 
   const load = useCallback((): Promise<void> => {
     requestSeq.current += 1;
@@ -85,6 +104,70 @@ export function KnowledgeListScreen() {
     void load();
   };
 
+  const openForm = (next: BaseForm) => {
+    setFormKey(key => key + 1);
+    setForm(next);
+  };
+
+  const openCreate = () => {
+    haptics.selection();
+    openForm({ kind: 'create' });
+  };
+
+  const api = new KnowledgeApi(httpClient);
+
+  const submitForm = async (name: string, description: string): Promise<string | null> => {
+    if (!form) {
+      return null;
+    }
+    try {
+      if (form.kind === 'create') {
+        const created = await api.createBase(name, description.trim());
+        setBases(prev => [created, ...(prev ?? [])]);
+        // A new base is empty: open it so the next step (adding to it) is one tap.
+        openAfterDismiss.current = created.knowledge_base_id;
+      } else {
+        const kbId = form.base.knowledge_base_id;
+        const updated = await api.renameBase(kbId, name);
+        setBases(
+          prev =>
+            prev?.map(b =>
+              b.knowledge_base_id === kbId ? { ...b, name: updated.name || name } : b,
+            ) ?? prev,
+        );
+      }
+      return null;
+    } catch (error) {
+      return knowledgeErrorMessage(strings, error);
+    }
+  };
+
+  const deleteBase = (base: KnowledgeBase) => {
+    const kbId = base.knowledge_base_id;
+    // Optimistic: the row leaves now; a failure reloads the truth.
+    setBases(prev => prev?.filter(b => b.knowledge_base_id !== kbId) ?? prev);
+    api
+      .deleteBase(kbId)
+      .then(() => haptics.impact('medium'))
+      .catch((error: unknown) => {
+        haptics.notify('error');
+        Alert.alert(strings.knowledge.actionFailed, knowledgeErrorMessage(strings, error));
+        void load();
+      });
+  };
+
+  const confirmDelete = (base: KnowledgeBase) => {
+    haptics.notify('warning');
+    Alert.alert(strings.knowledge.deleteBaseTitle(base.name), strings.knowledge.deleteBaseMessage, [
+      { text: strings.common.cancel, style: 'cancel' },
+      {
+        text: strings.knowledge.delete,
+        style: 'destructive',
+        onPress: () => deleteBase(base),
+      },
+    ]);
+  };
+
   const goBack = () => {
     if (router.canGoBack()) {
       router.back();
@@ -96,7 +179,14 @@ export function KnowledgeListScreen() {
   return (
     <View style={[styles.screen, { backgroundColor: tokens.bg }]} testID="knowledge-list">
       <SafeAreaView edges={TOP_EDGES} style={styles.safe}>
-        <ScreenHeader title={strings.knowledge.title} onBack={goBack} />
+        <ScreenHeader
+          title={strings.knowledge.title}
+          onBack={goBack}
+          onCompose={canCreate ? openCreate : undefined}
+          composeLabel={strings.knowledge.newBase}
+          composeIcon={<Plus size={22} color={tokens.textBody} />}
+          composeSymbol="plus"
+        />
         <ScrollView
           contentInsetAdjustmentBehavior="automatic"
           contentContainerStyle={[styles.content, gutters, { paddingBottom: insets.bottom + 24 }]}
@@ -128,7 +218,16 @@ export function KnowledgeListScreen() {
             <EmptyState
               icon={<BookOpen size={26} color={tokens.textTertiary} />}
               title={strings.knowledge.emptyTitle}
-              hint={strings.knowledge.emptyHint}
+              hint={canCreate ? strings.knowledge.emptyHintCreate : strings.knowledge.emptyHint}
+              action={
+                canCreate
+                  ? {
+                      label: strings.knowledge.newBase,
+                      onPress: openCreate,
+                      testID: 'knowledge-create-empty',
+                    }
+                  : undefined
+              }
             />
           ) : (
             <View
@@ -138,55 +237,138 @@ export function KnowledgeListScreen() {
                 pending ? styles.dimmed : null,
               ]}
             >
-              {bases.map((base, index) => (
-                <PressableHighlight
-                  key={base.knowledge_base_id}
-                  accessibilityRole="button"
-                  accessibilityLabel={base.name}
-                  testID={`knowledge-base-${base.knowledge_base_id}`}
-                  highlightInset="inset"
-                  highlightRadius={radius.field}
-                  style={[
-                    styles.row,
-                    index < bases.length - 1
-                      ? {
-                          borderBottomWidth: StyleSheet.hairlineWidth,
-                          borderBottomColor: tokens.separator,
-                        }
-                      : null,
-                  ]}
-                  onPress={() => {
-                    haptics.selection();
-                    router.push({
-                      pathname: '/knowledge/[kbId]',
-                      params: { kbId: base.knowledge_base_id },
-                    });
-                  }}
-                >
-                  <View style={styles.rowText}>
-                    <Text style={[styles.title, { color: tokens.textPrimary }]} numberOfLines={1}>
-                      {base.name}
-                    </Text>
-                    {base.description ? (
-                      <Text
-                        style={[styles.subtitle, { color: tokens.textSecondary }]}
-                        numberOfLines={2}
-                      >
-                        {base.description}
+              {bases.map((base, index) => {
+                const writable = canWriteKnowledgeBase(user, base);
+                return (
+                  <PressableHighlight
+                    key={base.knowledge_base_id}
+                    accessibilityRole="button"
+                    accessibilityLabel={base.name}
+                    accessibilityHint={writable ? strings.knowledge.baseActionsHint : undefined}
+                    accessibilityActions={
+                      writable
+                        ? [
+                            { name: 'rename', label: strings.knowledge.rename },
+                            { name: 'delete', label: strings.knowledge.delete },
+                          ]
+                        : undefined
+                    }
+                    onAccessibilityAction={event => {
+                      if (event.nativeEvent.actionName === 'rename') {
+                        openForm({ kind: 'rename', base });
+                      } else if (event.nativeEvent.actionName === 'delete') {
+                        confirmDelete(base);
+                      }
+                    }}
+                    onLongPress={
+                      writable
+                        ? () => {
+                            haptics.selection();
+                            setActionBase(base);
+                          }
+                        : undefined
+                    }
+                    delayLongPress={350}
+                    testID={`knowledge-base-${base.knowledge_base_id}`}
+                    highlightInset="inset"
+                    highlightRadius={radius.field}
+                    style={[
+                      styles.row,
+                      index < bases.length - 1
+                        ? {
+                            borderBottomWidth: StyleSheet.hairlineWidth,
+                            borderBottomColor: tokens.separator,
+                          }
+                        : null,
+                    ]}
+                    onPress={() => {
+                      haptics.selection();
+                      router.push({
+                        pathname: '/knowledge/[kbId]',
+                        params: { kbId: base.knowledge_base_id },
+                      });
+                    }}
+                  >
+                    <View style={styles.rowText}>
+                      <Text style={[styles.title, { color: tokens.textPrimary }]} numberOfLines={1}>
+                        {base.name}
+                      </Text>
+                      {base.description ? (
+                        <Text
+                          style={[styles.subtitle, { color: tokens.textSecondary }]}
+                          numberOfLines={2}
+                        >
+                          {base.description}
+                        </Text>
+                      ) : null}
+                    </View>
+                    {base.shared ? (
+                      <Text style={[styles.badge, { color: tokens.textTertiary }]}>
+                        {strings.knowledge.shared}
                       </Text>
                     ) : null}
-                  </View>
-                  {base.shared ? (
-                    <Text style={[styles.badge, { color: tokens.textTertiary }]}>
-                      {strings.knowledge.shared}
-                    </Text>
-                  ) : null}
-                </PressableHighlight>
-              ))}
+                  </PressableHighlight>
+                );
+              })}
             </View>
           )}
         </ScrollView>
       </SafeAreaView>
+
+      <ActionSheet
+        visible={actionBase !== null}
+        title={actionBase?.name ?? ''}
+        items={
+          actionBase
+            ? [
+                {
+                  label: strings.knowledge.rename,
+                  onPress: () => openForm({ kind: 'rename', base: actionBase }),
+                },
+                {
+                  label: strings.knowledge.delete,
+                  destructive: true,
+                  onPress: () => confirmDelete(actionBase),
+                },
+              ]
+            : []
+        }
+        cancelLabel={strings.common.cancel}
+        dismissLabel={strings.a11y.closeSheet}
+        onClose={() => setActionBase(null)}
+        testID="knowledge-base-actions"
+      />
+
+      <KnowledgeFormSheet
+        key={formKey}
+        visible={form !== null}
+        onClose={() => setForm(null)}
+        onDismissed={() => {
+          const kbId = openAfterDismiss.current;
+          openAfterDismiss.current = null;
+          if (kbId) {
+            router.push({ pathname: '/knowledge/[kbId]', params: { kbId } });
+          }
+        }}
+        title={
+          form?.kind === 'rename' ? strings.knowledge.renameBaseTitle : strings.knowledge.newBase
+        }
+        nameKind="base"
+        namePlaceholder={strings.knowledge.baseNamePlaceholder}
+        initialName={form?.kind === 'rename' ? form.base.name : ''}
+        body={
+          form?.kind === 'create'
+            ? {
+                label: strings.knowledge.descriptionLabel,
+                placeholder: strings.knowledge.descriptionPlaceholder,
+              }
+            : undefined
+        }
+        submitLabel={form?.kind === 'rename' ? strings.knowledge.save : strings.knowledge.create}
+        busyLabel={form?.kind === 'rename' ? strings.knowledge.saving : strings.knowledge.creating}
+        onSubmit={submitForm}
+        testID="knowledge-base-form"
+      />
     </View>
   );
 }

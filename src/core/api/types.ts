@@ -459,9 +459,18 @@ export interface KnowledgeBase {
   name: string;
   description: string | null;
   shared: boolean;
+  /** Numeric user id of the owner; only the owner (or an admin) may write. */
+  owner_user_id?: number | string;
   owner_username: string | null;
   icon_url: string | null;
+  doc_count?: number;
 }
+
+/**
+ * Indexing state of a file document. New uploads start `pending`, the
+ * worker flips them to `processing`, then `ready` or `failed`.
+ */
+export type KnowledgeDocumentStatus = 'pending' | 'processing' | 'ready' | 'failed';
 
 export interface KnowledgeDocument {
   /** Primary id; some payloads only send `document_id`. */
@@ -475,6 +484,11 @@ export interface KnowledgeDocument {
   updated_at?: number | string | null;
   /** Alias of `id` on some payloads. */
   document_id?: string;
+  /** Indexing state (`KnowledgeDocumentStatus`); unknown values show no status. */
+  status?: string;
+  /** Indexer failure text when `status` is `failed` (server wording, untranslated). */
+  error_message?: string;
+  chunk_count?: number;
 }
 
 export type CronTrigger = string; // "cron:0 9 * * *" | "interval:3600" | "date:…" | "agently:…"

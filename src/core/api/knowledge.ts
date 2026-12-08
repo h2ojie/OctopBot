@@ -22,6 +22,11 @@ export class KnowledgeApi {
     return this.http.get('/api/knowledge-bases');
   }
 
+  /** One visible base (owner fields decide whether the caller may write). */
+  base(kbId: string): Promise<KnowledgeBase> {
+    return this.http.get(`/api/knowledge-bases/${kbId}`);
+  }
+
   /** Tree children under a prefix; empty prefix lists the roots. */
   documents(kbId: string, prefix = ''): Promise<KnowledgeDocument[]> {
     const qs = prefix ? `?prefix=${encodeURIComponent(prefix)}` : '';
@@ -54,16 +59,48 @@ export class KnowledgeApi {
     return this.http.post('/api/knowledge-bases', { name, description, shared: false });
   }
 
-  /** Creates a markdown (default) or plain-text document with initial content. */
+  /** Renames a base. Owner or admin only. */
+  renameBase(kbId: string, name: string): Promise<KnowledgeBase> {
+    return this.http.patch(`/api/knowledge-bases/${kbId}`, { name });
+  }
+
+  /** Deletes a base with all of its documents (204). Owner or admin only. */
+  deleteBase(kbId: string): Promise<void> {
+    return this.http.delete(`/api/knowledge-bases/${kbId}`);
+  }
+
+  /**
+   * Creates a markdown (default) or plain-text document with initial content.
+   * `path` is the parent folder (omit for the root); the server adds the
+   * extension when the name has none.
+   */
   createTextDocument(
     kbId: string,
-    body: { name: string; content: string; format?: 'md' | 'txt' },
+    body: { name: string; content: string; format?: 'md' | 'txt'; path?: string },
   ): Promise<KnowledgeDocument> {
     return this.http.post(`/api/knowledge-bases/${kbId}/documents/text`, {
       name: body.name,
       format: body.format ?? 'md',
       content: body.content,
+      ...(body.path ? { path: body.path } : {}),
     });
+  }
+
+  /** Renames a file or folder in place; `newName` is the full basename. */
+  renameDocument(kbId: string, docId: string, newName: string): Promise<KnowledgeDocument> {
+    return this.http.post(`/api/knowledge-bases/${kbId}/documents/${docId}/rename`, {
+      new_name: newName,
+    });
+  }
+
+  /** Deletes a file, or a folder with everything under it (204). */
+  deleteDocument(kbId: string, docId: string): Promise<void> {
+    return this.http.delete(`/api/knowledge-bases/${kbId}/documents/${docId}`);
+  }
+
+  /** Puts a file back to `pending` so the indexer runs it again. */
+  reindexDocument(kbId: string, docId: string): Promise<KnowledgeDocument> {
+    return this.http.post(`/api/knowledge-bases/${kbId}/documents/${docId}/reindex`);
   }
 
   /** Replaces a markdown / plain-text document's content (server reindexes). */

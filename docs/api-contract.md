@@ -153,9 +153,12 @@ Not in upstream 1.0.3b4 yet; served by the `feat/device-tools` branch (hub: `src
 
 ## Knowledge bases (`src/octop/api/routers/knowledge_bases.py`)
 
-- `GET /api/knowledge-bases` → visible KBs (`{knowledge_base_id, name, description, visibility fields, owner_username…}`).
-- `GET /{kb_id}/documents?prefix=` → immediate children of that relative path (empty/`omit` = roots). Each row includes `{id, path, filename, is_dir, byte_size, …}` (`is_dir: true` for folders). `GET /{kb_id}/documents/{doc_id}/preview` → `{id, filename, text}` (extracted text for files only; the server parses — and may OCR — the file during the request and truncates `text` at 200,000 characters, so the app gives this call a 120 s timeout instead of the default 15 s), `GET …/chunks`, `GET …/file?disposition=`, `GET/PUT …/content`.
-- Mutations: `POST /{kb_id}/documents` (multipart), `POST …/text`, `POST …/rename`, `DELETE …/{doc_id}`, `POST …/reindex`.
+- `GET /api/knowledge-bases` → visible KBs (`{knowledge_base_id, name, description, shared, owner_user_id, owner_username, doc_count, …visibility fields}`); `GET /{kb_id}` → one visible base (same shape). The app falls back to the list when `GET /{kb_id}` is missing.
+- `GET /{kb_id}/documents?prefix=` → immediate children of that relative path (empty/`omit` = roots). Each row includes `{id, document_id, path, filename, is_dir, byte_size, status, error_message, chunk_count, …}` (`is_dir: true` for folders). `GET /{kb_id}/documents/{doc_id}/preview` → `{id, filename, text}` (extracted text for files only; the server parses — and may OCR — the file during the request and truncates `text` at 200,000 characters, so the app gives this call a 120 s timeout instead of the default 15 s), `GET …/chunks`, `GET …/file?disposition=`, `GET/PUT …/content`.
+- Document `status`: `pending` (queued) → `processing` → `ready` | `failed` (`error_message` holds the indexer's text, server wording). Indexing is asynchronous after every upload, text create, content update and reindex; the client polls the listing until no file is `pending`/`processing` (the dashboard polls every 2.5 s). A missing or unknown `status` is shown as nothing.
+- Base mutations: `POST /api/knowledge-bases` (201, `{name ≤200, description ≤2000, shared}`; needs the knowledge feature configured, else `KNOWLEDGE_PREREQUISITES_FAILED` / `KNOWLEDGE_FEATURE_DISABLED`), `PATCH /{kb_id}` (`{name?, description?, …}`), `DELETE /{kb_id}` (204, removes every document).
+- Document mutations: `POST /{kb_id}/documents` (multipart), `POST …/documents/text` (201, `{name ≤200, format: "md"|"txt", content, path?}` — `path` is the parent folder; the server adds the extension), `POST …/{doc_id}/rename` (`{new_name ≤255}`, full basename, no `/`), `DELETE …/{doc_id}` (204; a folder takes its subtree), `POST …/{doc_id}/reindex` (status back to `pending`).
+- Permissions: every mutation requires the `knowledge_bases` module permission (admins hold all) **and** ownership of the base (`owner_user_id == user.id`) or the admin role; shared bases are read-only to everyone else (`KNOWLEDGE_FORBIDDEN`). The app hides write actions instead of letting them fail.
 - No HTTP semantic search — retrieval happens via the agent's `search_knowledge` tool during a turn.
 
 ## Cron & proactive care (`cron.py`, `proactive_care.py`)
@@ -182,7 +185,7 @@ Derived from upstream `develop` on 2026-11-12, after the 1.0.3b4 pin; a server w
 
 ## Error codes (mobile-relevant)
 
-`AUTH_FAILED`/`TOKEN_EXPIRED` 401 · `FORBIDDEN` 403 · `NOT_FOUND`/`AGENT_NOT_FOUND`/`KNOWLEDGE_NOT_FOUND` 404 · `SETUP_REQUIRED` 409 · `THREAD_TURN_ACTIVE` 409 (delete while streaming) · `LOGIN_LOCKED` 429 (details `retry_after_seconds`, `minutes`) · `USER_DISABLED` 403 · `CAPTCHA_REQUIRED`/`CAPTCHA_FAILED` 400 · `PASSWORD_TOO_WEAK` (min 8 chars, letters and digits, not a common password) / `PASSWORD_SAME_AS_OLD` / `PASSWORD_NOT_SET` (directory / SSO account) 400 on change-password · `MFA_INVALID` · `KNOWLEDGE_DOC_TOO_LARGE` (details `max_mb`) · `KNOWLEDGE_NAME_TAKEN`.
+`AUTH_FAILED`/`TOKEN_EXPIRED` 401 · `FORBIDDEN` 403 · `NOT_FOUND`/`AGENT_NOT_FOUND`/`KNOWLEDGE_NOT_FOUND` 404 · `SETUP_REQUIRED` 409 · `THREAD_TURN_ACTIVE` 409 (delete while streaming) · `LOGIN_LOCKED` 429 (details `retry_after_seconds`, `minutes`) · `USER_DISABLED` 403 · `CAPTCHA_REQUIRED`/`CAPTCHA_FAILED` 400 · `PASSWORD_TOO_WEAK` (min 8 chars, letters and digits, not a common password) / `PASSWORD_SAME_AS_OLD` / `PASSWORD_NOT_SET` (directory / SSO account) 400 on change-password · `MFA_INVALID` · `KNOWLEDGE_DOC_TOO_LARGE` 413 (details `max_mb`) · `KNOWLEDGE_NAME_TAKEN` 409 · `KNOWLEDGE_NAME_INVALID` / `KNOWLEDGE_UNSUPPORTED_TYPE` 400 · `KNOWLEDGE_DOC_LIMIT` / `KNOWLEDGE_BASE_LIMIT` / `KNOWLEDGE_PREREQUISITES_FAILED` 409 · `KNOWLEDGE_FORBIDDEN` / `KNOWLEDGE_FEATURE_DISABLED` 403. A route the server does not have answers FastAPI's bare `{"detail": …}` 404/405.
 
 ## Voice (STT)
 

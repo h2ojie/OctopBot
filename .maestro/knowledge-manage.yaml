@@ -1,0 +1,120 @@
+# Knowledge management: create a base, write a note, wait for indexing,
+# rename and delete the note, then delete the base. Requires a signed-in
+# user with the knowledge_bases permission and the knowledge feature set
+# up on the server (embedding ready), and no existing base named
+# "E2E Knowledge". Self-cleaning on success.
+# NOTE: ActionSheet sorts destructive items first, so `*-actions-0` is
+# Delete and `*-actions-1` is Rename.
+appId: com.tencent.octopbot
+---
+- launchApp
+- runFlow:
+    file: subflows/home-resume.yaml
+- tapOn:
+    id: 'header-menu'
+- tapOn:
+    id: 'drawer-knowledge'
+- extendedWaitUntil:
+    visible:
+      id: 'knowledge-list'
+    timeout: 30000
+
+# Create a base; the app opens it once the sheet has gone.
+- tapOn:
+    id: 'header-compose'
+- extendedWaitUntil:
+    visible:
+      id: 'knowledge-base-form'
+    timeout: 15000
+- tapOn:
+    id: 'knowledge-base-form-name'
+- inputText: 'E2E Knowledge'
+- hideKeyboard
+- tapOn:
+    id: 'knowledge-base-form-submit'
+- extendedWaitUntil:
+    visible:
+      id: 'knowledge-docs'
+    timeout: 30000
+- assertVisible: 'E2E Knowledge'
+
+# Write a note and wait until it is indexed (ready rows show no status).
+- tapOn:
+    id: 'header-compose'
+- extendedWaitUntil:
+    visible:
+      id: 'knowledge-doc-form'
+    timeout: 15000
+- tapOn:
+    id: 'knowledge-doc-form-name'
+- inputText: 'E2E note'
+- tapOn:
+    id: 'knowledge-doc-form-body'
+- inputText: 'Octop mobile end-to-end note'
+- hideKeyboard
+- tapOn:
+    id: 'knowledge-doc-form-submit'
+- extendedWaitUntil:
+    visible: 'E2E note.md'
+    timeout: 30000
+- extendedWaitUntil:
+    notVisible:
+      id: 'knowledge-doc-status-.*'
+    timeout: 120000
+
+# Rename keeps the extension.
+- longPressOn:
+    id: 'knowledge-doc-.*'
+- extendedWaitUntil:
+    visible:
+      id: 'knowledge-doc-actions'
+    timeout: 15000
+- tapOn:
+    id: 'knowledge-doc-actions-1'
+- extendedWaitUntil:
+    visible:
+      id: 'knowledge-doc-form'
+    timeout: 15000
+- tapOn:
+    id: 'knowledge-doc-form-name'
+- eraseText: 20
+- inputText: 'E2E renamed'
+- hideKeyboard
+- tapOn:
+    id: 'knowledge-doc-form-submit'
+- extendedWaitUntil:
+    visible: 'E2E renamed.md'
+    timeout: 30000
+
+# Delete the note behind its confirmation.
+- longPressOn:
+    id: 'knowledge-doc-.*'
+- extendedWaitUntil:
+    visible:
+      id: 'knowledge-doc-actions'
+    timeout: 15000
+- tapOn:
+    id: 'knowledge-doc-actions-0'
+- assertVisible: 'Delete “E2E renamed.md”\?|删除“E2E renamed.md”？'
+- tapOn: 'Delete|删除'
+- extendedWaitUntil:
+    visible: 'No documents|没有文档'
+    timeout: 15000
+
+# Back to the list and delete the base.
+- tapOn:
+    id: 'header-back'
+- extendedWaitUntil:
+    visible:
+      id: 'knowledge-list'
+    timeout: 15000
+- longPressOn: 'E2E Knowledge'
+- extendedWaitUntil:
+    visible:
+      id: 'knowledge-base-actions'
+    timeout: 15000
+- tapOn:
+    id: 'knowledge-base-actions-0'
+- assertVisible: 'Delete “E2E Knowledge”\?|删除“E2E Knowledge”？'
+- tapOn: 'Delete|删除'
+- assertNotVisible: 'E2E Knowledge'

@@ -1,5 +1,6 @@
 import type { ReactNode } from 'react';
 import type { Edge } from 'react-native-safe-area-context';
+import type { SymbolViewProps } from 'expo-symbols';
 
 import { AppHeader, LargeTitle } from '@/components/AppHeader';
 

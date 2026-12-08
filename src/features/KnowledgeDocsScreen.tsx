@@ -1,16 +1,27 @@
 import { useCallback, useRef, useState, type ReactNode } from 'react';
-import { RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Alert, RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
-import { useLocalSearchParams, useNavigation, useRouter } from 'expo-router';
-import { ChevronRight, FileText, Folder } from 'lucide-react-native';
+import { useFocusEffect, useLocalSearchParams, useNavigation, useRouter } from 'expo-router';
+import { ChevronRight, CloudOff, FileText, Folder, Plus, RefreshCw } from 'lucide-react-native';
 
 import { ScreenHeader, TOP_EDGES } from '@/platform/screen-header';
+import { ActionSheet } from '@/platform/action-sheet';
 import { EmptyState, LoadErrorState, RefreshNotice, SkeletonList } from '@/components/ListStates';
+import { IconButton } from '@/components/IconButton';
 import { PressableHighlight } from '@/components/PressableHighlight';
-import type { KnowledgeDocument } from '@/core/api/types';
+import type { KnowledgeBase, KnowledgeDocument } from '@/core/api/types';
 import { KnowledgeApi } from '@/core/api/knowledge';
 import { classifyLoadError, type LoadErrorKind } from '@/core/api/load-error';
+import { canWriteKnowledgeBase } from '@/core/knowledge/access';
+import { editableKnowledgeName, renamedKnowledgeName } from '@/core/knowledge/names';
+import {
+  hasIndexingDocuments,
+  knowledgeDocState,
+  knowledgePollDelayMs,
+} from '@/core/knowledge/status';
 import { useAuth } from '@/features/auth';
+import { KnowledgeFormSheet } from '@/features/KnowledgeFormSheet';
+import { knowledgeErrorMessage } from '@/features/knowledge-errors';
 import {
   useGatedLoad,
   useTransitionGate,
@@ -42,7 +53,14 @@ interface DocsPage {
   error: LoadErrorKind | null;
 }
 
-/** Documents under a knowledge base (or folder prefix). */
+type DocForm = { kind: 'note' } | { kind: 'rename'; doc: KnowledgeDocument };
+
+/**
+ * Documents under a knowledge base (or folder prefix). Files show their
+ * indexing state and the list polls until every file is ready or failed.
+ * On a base the user may write, the header adds a note and a long press
+ * renames, deletes or re-runs indexing; read-only bases offer none of it.
+ */
 export function KnowledgeDocsScreen() {
   const tokens = useTokens();
   const { t: strings } = useI18n();
@@ -60,9 +78,16 @@ export function KnowledgeDocsScreen() {
   const pageKey = `${kbId}\0${prefix}`;
 
   const [page, setPage] = useState<DocsPage | null>(null);
+  const [base, setBase] = useState<KnowledgeBase | null>(null);
   const [pending, setPending] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const requestSeq = useRef(0);
+  const [actionDoc, setActionDoc] = useState<KnowledgeDocument | null>(null);
+  const [form, setForm] = useState<DocForm | null>(null);
+  // A fresh key per opening resets the form's fields.
+  const [formKey, setFormKey] = useState(0);
+  // When the current run of indexing polls began, for the back-off.
+  const pollStartedAt = useRef<number | null>(null);
 
   const load = useCallback((): Promise<void> => {
     requestSeq.current += 1;
@@ -102,9 +127,50 @@ export function KnowledgeDocsScreen() {
     })();
   }, [httpClient, kbId, prefix]);
 
+  // The base row carries the owner, which decides whether any write action
+  // is offered. A server without `GET /{kb_id}` is read through the list;
+  // when neither answers, the screen stays read-only.
+  const loadBase = useCallback(
+    async (isCancelled: () => boolean): Promise<void> => {
+      if (!kbId) {
+        return;
+      }
+      const api = new KnowledgeApi(httpClient);
+      const row = await api
+        .base(kbId)
+        .catch(() => api.bases().then(list => list.find(b => b.knowledge_base_id === kbId) ?? null))
+        .catch(() => null);
+      if (!isCancelled()) {
+        setBase(row);
+      }
+    },
+    [httpClient, kbId],
+  );
+
   useGatedLoad(waitSettled, ready && !!user, load);
+  useGatedLoad(waitSettled, ready && !!user, loadBase);
 
   const current = page?.key === pageKey ? page : null;
+  const writable = base?.knowledge_base_id === kbId && canWriteKnowledgeBase(user, base);
+  const indexing = current !== null && hasIndexingDocuments(current.docs);
+
+  // Poll while files are indexing and the screen is in front. Each reply
+  // replaces `current`, which re-arms the next poll; leaving the screen or
+  // every file settling stops it.
+  useFocusEffect(
+    useCallback(() => {
+      if (!indexing || current === null) {
+        pollStartedAt.current = null;
+        return;
+      }
+      pollStartedAt.current ??= Date.now();
+      const timer = setTimeout(
+        () => void load(),
+        knowledgePollDelayMs(Date.now() - pollStartedAt.current),
+      );
+      return () => clearTimeout(timer);
+    }, [indexing, current, load]),
+  );
 
   const onRefresh = () => {
     setRefreshing(true);
@@ -143,9 +209,107 @@ export function KnowledgeDocsScreen() {
     });
   };
 
-  const title = prefix
-    ? prefix.split('/').filter(Boolean).pop() || strings.knowledge.title
-    : strings.knowledge.title;
+  const openForm = (next: DocForm) => {
+    setFormKey(key => key + 1);
+    setForm(next);
+  };
+
+  const openNote = () => {
+    haptics.selection();
+    openForm({ kind: 'note' });
+  };
+
+  /** Applies a change to the visible rows only (a reload brings the truth). */
+  const patchDocs = (change: (docs: KnowledgeDocument[]) => KnowledgeDocument[]) => {
+    setPage(prev => (prev?.key === pageKey ? { ...prev, docs: change(prev.docs) } : prev));
+  };
+
+  const api = new KnowledgeApi(httpClient);
+
+  const submitForm = async (name: string, body: string): Promise<string | null> => {
+    if (!form) {
+      return null;
+    }
+    try {
+      if (form.kind === 'note') {
+        await api.createTextDocument(kbId, { name, content: body, path: prefix || undefined });
+      } else {
+        const docId = knowledgeDocumentId(form.doc);
+        const label = knowledgeDocumentLabel(form.doc);
+        const next = renamedKnowledgeName(label, name, isKnowledgeFolder(form.doc));
+        if (next === label) {
+          return null;
+        }
+        await api.renameDocument(kbId, docId, next);
+      }
+      void load();
+      return null;
+    } catch (error) {
+      return knowledgeErrorMessage(strings, error);
+    }
+  };
+
+  const showFailure = (error: unknown) => {
+    haptics.notify('error');
+    Alert.alert(strings.knowledge.actionFailed, knowledgeErrorMessage(strings, error));
+  };
+
+  const deleteDoc = (doc: KnowledgeDocument) => {
+    const docId = knowledgeDocumentId(doc);
+    // Optimistic: the row leaves now; a failure reloads the truth.
+    patchDocs(docs => docs.filter(d => knowledgeDocumentId(d) !== docId));
+    api
+      .deleteDocument(kbId, docId)
+      .then(() => haptics.impact('medium'))
+      .catch((error: unknown) => {
+        showFailure(error);
+        void load();
+      });
+  };
+
+  const confirmDelete = (doc: KnowledgeDocument) => {
+    haptics.notify('warning');
+    Alert.alert(
+      strings.knowledge.deleteDocTitle(knowledgeDocumentLabel(doc)),
+      isKnowledgeFolder(doc)
+        ? strings.knowledge.deleteFolderMessage
+        : strings.knowledge.deleteDocMessage,
+      [
+        { text: strings.common.cancel, style: 'cancel' },
+        {
+          text: strings.knowledge.delete,
+          style: 'destructive',
+          onPress: () => deleteDoc(doc),
+        },
+      ],
+    );
+  };
+
+  const reindex = (doc: KnowledgeDocument) => {
+    const docId = knowledgeDocumentId(doc);
+    haptics.selection();
+    // Shows "waiting" at once; the reply (or the next poll) confirms it.
+    patchDocs(docs =>
+      docs.map(d =>
+        knowledgeDocumentId(d) === docId ? { ...d, status: 'pending', error_message: '' } : d,
+      ),
+    );
+    api
+      .reindexDocument(kbId, docId)
+      .then(() => load())
+      .catch((error: unknown) => {
+        showFailure(error);
+        void load();
+      });
+  };
+
+  const statusLabel = (doc: KnowledgeDocument): string | null => {
+    const state = knowledgeDocState(doc);
+    return state && state !== 'ready' ? strings.knowledge.status[state] : null;
+  };
+
+  const folderName = prefix ? prefix.split('/').filter(Boolean).pop() : undefined;
+  const title = folderName || base?.name || strings.knowledge.title;
 
   let body: ReactNode;
   // A retry after a failed first load goes back to the skeleton.
@@ -165,7 +329,12 @@ export function KnowledgeDocsScreen() {
       <EmptyState
         icon={<FileText size={26} color={tokens.textTertiary} />}
         title={strings.knowledge.docsEmptyTitle}
-        hint={strings.knowledge.docsEmptyHint}
+        hint={writable ? strings.knowledge.docsEmptyHintWritable : strings.knowledge.docsEmptyHint}
+        action={
+          writable
+            ? { label: strings.knowledge.newNote, onPress: openNote, testID: 'knowledge-add-empty' }
+            : undefined
+        }
       />
     );
   } else {
@@ -181,11 +350,47 @@ export function KnowledgeDocsScreen() {
           const label = knowledgeDocumentLabel(doc);
           const folder = isKnowledgeFolder(doc);
           const docId = knowledgeDocumentId(doc) || label;
+          const state = knowledgeDocState(doc);
+          const status = statusLabel(doc);
+          const actionable = writable && knowledgeDocumentId(doc) !== '';
           return (
             <PressableHighlight
               key={docId}
               accessibilityRole="button"
-              accessibilityLabel={folder ? `${label}, ${strings.knowledge.folder}` : label}
+              accessibilityLabel={[label, folder ? strings.knowledge.folder : null, status]
+                .filter(Boolean)
+                .join(', ')}
+              accessibilityHint={actionable ? strings.knowledge.docActionsHint : undefined}
+              accessibilityActions={
+                actionable
+                  ? [
+                      ...(state === 'failed'
+                        ? [{ name: 'reindex', label: strings.knowledge.retryIndex }]
+                        : []),
+                      { name: 'rename', label: strings.knowledge.rename },
+                      { name: 'delete', label: strings.knowledge.delete },
+                    ]
+                  : undefined
+              }
+              onAccessibilityAction={event => {
+                const action = event.nativeEvent.actionName;
+                if (action === 'reindex') {
+                  reindex(doc);
+                } else if (action === 'rename') {
+                  openForm({ kind: 'rename', doc });
+                } else if (action === 'delete') {
+                  confirmDelete(doc);
+                }
+              }}
+              onLongPress={
+                actionable
+                  ? () => {
+                      haptics.selection();
+                      setActionDoc(doc);
+                    }
+                  : undefined
+              }
+              delayLongPress={350}
               testID={`knowledge-doc-${docId}`}
               highlightInset="inset"
               highlightRadius={radius.field}
@@ -205,9 +410,33 @@ export function KnowledgeDocsScreen() {
               ) : (
                 <FileText size={20} color={tokens.textSecondary} />
               )}
-              <Text style={[styles.title, { color: tokens.textPrimary }]} numberOfLines={1}>
-                {label}
-              </Text>
+              <View style={styles.rowText}>
+                <Text style={[styles.title, { color: tokens.textPrimary }]} numberOfLines={1}>
+                  {label}
+                </Text>
+                {status ? (
+                  <Text
+                    style={[
+                      styles.status,
+                      { color: state === 'failed' ? tokens.danger : tokens.textSecondary },
+                    ]}
+                    numberOfLines={1}
+                    testID={`knowledge-doc-status-${docId}`}
+                  >
+                    {status}
+                  </Text>
+                ) : null}
+              </View>
+              {state === 'failed' && actionable ? (
+                <IconButton
+                  label={strings.knowledge.retryIndex}
+                  size={32}
+                  onPress={() => reindex(doc)}
+                  testID={`knowledge-doc-retry-${docId}`}
+                >
+                  <RefreshCw size={18} color={tokens.textSecondary} />
+                </IconButton>
+              ) : null}
               {folder ? <ChevronRight size={18} color={tokens.textTertiary} /> : null}
             </PressableHighlight>
           );
@@ -216,10 +445,21 @@ export function KnowledgeDocsScreen() {
     );
   }
 
+  const formDoc = form?.kind === 'rename' ? form.doc : null;
+  const formDocLabel = formDoc ? knowledgeDocumentLabel(formDoc) : '';
+  const formDocFolder = formDoc ? isKnowledgeFolder(formDoc) : false;
+
   return (
     <View style={[styles.screen, { backgroundColor: tokens.bg }]} testID="knowledge-docs">
       <SafeAreaView edges={TOP_EDGES} style={styles.safe}>
-        <ScreenHeader title={title} onBack={goBack} />
+        <ScreenHeader
+          title={title}
+          onBack={goBack}
+          onCompose={writable ? openNote : undefined}
+          composeLabel={strings.knowledge.newNote}
+          composeIcon={<Plus size={22} color={tokens.textBody} />}
+          composeSymbol="plus"
+        />
         <ScrollView
           contentContainerStyle={[styles.content, gutters, { paddingBottom: insets.bottom + 24 }]}
           showsVerticalScrollIndicator={false}
@@ -240,6 +480,67 @@ export function KnowledgeDocsScreen() {
           {body}
         </ScrollView>
       </SafeAreaView>
+
+      <ActionSheet
+        visible={actionDoc !== null}
+        title={actionDoc ? knowledgeDocumentLabel(actionDoc) : ''}
+        message={
+          actionDoc && knowledgeDocState(actionDoc) === 'failed'
+            ? actionDoc.error_message || undefined
+            : undefined
+        }
+        items={
+          actionDoc
+            ? [
+                ...(knowledgeDocState(actionDoc) === 'failed'
+                  ? [{ label: strings.knowledge.retryIndex, onPress: () => reindex(actionDoc) }]
+                  : []),
+                {
+                  label: strings.knowledge.rename,
+                  onPress: () => openForm({ kind: 'rename', doc: actionDoc }),
+                },
+                {
+                  label: strings.knowledge.delete,
+                  destructive: true,
+                  onPress: () => confirmDelete(actionDoc),
+                },
+              ]
+            : []
+        }
+        cancelLabel={strings.common.cancel}
+        dismissLabel={strings.a11y.closeSheet}
+        onClose={() => setActionDoc(null)}
+        testID="knowledge-doc-actions"
+      />
+
+      <KnowledgeFormSheet
+        key={formKey}
+        visible={form !== null}
+        onClose={() => setForm(null)}
+        title={
+          formDoc
+            ? formDocFolder
+              ? strings.knowledge.renameFolderTitle
+              : strings.knowledge.renameFileTitle
+            : strings.knowledge.newNote
+        }
+        nameKind={formDoc ? 'document' : 'note'}
+        namePlaceholder={formDoc ? undefined : strings.knowledge.noteNamePlaceholder}
+        initialName={formDoc ? editableKnowledgeName(formDocLabel, formDocFolder) : ''}
+        body={
+          formDoc
+            ? undefined
+            : {
+                label: strings.knowledge.noteContentLabel,
+                placeholder: strings.knowledge.noteContentPlaceholder,
+                tall: true,
+              }
+        }
+        submitLabel={formDoc ? strings.knowledge.save : strings.knowledge.create}
+        busyLabel={formDoc ? strings.knowledge.saving : strings.knowledge.creating}
+        onSubmit={submitForm}
+        testID="knowledge-doc-form"
+      />
     </View>
   );
 }
@@ -267,5 +568,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: 12,
   },
-  title: { ...typeScale.body, flex: 1 },
+  rowText: { flex: 1, gap: 2 },
+  title: { ...typeScale.body },
+  status: { ...typeScale.footnote },
 });

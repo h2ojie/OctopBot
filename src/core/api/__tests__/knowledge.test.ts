@@ -106,6 +106,45 @@ describe('KnowledgeApi request shapes', () => {
     expect(calls[0].body).toMatchObject({ format: 'txt' });
   });
 
+  it('creates a text document inside a folder when a path is given', async () => {
+    const { http, calls } = fakeHttp();
+    await new KnowledgeApi(http).createTextDocument('kb1', {
+      name: 'Meeting',
+      content: '',
+      path: 'notes/2026',
+    });
+    expect(calls[0].body).toEqual({
+      name: 'Meeting',
+      format: 'md',
+      content: '',
+      path: 'notes/2026',
+    });
+  });
+
+  it('builds base and document management requests', async () => {
+    const http = {
+      get: jest.fn().mockResolvedValue({}),
+      post: jest.fn().mockResolvedValue({}),
+      patch: jest.fn().mockResolvedValue({}),
+      delete: jest.fn().mockResolvedValue(undefined),
+    } as unknown as HttpClient;
+    const api = new KnowledgeApi(http);
+    await api.base('kb1');
+    await api.renameBase('kb1', 'Handbook');
+    await api.deleteBase('kb1');
+    await api.renameDocument('kb1', 'd1', 'plan.md');
+    await api.deleteDocument('kb1', 'd1');
+    await api.reindexDocument('kb1', 'd1');
+    expect(http.get).toHaveBeenCalledWith('/api/knowledge-bases/kb1');
+    expect(http.patch).toHaveBeenCalledWith('/api/knowledge-bases/kb1', { name: 'Handbook' });
+    expect(http.delete).toHaveBeenNthCalledWith(1, '/api/knowledge-bases/kb1');
+    expect(http.post).toHaveBeenNthCalledWith(1, '/api/knowledge-bases/kb1/documents/d1/rename', {
+      new_name: 'plan.md',
+    });
+    expect(http.delete).toHaveBeenNthCalledWith(2, '/api/knowledge-bases/kb1/documents/d1');
+    expect(http.post).toHaveBeenNthCalledWith(2, '/api/knowledge-bases/kb1/documents/d1/reindex');
+  });
+
   it('updates document content', async () => {
     const { http, calls } = fakeHttp();
     await new KnowledgeApi(http).updateTextContent('kb1', 'doc1', '# Updated');
