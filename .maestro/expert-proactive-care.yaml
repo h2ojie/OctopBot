@@ -1,0 +1,63 @@
+# An expert's page and its proactive-care settings. Requires a logged-in
+# session (octopbot://dev-session when needed) and a running expert named
+# "Case Support Desk" owned by the signed-in user. The flow turns proactive
+# care on and leaves it on; reset it from the web console if needed.
+appId: com.tencent.octopbot
+---
+- launchApp
+- runFlow:
+    file: subflows/home-resume.yaml
+
+- tapOn:
+    id: 'tab-experts'
+- extendedWaitUntil:
+    visible:
+      id: 'experts-list'
+    timeout: 30000
+- scrollUntilVisible:
+    element:
+      text: '.*Case Support Desk.*'
+    direction: DOWN
+    timeout: 20000
+
+# The info button opens the expert's page; the row itself still opens chat.
+- tapOn:
+    id: 'expert-info-.*'
+    rightOf:
+      text: '.*Case Support Desk.*'
+- extendedWaitUntil:
+    visible:
+      id: 'expert-detail'
+    timeout: 15000
+- assertVisible:
+    id: 'expert-detail-status'
+- extendedWaitUntil:
+    visible:
+      id: 'proactive-care-enabled'
+    timeout: 15000
+
+# Make sure care is on, then move the window and the gap.
+- runFlow:
+    when:
+      notVisible:
+        id: 'proactive-care-from'
+    commands:
+      - tapOn:
+          id: 'proactive-care-enabled-switch'
+- extendedWaitUntil:
+    visible:
+      id: 'proactive-care-from'
+    timeout: 10000
+- tapOn:
+    id: 'proactive-care-from-plus'
+- tapOn:
+    id: 'proactive-care-min-plus'
+- assertNotVisible: 'Could not save.*|没能保存.*'
+
+# Into the chat from the page.
+- tapOn:
+    id: 'expert-detail-chat'
+- extendedWaitUntil:
+    visible:
+      id: 'composer-input'
+    timeout: 15000

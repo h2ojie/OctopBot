@@ -1,5 +1,5 @@
 import { RefreshControl, ScrollView, StyleSheet, View } from 'react-native';
-import { Search, UserPlus, Users } from 'lucide-react-native';
+import { Info, Search, UserPlus, Users } from 'lucide-react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useCallback, useMemo, useState } from 'react';
 import { useFocusEffect, useRouter } from 'expo-router';
@@ -7,6 +7,7 @@ import { useFocusEffect, useRouter } from 'expo-router';
 import { ScreenHeader, TOP_EDGES } from '@/platform/screen-header';
 import { useTabBarFootprint } from '@/platform/tab-bar';
 import { AgentAvatar } from '@/components/AgentAvatar';
+import { IconButton } from '@/components/IconButton';
 import { ListGroup, ListRow } from '@/components/List';
 import { EmptyState, LoadErrorState, RefreshNotice, SkeletonList } from '@/components/ListStates';
 import { SearchField } from '@/components/SearchField';
@@ -90,6 +91,13 @@ export default function ExpertsScreen() {
     void writeLastAgentId(agent.agent_id);
     requestChatHomeAgent(agent);
     router.navigate('/chat');
+  };
+
+  const openDetail = (agent: AgentSummary) => {
+    router.push({
+      pathname: '/experts/[agentId]',
+      params: { agentId: agent.agent_id, name: agent.name },
+    });
   };
 
   const filtered = useMemo(() => filterAgents(agents, query), [agents, query]);
@@ -183,7 +191,25 @@ export default function ExpertsScreen() {
                       />
                     }
                     muted={muted}
-                    disclosure
+                    // Row opens the chat; the info button opens the
+                    // expert's page (status, Start, proactive care).
+                    accessory={
+                      <IconButton
+                        label={strings.expertDetail.open(agent.name)}
+                        onPress={() => {
+                          haptics.selection();
+                          openDetail(agent);
+                        }}
+                        size={36}
+                        testID={`expert-info-${agent.agent_id}`}
+                      >
+                        <Info size={20} color={tokens.accent} />
+                      </IconButton>
+                    }
+                    secondaryAction={{
+                      label: strings.expertDetail.open(agent.name),
+                      onPress: () => openDetail(agent),
+                    }}
                     last={index === group.agents.length - 1}
                     testID={`expert-${agent.agent_id}`}
                     accessibilityHint={agent.description ?? undefined}

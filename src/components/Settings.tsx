@@ -1,7 +1,8 @@
 import { StyleSheet, Switch, Text, View } from 'react-native';
-import { Check, ChevronRight } from 'lucide-react-native';
+import { Check, ChevronRight, Minus, Plus } from 'lucide-react-native';
 import type { ReactNode } from 'react';
 
+import { IconButton } from '@/components/IconButton';
 import { PressableHighlight } from '@/components/PressableHighlight';
 import {
   continuousCorners,
@@ -218,6 +219,92 @@ export function SettingsSwitchRow({
   );
 }
 
+/**
+ * Stepper row: title, current value, then − / + buttons (44pt targets).
+ * Screen readers get one adjustable element — swipe up / down steps it —
+ * instead of two unlabeled glyphs.
+ */
+export function SettingsStepperRow({
+  title,
+  value,
+  onDecrement,
+  onIncrement,
+  canDecrement = true,
+  canIncrement = true,
+  decrementLabel,
+  incrementLabel,
+  last = false,
+  testID,
+}: {
+  title: string;
+  value: string;
+  onDecrement: () => void;
+  onIncrement: () => void;
+  canDecrement?: boolean;
+  canIncrement?: boolean;
+  decrementLabel: string;
+  incrementLabel: string;
+  last?: boolean;
+  testID?: string;
+}) {
+  const t = useTokens();
+  return (
+    <View
+      style={styles.row}
+      testID={testID}
+      accessible
+      accessibilityRole="adjustable"
+      accessibilityLabel={title}
+      accessibilityValue={{ text: value }}
+      accessibilityActions={[{ name: 'increment' }, { name: 'decrement' }]}
+      onAccessibilityAction={event => {
+        if (event.nativeEvent.actionName === 'increment' && canIncrement) {
+          onIncrement();
+        } else if (event.nativeEvent.actionName === 'decrement' && canDecrement) {
+          onDecrement();
+        }
+      }}
+    >
+      <View
+        style={[
+          styles.rowBody,
+          styles.stepperBody,
+          { borderBottomColor: t.separator },
+          last ? styles.rowBodyLast : null,
+        ]}
+      >
+        <Text
+          style={[styles.rowTitle, styles.stepperTitle, { color: t.textBody }]}
+          numberOfLines={2}
+        >
+          {title}
+        </Text>
+        <Text style={[styles.stepperValue, { color: t.textSecondary }]} numberOfLines={1}>
+          {value}
+        </Text>
+        <IconButton
+          label={decrementLabel}
+          onPress={onDecrement}
+          disabled={!canDecrement}
+          size={36}
+          testID={testID ? `${testID}-minus` : undefined}
+        >
+          <Minus size={18} color={canDecrement ? t.accent : t.textPlaceholder} />
+        </IconButton>
+        <IconButton
+          label={incrementLabel}
+          onPress={onIncrement}
+          disabled={!canIncrement}
+          size={36}
+          testID={testID ? `${testID}-plus` : undefined}
+        >
+          <Plus size={18} color={canIncrement ? t.accent : t.textPlaceholder} />
+        </IconButton>
+      </View>
+    </View>
+  );
+}
+
 const styles = StyleSheet.create({
   section: {
     gap: 6,
@@ -272,6 +359,19 @@ const styles = StyleSheet.create({
   },
   rowTitleAction: {
     fontWeight: '600',
+  },
+  stepperTitle: {
+    // Value and buttons keep their size; a long title wraps instead.
+    flexShrink: 1,
+  },
+  stepperBody: {
+    gap: 4,
+    paddingVertical: 4,
+  },
+  stepperValue: {
+    ...typeScale.body,
+    fontVariant: ['tabular-nums'],
+    marginRight: 4,
   },
   rowValue: {
     ...typeScale.body,

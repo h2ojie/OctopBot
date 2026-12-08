@@ -70,6 +70,12 @@ interface ListRowProps {
   onPress?: () => void;
   testID?: string;
   accessibilityHint?: string;
+  /**
+   * A second action on the row (e.g. a trailing info button in `accessory`).
+   * A screen reader reads the row as one element, so the same action is
+   * offered through its actions rotor.
+   */
+  secondaryAction?: { label: string; onPress: () => void };
 }
 
 /**
@@ -92,6 +98,7 @@ export function ListRow({
   onPress,
   testID,
   accessibilityHint,
+  secondaryAction,
 }: ListRowProps) {
   const t = useTokens();
   const isChoice = selected !== undefined;
@@ -105,6 +112,16 @@ export function ListRow({
     accessibilityState: isChoice ? { selected } : undefined,
     accessibilityLabel: [title, tag, value].filter(Boolean).join(', '),
     accessibilityHint,
+    accessibilityActions: secondaryAction
+      ? [{ name: 'secondary', label: secondaryAction.label }]
+      : undefined,
+    onAccessibilityAction: secondaryAction
+      ? (event: { nativeEvent: { actionName: string } }) => {
+          if (event.nativeEvent.actionName === 'secondary') {
+            secondaryAction.onPress();
+          }
+        }
+      : undefined,
     testID,
   };
   const body = (
