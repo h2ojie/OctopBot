@@ -19,7 +19,6 @@ import {
   Pressable,
   StyleSheet,
   Text,
-  TextInput,
   View,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -110,6 +109,7 @@ import { useAuth } from '@/features/auth';
 import { useChatPreferences } from '@/features/chat-preferences-context';
 import { useAgentRuntime } from '@/features/useAgentRuntime';
 import { HitlCallSummary, HitlPolicyNotice, HitlSessionChoices } from '@/features/chat-hitl';
+import { HitlQuestionStepper } from '@/features/chat-question-card';
 import { useNotifications } from '@/features/notifications-context';
 import { useDeviceTools } from '@/features/device-tools-context';
 import { markFreshChatRise } from '@/features/chat-entry';
@@ -193,15 +193,10 @@ interface HitlAnswer {
   choices: Record<string, HitlChoice>;
   /** Approve every action and stop asking for these (or all) tools in this chat. */
   session?: HitlSessionChoice;
+  /** What the transcript shows for the reply, when not `message` itself. */
+  display?: string;
 }
 
-/** Join per-question answers the way the IM channel does: `Answered: a; b`. */
-function formatHitlAnswers(answers: string[]): string {
-  if (answers.length === 1) {
-    return answers[0];
-  }
-  return `Answered: ${answers.join('; ')}`;
-}
 const TOKEN_FLUSH_MS = 120;
 /** Bare URLs in replies must read as links (accent, tappable), not prose. */
 const mdParser = MarkdownIt({ typographer: true, linkify: true });
@@ -1352,7 +1347,11 @@ export default function ThreadScreen() {
                 ? { type: 'reject' }
                 : { type: 'approve' },
             ];
-    dispatch({ type: 'hitlDecide', userMessage: answer.message, at: Date.now() });
+    dispatch({
+      type: 'hitlDecide',
+      userMessage: answer.display ?? answer.message,
+      at: Date.now(),
+    });
     if (nextPolicy) {
       setPolicyState({ threadId, policy: nextPolicy });
     }
@@ -1945,8 +1944,6 @@ export default function ThreadScreen() {
             approveLabel={strings.chat.hitlApprove}
             rejectLabel={strings.chat.hitlReject}
             submitLabel={strings.chat.hitlSubmit}
-            multiSelectHint={strings.chat.hitlMultiSelect}
-            answerPlaceholder={strings.chat.hitlAnswerPlaceholder}
             onDecide={decideHitl}
             onCardLayout={onHitlLayout}
           />
@@ -2541,8 +2538,6 @@ const HitlCard = memo(function HitlCard({
   approveLabel,
   rejectLabel,
   submitLabel,
-  multiSelectHint,
-  answerPlaceholder,
   onDecide,
   onCardLayout,
 }: {
@@ -2560,21 +2555,15 @@ const HitlCard = memo(function HitlCard({
   approveLabel: string;
   rejectLabel: string;
   submitLabel: string;
-  multiSelectHint: string;
-  answerPlaceholder: string;
   onDecide: (answer: HitlAnswer) => void;
   onCardLayout?: () => void;
 }) {
   const { tokens } = useTheme();
+  const { t: strings } = useI18n();
   const list = questions ?? [];
-  const [picks, setPicks] = useState<(string[] | null)[]>(() => list.map(() => null));
-  const [texts, setTexts] = useState<string[]>(() => list.map(() => ''));
-  const [customText, setCustomText] = useState('');
   const [choices, setChoices] = useState<Record<string, HitlChoice>>({});
 
   const showQuestionFlow = actionType === 'question' && list.length > 0;
-  const singleQuestion = list.length === 1;
-  const firstHasOptions = (list[0]?.options?.length ?? 0) > 0;
 
   // Every action request needs a decision of its own — the server checks
   // `len(decisions) == len(action_requests)`. Keep each action's original
@@ -2595,65 +2584,17 @@ const HitlCard = memo(function HitlCard({
   );
   const askRows = decisionRows.filter(({ action }) => action.name === ASK_USER_TOOL_NAME);
   const askOverridden = askRows.some(({ index }) => choices[String(index)] !== undefined);
-  const questionsRequired = !askOverridden;
-
-  // One single-select question with no sibling decision rows → tapping an option
-  // submits immediately; typing a custom answer reveals an inline send button.
-  const fastPath =
-    showQuestionFlow &&
-    singleQuestion &&
-    firstHasOptions &&
-    !list[0]?.multiSelect &&
-    decisionRows.length === 0;
 
   // A pause with one plain action request is decided in a single tap, as
-  // before. Several action requests need one choice each, then a send.
+  // before. Several action requests need one choice each, then a send; the
+  // question stepper has its own send.
   const immediateDecision = !showQuestionFlow && decisionRows.length === 1;
-  const needsSubmitButton =
-    (showQuestionFlow && !fastPath) || (!showQuestionFlow && decisionRows.length > 1);
-
-  const answers: string[] = [];
-  let questionsComplete = true;
-  list.forEach((question, index) => {
-    const hasOptions = (question.options?.length ?? 0) > 0;
-    if (hasOptions) {
-      const chosen = picks[index] ?? [];
-      const customTrimmed = singleQuestion ? customText.trim() : '';
-      if (question.multiSelect) {
-        const combined = customTrimmed.length > 0 ? [...chosen, customTrimmed] : chosen;
-        if (combined.length === 0) {
-          questionsComplete = false;
-          answers.push('');
-          return;
-        }
-        answers.push(combined.join(', '));
-        return;
-      }
-      if (customTrimmed.length > 0) {
-        answers.push(customTrimmed);
-        return;
-      }
-      if (chosen.length === 0) {
-        questionsComplete = false;
-        answers.push('');
-        return;
-      }
-      answers.push(chosen[0]);
-      return;
-    }
-    const text = (texts[index] ?? '').trim();
-    if (text.length === 0) {
-      questionsComplete = false;
-      answers.push('');
-      return;
-    }
-    answers.push(text);
-  });
+  const needsSubmitButton = !showQuestionFlow && decisionRows.length > 1;
 
   const rowsComplete = requiredDecisionRows.every(
     ({ index }) => choices[String(index)] !== undefined,
   );
-  const canSubmit = rowsComplete && (!questionsRequired || questionsComplete);
+  const canSubmit = rowsComplete;
 
   const clearAskChoices = () => {
     if (askRows.length === 0) {
@@ -2678,39 +2619,7 @@ const HitlCard = memo(function HitlCard({
       return;
     }
     haptics.impact('light');
-    onDecide({
-      message: !askOverridden && answers.length > 0 ? formatHitlAnswers(answers) : undefined,
-      choices,
-    });
-  };
-
-  const pickOption = (questionIndex: number, label: string, multi: boolean) => {
-    haptics.impact('light');
-    clearAskChoices();
-    if (multi) {
-      setPicks(prev => {
-        const next = [...prev];
-        const current = next[questionIndex] ?? [];
-        next[questionIndex] = current.includes(label)
-          ? current.filter(item => item !== label)
-          : [...current, label];
-        return next;
-      });
-      return;
-    }
-    if (singleQuestion) {
-      setCustomText('');
-    }
-    if (fastPath) {
-      // One question, one choice — the tap is the answer.
-      onDecide({ message: label, choices: {} });
-      return;
-    }
-    setPicks(prev => {
-      const next = [...prev];
-      next[questionIndex] = [label];
-      return next;
-    });
+    onDecide({ choices });
   };
 
   const setChoice = (index: number, isAskAction: boolean, choice: HitlChoice) => {
@@ -2802,167 +2711,6 @@ const HitlCard = memo(function HitlCard({
         </>
       ) : null}
 
-      {showQuestionFlow ? (
-        <View style={styles.hitlQuestionSection}>
-          {list.map((question, questionIndex) => {
-            const hasOptions = (question.options?.length ?? 0) > 0;
-            const chosen = picks[questionIndex] ?? [];
-            return (
-              <View key={`q-${questionIndex}`} style={styles.hitlQuestionItem}>
-                {question.header ? (
-                  <Text
-                    style={[styles.hitlQuestionHeader, { color: tokens.textTertiary }]}
-                    numberOfLines={1}
-                  >
-                    {question.header}
-                  </Text>
-                ) : null}
-                <Text style={[styles.hitlQuestionText, { color: tokens.textPrimary }]}>
-                  {question.question}
-                </Text>
-                {question.multiSelect ? (
-                  <Text style={[styles.hitlQuestionHint, { color: tokens.textTertiary }]}>
-                    {multiSelectHint}
-                  </Text>
-                ) : null}
-                {hasOptions ? (
-                  <View style={styles.hitlOptionsList}>
-                    {question.options?.map((option, optionIndex) => {
-                      const active = chosen.includes(option.label);
-                      return (
-                        <PressableScale
-                          key={`opt-${questionIndex}-${optionIndex}`}
-                          accessibilityRole="button"
-                          accessibilityState={{ selected: active }}
-                          testID={`hitl-option-${questionIndex}-${optionIndex}`}
-                          scaleTo={0.98}
-                          onPress={() =>
-                            pickOption(questionIndex, option.label, !!question.multiSelect)
-                          }
-                          style={[
-                            styles.hitlOptionButton,
-                            {
-                              backgroundColor: active ? tokens.accent : tokens.overlaySubtle,
-                              borderColor: active ? tokens.accent : tokens.borderSubtle,
-                            },
-                          ]}
-                        >
-                          <View style={styles.hitlOptionRow}>
-                            <View style={styles.hitlOptionCopy}>
-                              <Text
-                                style={[
-                                  styles.hitlOptionLabel,
-                                  { color: active ? tokens.textInverse : tokens.textPrimary },
-                                ]}
-                              >
-                                {option.label}
-                              </Text>
-                              {option.description ? (
-                                <Text
-                                  style={[
-                                    styles.hitlOptionDesc,
-                                    { color: active ? tokens.textInverse : tokens.textSecondary },
-                                  ]}
-                                >
-                                  {option.description}
-                                </Text>
-                              ) : null}
-                            </View>
-                            {active ? <Check size={16} color={tokens.textInverse} /> : null}
-                          </View>
-                        </PressableScale>
-                      );
-                    })}
-                  </View>
-                ) : (
-                  <View
-                    style={[
-                      styles.hitlInputRow,
-                      {
-                        backgroundColor: tokens.overlaySubtle,
-                        borderColor: tokens.borderSubtle,
-                      },
-                    ]}
-                  >
-                    <TextInput
-                      style={[styles.hitlTextInput, { color: tokens.textPrimary }]}
-                      value={texts[questionIndex] ?? ''}
-                      onChangeText={value => {
-                        clearAskChoices();
-                        setTexts(prev => {
-                          const next = [...prev];
-                          next[questionIndex] = value.slice(0, HITL_MESSAGE_MAX);
-                          return next;
-                        });
-                      }}
-                      placeholder={answerPlaceholder}
-                      placeholderTextColor={tokens.textTertiary}
-                      selectionColor={tokens.accent}
-                      returnKeyType={singleQuestion && decisionRows.length === 0 ? 'send' : 'done'}
-                      maxLength={HITL_MESSAGE_MAX}
-                      onSubmitEditing={
-                        singleQuestion && decisionRows.length === 0 ? submit : undefined
-                      }
-                    />
-                  </View>
-                )}
-              </View>
-            );
-          })}
-
-          {/* A single question with options also accepts a typed answer. */}
-          {singleQuestion && firstHasOptions ? (
-            <View
-              style={[
-                styles.hitlInputRow,
-                {
-                  backgroundColor: tokens.overlaySubtle,
-                  borderColor: tokens.borderSubtle,
-                },
-              ]}
-            >
-              <TextInput
-                style={[styles.hitlTextInput, { color: tokens.textPrimary }]}
-                value={customText}
-                onChangeText={value => {
-                  const clipped = value.slice(0, HITL_MESSAGE_MAX);
-                  clearAskChoices();
-                  setCustomText(clipped);
-                  if (!list[0]?.multiSelect && clipped.trim().length > 0) {
-                    setPicks(prev => {
-                      if (!prev[0]) {
-                        return prev;
-                      }
-                      const next = [...prev];
-                      next[0] = null;
-                      return next;
-                    });
-                  }
-                }}
-                placeholder={answerPlaceholder}
-                placeholderTextColor={tokens.textTertiary}
-                selectionColor={tokens.accent}
-                returnKeyType={decisionRows.length === 0 ? 'send' : 'done'}
-                maxLength={HITL_MESSAGE_MAX}
-                onSubmitEditing={decisionRows.length === 0 ? submit : undefined}
-              />
-              {fastPath && customText.trim().length > 0 && canSubmit ? (
-                <PressableScale
-                  accessibilityRole="button"
-                  accessibilityLabel={submitLabel}
-                  testID="hitl-custom-send"
-                  hitSlop={6}
-                  onPress={submit}
-                  style={[styles.hitlSendButton, { backgroundColor: tokens.accent }]}
-                >
-                  <ArrowUp size={16} color={tokens.textInverse} />
-                </PressableScale>
-              ) : null}
-            </View>
-          ) : null}
-        </View>
-      ) : null}
-
       {decisionRows.length > 0 && !sessionChoices ? (
         <View style={styles.hitlDecisionRows}>
           {decisionRows.map(({ action, index }) => {
@@ -3042,6 +2790,31 @@ const HitlCard = memo(function HitlCard({
             );
           })}
         </View>
+      ) : null}
+
+      {showQuestionFlow ? (
+        <HitlQuestionStepper
+          questions={list}
+          submitReady={rowsComplete}
+          answersRequired={!askOverridden}
+          instantSubmit={decisionRows.length === 0}
+          onInteract={clearAskChoices}
+          onSubmit={message => onDecide({ message: message ?? undefined, choices })}
+          onDecideForMe={() =>
+            onDecide({
+              message: strings.chat.hitlYouDecideMessage,
+              display: strings.chat.hitlYouDecide,
+              choices,
+            })
+          }
+          onClose={() =>
+            onDecide({
+              message: strings.chat.hitlCloseMessage,
+              display: strings.chat.hitlClosedNote,
+              choices: {},
+            })
+          }
+        />
       ) : null}
 
       {needsSubmitButton && !sessionChoices ? (
@@ -3241,55 +3014,6 @@ const styles = StyleSheet.create({
   },
   hitlSummary: { ...typeScale.reading },
   hitlDetail: { ...typeScale.footnote },
-  hitlQuestionSection: { gap: 14 },
-  hitlQuestionItem: { gap: 8 },
-  hitlQuestionHeader: { ...typeScale.caption1 },
-  hitlQuestionText: { ...typeScale.reading },
-  hitlQuestionHint: { ...typeScale.caption2 },
-  hitlOptionsList: { gap: 8 },
-  hitlOptionButton: {
-    minHeight: layout.hitTarget,
-    paddingVertical: 10,
-    paddingHorizontal: 14,
-    borderRadius: radius.input,
-    ...continuousCorners,
-    borderWidth: StyleSheet.hairlineWidth,
-    justifyContent: 'center',
-  },
-  hitlOptionRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 10,
-  },
-  hitlOptionCopy: {
-    flex: 1,
-  },
-  hitlOptionLabel: { ...typeScale.headline },
-  hitlOptionDesc: { ...typeScale.caption1, marginTop: 2 },
-  hitlInputRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    minHeight: layout.hitTarget,
-    borderRadius: radius.input,
-    ...continuousCorners,
-    borderWidth: StyleSheet.hairlineWidth,
-    paddingLeft: 12,
-    paddingRight: 6,
-  },
-  hitlTextInput: {
-    flex: 1,
-    minHeight: layout.hitTarget,
-    ...typeScale.body,
-    paddingVertical: 0,
-  },
-  hitlSendButton: {
-    width: 32,
-    height: 32,
-    borderRadius: 16,
-    ...continuousCorners,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
   hitlSubmitButton: {
     alignSelf: 'flex-end',
     minHeight: layout.hitTarget,

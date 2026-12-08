@@ -1,0 +1,45 @@
+# Question card: one question at a time → collapse and expand → answer the
+# first, skip the second → send.
+# Requires a logged-in session (octopbot://dev-session when needed) and an
+# agent whose model calls `ask_user_question` with two questions, the first
+# with options, for the prompt below.
+appId: com.tencent.octopbot
+---
+- launchApp
+- extendedWaitUntil:
+    visible:
+      id: 'composer-input'
+    timeout: 180000
+- tapOn:
+    id: 'composer-input'
+- inputText: 'ask me two questions before you start'
+- tapOn:
+    id: 'composer-send'
+- extendedWaitUntil:
+    visible:
+      id: 'hitl-question-collapse'
+    timeout: 120000
+# Collapse to read the chat behind the card, then bring it back.
+- tapOn:
+    id: 'hitl-question-collapse'
+- assertVisible:
+    id: 'hitl-question-collapsed'
+- tapOn:
+    id: 'hitl-question-collapse'
+- assertNotVisible:
+    id: 'hitl-question-collapsed'
+# A single choice moves on to the next question by itself.
+- tapOn:
+    id: 'hitl-option-0-0'
+- extendedWaitUntil:
+    visible:
+      id: 'hitl-question-back'
+    timeout: 5000
+- tapOn:
+    id: 'hitl-question-skip'
+- tapOn:
+    id: 'hitl-submit'
+- extendedWaitUntil:
+    visible:
+      id: 'composer-voice'
+    timeout: 120000
