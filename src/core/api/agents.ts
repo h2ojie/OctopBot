@@ -1,3 +1,4 @@
+import type { ExpertCreateBody } from '../expert-create';
 import type { HttpClient } from './http';
 import { agentPath } from './paths';
 import type { AgentStatus, AgentSummary, AgentWelcome, UploadResult } from './types';
@@ -54,8 +55,13 @@ export class AgentsApi {
     });
   }
 
-  create(body: { name: string; description?: string }): Promise<AgentSummary> {
-    return this.http.post('/api/agents', body);
+  /**
+   * Creates an expert and returns its row. The server loads the runtime
+   * before answering (a failed load still returns 201 with `state:"failed"`),
+   * so the call gets more time than ordinary JSON requests.
+   */
+  create(body: ExpertCreateBody): Promise<AgentSummary> {
+    return this.http.post('/api/agents', body, { timeoutMs: 60_000 });
   }
 
   /** DELETE without throwing — cleanup paths tolerate missing agents. */

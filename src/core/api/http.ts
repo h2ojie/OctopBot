@@ -99,7 +99,7 @@ export class HttpClient {
   post<T>(
     path: string,
     body?: unknown,
-    options: { anonymous?: boolean; suppressUnauthorized?: boolean } = {},
+    options: { anonymous?: boolean; suppressUnauthorized?: boolean; timeoutMs?: number } = {},
   ): Promise<T> {
     return this.request<T>(path, { method: 'POST', body, ...options });
   }

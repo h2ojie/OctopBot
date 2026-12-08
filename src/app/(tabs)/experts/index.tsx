@@ -1,5 +1,5 @@
 import { RefreshControl, ScrollView, StyleSheet, View } from 'react-native';
-import { Search, Users } from 'lucide-react-native';
+import { Search, UserPlus, Users } from 'lucide-react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useCallback, useMemo, useState } from 'react';
 import { useFocusEffect, useRouter } from 'expo-router';
@@ -17,6 +17,7 @@ import { createRequestSequence } from '@/core/request-sequence';
 import { fetchAgents, useAuth } from '@/features/auth';
 import { useAppShell } from '@/features/app-shell';
 import { requestChatHomeAgent } from '@/features/chat-entry';
+import { ExpertCreateSheet } from '@/features/ExpertCreateSheet';
 import { writeLastAgentId } from '@/features/last-agent-store';
 import { useI18n } from '@/i18n/I18nProvider';
 import { haptics } from '@/platform/haptics';
@@ -44,6 +45,7 @@ export default function ExpertsScreen() {
   const [loadError, setLoadError] = useState<LoadErrorKind | null>(null);
   const [query, setQuery] = useState('');
   const [requests] = useState(createRequestSequence);
+  const [createOpen, setCreateOpen] = useState(false);
 
   const load = useCallback(() => {
     if (!ready || !user) {
@@ -84,6 +86,12 @@ export default function ExpertsScreen() {
     load();
   };
 
+  const openChat = (agent: AgentSummary) => {
+    void writeLastAgentId(agent.agent_id);
+    requestChatHomeAgent(agent);
+    router.navigate('/chat');
+  };
+
   const filtered = useMemo(() => filterAgents(agents, query), [agents, query]);
   const grouped = useMemo(
     () => groupExpertsByConnection(filtered, strings.experts.localGroup),
@@ -100,6 +108,10 @@ export default function ExpertsScreen() {
           title={strings.experts.title}
           subtitle={loaded && agents.length > 0 ? strings.experts.count(agents.length) : undefined}
           onMenu={openDrawer}
+          onCompose={() => setCreateOpen(true)}
+          composeLabel={strings.expertCreate.action}
+          composeIcon={<UserPlus size={21} color={tokens.textBody} />}
+          composeSymbol="person.badge.plus"
         />
         <View style={[styles.searchWrap, gutters]}>
           <SearchField
@@ -177,9 +189,7 @@ export default function ExpertsScreen() {
                     accessibilityHint={agent.description ?? undefined}
                     onPress={() => {
                       haptics.selection();
-                      void writeLastAgentId(agent.agent_id);
-                      requestChatHomeAgent(agent);
-                      router.navigate('/chat');
+                      openChat(agent);
                     }}
                   />
                 );
@@ -203,6 +213,18 @@ export default function ExpertsScreen() {
           ) : null}
         </ScrollView>
       </SafeAreaView>
+      <ExpertCreateSheet
+        visible={createOpen}
+        onClose={() => {
+          setCreateOpen(false);
+          // Also covers a create whose answer never arrived.
+          load();
+        }}
+        onCreated={agent => {
+          setAgents(prev => [...prev.filter(a => a.agent_id !== agent.agent_id), agent]);
+          openChat(agent);
+        }}
+      />
     </View>
   );
 }

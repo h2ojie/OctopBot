@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useRef } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import type { Edge } from 'react-native-safe-area-context';
 import { useNavigation } from 'expo-router';
-import { SymbolView } from 'expo-symbols';
+import { SymbolView, type SFSymbol } from 'expo-symbols';
 import { ChevronLeft } from 'lucide-react-native';
 
 import { LogoHeader } from '@/components/icons';
@@ -37,6 +37,7 @@ export function ScreenHeader({
   onBack,
   onCompose,
   composeLabel,
+  composeSymbol,
 }: ScreenHeaderProps) {
   const navigation = useNavigation();
   const { t: strings } = useI18n();
@@ -119,7 +120,12 @@ export function ScreenHeader({
               hitSlop={HIT_SLOP}
               onPress={() => handlers.current.onCompose?.()}
             >
-              <SymbolView name="plus.bubble" size={22} weight="regular" tintColor={t.textBody} />
+              <SymbolView
+                name={(composeSymbol ?? 'plus.bubble') as SFSymbol}
+                size={22}
+                weight="regular"
+                tintColor={t.textBody}
+              />
             </Pressable>
           )
         : undefined,
@@ -134,6 +140,7 @@ export function ScreenHeader({
     onBack,
     onCompose,
     composeLabel,
+    composeSymbol,
     strings.appName,
     strings.a11y.compose,
     strings.a11y.back,

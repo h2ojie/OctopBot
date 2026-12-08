@@ -41,6 +41,7 @@ Session restore: on launch the app checks a stored token with `GET /api/auth/me`
 | POST             | `/api/agents/{id}/read`                      | 204, clears unread.                                                                                                                                                                                                                  |
 | GET/PUT          | `/api/agents/{id}/tool-settings`             | Tool toggles.                                                                                                                                                                                                                        |
 
+
 ## Teams (`src/octop/api/routers/teams.py`) — new in 1.0.x
 
 `GET/POST /api/teams`, `GET/PATCH/DELETE /api/teams/{team_id}`. A team chats through the same `/api/agents/{team_id}/chat/ws`; member messages carry `agent_id`, wrap-up carries `team_wrapup`.

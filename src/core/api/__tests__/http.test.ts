@@ -211,4 +211,24 @@ describe('HttpClient', () => {
     await jest.advanceTimersByTimeAsync(150);
     await expectation;
   });
+
+  it('lets a POST wait longer than the client default', async () => {
+    jest.useFakeTimers();
+    const { client } = makeClient({ timeoutMs: 100 });
+    (globalThis.fetch as jest.Mock).mockImplementation(
+      (_url: unknown, init?: RequestInit) =>
+        new Promise((resolve, reject) => {
+          const timer = setTimeout(() => resolve(jsonResponse(201, { ok: true })), 300);
+          init?.signal?.addEventListener('abort', () => {
+            clearTimeout(timer);
+            reject(new DOMException('aborted', 'AbortError'));
+          });
+        }),
+    );
+
+    const pending = client.post('/api/agents', { name: 'x' }, { timeoutMs: 1_000 });
+    await Promise.resolve();
+    await jest.advanceTimersByTimeAsync(350);
+    await expect(pending).resolves.toEqual({ ok: true });
+  });
 });

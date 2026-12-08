@@ -1,0 +1,47 @@
+# Quick-create an expert from the Experts tab and land in its chat.
+# Requires a logged-in session (octopbot://dev-session when needed) and a
+# server with at least one model configured. Each run creates a uniquely
+# named "Case New …" expert; delete it from the web console afterwards.
+appId: com.tencent.octopbot
+---
+- launchApp
+- runFlow:
+    file: subflows/home-resume.yaml
+
+- tapOn:
+    id: 'tab-experts'
+- extendedWaitUntil:
+    visible:
+      id: 'experts-list'
+    timeout: 30000
+- tapOn:
+    id: 'header-compose'
+- extendedWaitUntil:
+    visible:
+      id: 'expert-create'
+    timeout: 10000
+
+- evalScript: ${output.expertName = 'Case New ' + Date.now()}
+- tapOn:
+    id: 'expert-create-name'
+- inputText: ${output.expertName}
+- tapOn:
+    id: 'expert-create-description'
+- inputText: 'Created by the E2E flow'
+- tapOn:
+    id: 'expert-create-role'
+- inputText: 'You answer in one short sentence.'
+- hideKeyboard
+- tapOn:
+    id: 'expert-create-submit'
+
+# The new expert opens on the chat home, selected and ready.
+- extendedWaitUntil:
+    visible:
+      id: 'composer-input'
+    timeout: 60000
+- assertNotVisible:
+    id: 'expert-create'
+- assertVisible: ${output.expertName}
+- assertNotVisible:
+    id: 'expert-runtime-banner'

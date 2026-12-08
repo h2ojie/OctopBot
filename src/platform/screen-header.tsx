@@ -29,6 +29,9 @@ export interface ScreenHeaderProps {
   composeLabel?: string;
   /** Glyph for the trailing action; keep it consistent with composeLabel. */
   composeIcon?: ReactNode;
+  /** The same glyph as a system symbol name, for targets whose system bar
+   * draws the button (SF Symbols on iOS). Falls back to "new conversation". */
+  composeSymbol?: string;
 }
 
 /**

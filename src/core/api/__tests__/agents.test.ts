@@ -49,3 +49,16 @@ describe('AgentsApi request shapes', () => {
   });
 
 });
+
+describe('AgentsApi.create', () => {
+  it('posts the body with a longer timeout', async () => {
+    const post = jest.fn().mockResolvedValue({ agent_id: 'a1' });
+    const http = { post } as unknown as HttpClient;
+    await new AgentsApi(http).create({ name: 'Notes', template_name: 'default' });
+    expect(post).toHaveBeenCalledWith(
+      '/api/agents',
+      { name: 'Notes', template_name: 'default' },
+      { timeoutMs: 60_000 },
+    );
+  });
+});
