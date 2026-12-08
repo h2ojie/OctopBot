@@ -15,6 +15,7 @@ import {
   type ComponentRef,
   type ReactNode,
   type Ref,
+  type RefObject,
 } from 'react';
 import Animated, { FadeIn, useReducedMotion } from 'react-native-reanimated';
 import { Svg, Path, Rect } from 'react-native-svg';
@@ -72,6 +73,8 @@ interface ChatInputProps {
   restoreText?: string;
   /** Per-conversation settings strip (model, …) drawn above the field. */
   options?: ReactNode;
+  /** Lets the screen focus the field (e.g. to keep refining a plan). */
+  inputRef?: RefObject<ComponentRef<typeof TextInput> | null>;
 }
 
 // Module scope: layout-animation builders are not rebuilt per render. Only
@@ -113,6 +116,7 @@ export function ChatInput({
   /** Opens hands-free voice conversation over the current thread. */
   onVoiceMode?: () => void;
   options,
+  inputRef,
 }: ChatInputProps) {
   const t = useTokens();
   const { t: strings } = useI18n();

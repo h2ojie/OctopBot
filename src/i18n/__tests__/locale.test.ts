@@ -1,3 +1,4 @@
+import { isPlanExecuteUtterance } from '@/core/composer/conversation-mode';
 import { localeFromTag } from '../I18nProvider';
 import { dictFor } from '../strings';
 
@@ -44,5 +45,12 @@ describe('runDuration', () => {
     const zh = dictFor('zh').automation;
     expect(zh.runDuration(42)).toBe('42 秒');
     expect(zh.runDuration(3840)).toBe('1 小时 4 分');
+
+describe('plan execute utterance', () => {
+  it('is a sentence the server recognises in both locales', () => {
+    for (const locale of ['zh', 'en'] as const) {
+      const text = dictFor(locale).composer.planExecuteUtterance('plans/weekly-review.md');
+      expect(isPlanExecuteUtterance(text)).toBe(true);
+    }
   });
 });

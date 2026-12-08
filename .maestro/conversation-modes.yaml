@@ -1,0 +1,62 @@
+# Composer conversation modes: switch to Plan on the chat home, send, and
+# the new conversation keeps it; switch back to Craft there. Needs a server
+# with conversation modes and a non-managed expert. A plan-ready card only
+# appears once the expert has written a plan, so the flow checks it optionally.
+appId: com.tencent.octopbot
+---
+- launchApp
+- extendedWaitUntil:
+    visible:
+      id: 'composer-input'
+    timeout: 180000
+- extendedWaitUntil:
+    visible:
+      id: 'composer-option-mode'
+    timeout: 30000
+- tapOn:
+    id: 'composer-option-mode'
+- extendedWaitUntil:
+    visible:
+      id: 'mode-sheet'
+    timeout: 10000
+- assertVisible:
+    id: 'mode-option-ask'
+# A pick applies and closes the sheet.
+- tapOn:
+    id: 'mode-option-plan'
+- extendedWaitUntil:
+    notVisible:
+      id: 'mode-sheet'
+    timeout: 10000
+- tapOn:
+    id: 'composer-input'
+- inputText: 'Outline a short plan for tidying the workspace'
+- tapOn:
+    id: 'composer-send'
+- extendedWaitUntil:
+    visible:
+      id: 'composer-voice'
+    timeout: 180000
+- runFlow:
+    when:
+      visible:
+        id: 'plan-ready-card'
+    commands:
+      - assertVisible:
+          id: 'plan-execute'
+      - tapOn:
+          id: 'plan-keep-editing'
+- tapOn:
+    id: 'composer-option-mode'
+- extendedWaitUntil:
+    visible:
+      id: 'mode-sheet'
+    timeout: 10000
+- tapOn:
+    id: 'mode-option-craft'
+- extendedWaitUntil:
+    notVisible:
+      id: 'mode-sheet'
+    timeout: 10000
+- assertNotVisible:
+    id: 'plan-ready-card'

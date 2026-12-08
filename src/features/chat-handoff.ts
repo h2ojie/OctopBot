@@ -1,9 +1,10 @@
-import type { TurnAttachment } from '@/core/api/types';
+import type { ConversationMode, TurnAttachment } from '@/core/api/types';
 import type { ModelChoice } from '@/core/composer/model-choice';
 
 /** Composer settings picked on the chat home for the new conversation. */
 export interface ComposerHandoff {
   model?: ModelChoice;
+  conversationMode?: ConversationMode;
 }
 
 /** First message composed on the chat home, carried into the thread screen. */

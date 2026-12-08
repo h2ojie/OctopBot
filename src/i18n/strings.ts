@@ -861,6 +861,29 @@ const zh = {
     modelChipLabel: (model: string, thinking?: string) =>
       thinking ? `模型：${model}，思考：${thinking}` : `模型：${model}`,
     done: '完成',
+    modeTitle: '对话模式',
+    modeHint: '决定这个对话里专家能做什么',
+    modes: {
+      craft: 'Craft 模式',
+      plan: 'Plan 模式',
+      ask: 'Ask 模式',
+    },
+    modeHints: {
+      craft: '完整权限，可使用工具、技能与连接器。',
+      plan: '只读探索，并把计划写入工作区 plans/*.md。',
+      ask: '只读：可阅读文件与联网检索，不能改文件或使用技能。',
+    },
+    modeChips: {
+      craft: 'Craft 模式',
+      plan: 'Plan 模式 · 只写计划',
+      ask: 'Ask 模式 · 只读',
+    },
+    modeChipLabel: (mode: string) => `对话模式：${mode}`,
+    planReadyTitle: '计划已写好',
+    planReadyBody: (path: string) => `已保存到 ${path}。确认后按计划执行，或继续改计划。`,
+    planExecute: '按计划执行',
+    planKeepEditing: '继续改计划',
+    planExecuteUtterance: (path: string) => `请按 ${path} 执行`,
   },
   code: {
     plain: '代码',
@@ -1799,6 +1822,29 @@ const en: Dict = {
     modelChipLabel: (model: string, thinking?: string) =>
       thinking ? `Model: ${model}, thinking: ${thinking}` : `Model: ${model}`,
     done: 'Done',
+    modeTitle: 'Conversation mode',
+    modeHint: 'What the expert may do in this conversation',
+    modes: {
+      craft: 'Craft mode',
+      plan: 'Plan mode',
+      ask: 'Ask mode',
+    },
+    modeHints: {
+      craft: 'Full tools, skills, and connectors.',
+      plan: 'Explore read-only, then write a plan to plans/*.md.',
+      ask: 'Read-only: read files and search the web. No writes or skills.',
+    },
+    modeChips: {
+      craft: 'Craft mode',
+      plan: 'Plan mode · write plans only',
+      ask: 'Ask mode · read-only',
+    },
+    modeChipLabel: (mode: string) => `Conversation mode: ${mode}`,
+    planReadyTitle: 'Plan is ready',
+    planReadyBody: (path: string) => `Saved to ${path}. Execute it, or keep editing the plan.`,
+    planExecute: 'Execute plan',
+    planKeepEditing: 'Keep editing',
+    planExecuteUtterance: (path: string) => `Execute ${path}`,
   },
   code: {
     plain: 'Code',

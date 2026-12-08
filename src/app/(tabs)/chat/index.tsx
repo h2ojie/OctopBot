@@ -39,6 +39,7 @@ import { readLastAgentId, writeLastAgentId } from '@/features/last-agent-store';
 import { useAgentRuntime } from '@/features/useAgentRuntime';
 import { useImageAttachments } from '@/features/useImageAttachments';
 import { useComposerContext } from '@/features/useComposerContext';
+import { useConversationMode } from '@/features/useConversationMode';
 import { useModelChoice } from '@/features/useModelChoice';
 import { useI18n } from '@/i18n/I18nProvider';
 import { remoteExpertTag } from '@/utils/remote-expert';
@@ -100,6 +101,7 @@ export default function ChatHomeScreen() {
     agent: selected,
   });
   const modelChoice = useModelChoice(composerContext, { resetKey: freshKey });
+  const conversationMode = useConversationMode(composerContext, { resetKey: freshKey });
   // Hide the welcome until we know there is no conversation to resume, so
   // launch does not flash a new chat and then jump.
   const [holdForResume, setHoldForResume] = useState(true);
@@ -376,7 +378,13 @@ export default function ChatHomeScreen() {
     // Attachments and composer settings hand off in memory — never through
     // route params.
     const hasAttachments = attachments !== undefined && attachments.length > 0;
-    const composer = modelChoice.choice ? { model: modelChoice.choice } : undefined;
+    const composer =
+      modelChoice.choice || conversationMode.mode
+        ? {
+            ...(modelChoice.choice ? { model: modelChoice.choice } : {}),
+            ...(conversationMode.mode ? { conversationMode: conversationMode.mode } : {}),
+          }
+        : undefined;
     const handoff =
       hasAttachments || mode === 'draft' || composer
         ? putChatHandoff(promptText, attachments ?? [], mode, composer)
@@ -561,7 +569,7 @@ export default function ChatHomeScreen() {
                 pendingAttachments={attachmentFlow.pending}
                 onRemovePending={attachmentFlow.remove}
                 onRetryPending={attachmentFlow.retry}
-                options={<ComposerOptionsBar model={modelChoice} />}
+                options={<ComposerOptionsBar model={modelChoice} mode={conversationMode} />}
               />
             </View>
           )}

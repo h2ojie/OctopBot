@@ -116,6 +116,8 @@ export interface AgentSummary {
   bridge_connection_icon?: string | null;
   /** True while the cloud-collab link dropped but this shadow is still pinned. */
   bridge_disconnected?: boolean;
+  /** Public expert config; `conversation_mode` is its default Ask / Plan / Craft. */
+  config?: Record<string, unknown> | null;
 }
 
 export interface AgentStatus {
@@ -232,6 +234,10 @@ export interface HistoryPage {
   hitl_pending: HitlPendingPayload | null;
   /** Chat-wide approval policy; absent on servers without session policies. */
   hitl_policy?: unknown;
+  /** Sticky Ask / Plan / Craft (absent on servers without conversation modes). */
+  conversation_mode?: ConversationMode | null;
+  /** A plan written in Plan mode and waiting to be run. */
+  pending_plan_path?: string | null;
 }
 
 /** `hitl_pending` of a history page: what is needed to answer the pause. */
@@ -440,6 +446,9 @@ export type ServerFrame =
       duration_ms?: number;
       hitl_paused?: boolean;
       team_member_continuing?: boolean;
+      team_wrapup?: boolean;
+      conversation_mode?: ConversationMode;
+      pending_plan_path?: string;
       thread_id?: string;
     }
   | { type: 'error'; message: string; error_code?: string; thread_id?: string }

@@ -6,6 +6,7 @@ import {
   useReducer,
   useRef,
   useState,
+  type ComponentRef,
   type ReactNode,
 } from 'react';
 import {
@@ -58,13 +59,14 @@ import { SelectTextSheet } from '@/components/SelectTextSheet';
 import { CodeFence, InlineCode } from '@/components/MarkdownCode';
 import { MarkdownTable } from '@/components/MarkdownTable';
 import { IconButton } from '@/components/IconButton';
+import { PlanReadyCard } from '@/components/PlanReadyCard';
 import { PressableScale } from '@/components/PressableScale';
 import { TypingDots } from '@/components/TypingDots';
 import { mediaPreviewPath } from '@/core/api/attachments';
 import { ChatApi, type HitlDecision } from '@/core/api/chat';
 import { OctopApiError } from '@/core/api/errors';
 import { processCountsFromHistory, ThreadsApi, type ForkRequest } from '@/core/api/threads';
-import type { HistoryMessage, ServerFrame, TurnAttachment } from '@/core/api/types';
+import type { ConversationMode, HistoryMessage, ServerFrame, TurnAttachment } from '@/core/api/types';
 import { isAgentUnavailableCode } from '@/core/agent-runtime';
 import { ChatSocket, type ChatConnectionStatus } from '@/core/chat/chat-socket';
 import { forkRequest } from '@/core/chat/fork';
@@ -114,6 +116,11 @@ import {
 } from '@/core/chat/turn-reducer';
 import { liveThreadActivity, type ThreadActivity } from '@/core/chat/thread-activity';
 import { speakableText } from '@/core/speech/speakable-text';
+import {
+  parseConversationMode,
+  pendingPlanFromDone,
+  showPlanReady,
+} from '@/core/composer/conversation-mode';
 import { useAppShell } from '@/features/app-shell';
 import { useAuth } from '@/features/auth';
 import { useChatPreferences } from '@/features/chat-preferences-context';
@@ -132,6 +139,7 @@ import { VoiceModeScreen } from '@/features/VoiceModeScreen';
 import { useTransitionGate, type TransitionAwareNavigation } from '@/features/use-transition-gate';
 import { ComposerOptionsBar } from '@/features/ComposerOptionsBar';
 import { useComposerContext } from '@/features/useComposerContext';
+import { useConversationMode } from '@/features/useConversationMode';
 import { useModelChoice } from '@/features/useModelChoice';
 import { useI18n } from '@/i18n/I18nProvider';
 import { ActionSheet, type ActionSheetItem } from '@/platform/action-sheet';
@@ -427,11 +435,22 @@ export default function ThreadScreen() {
     getThreadId: () => threadRef.current,
   });
   const modelChoice = useModelChoice(composerContext, { seed: handoff?.composer?.model ?? null });
+  // Ask / Plan / Craft as the opened thread's history reports it: undefined
+  // until read, null when the server has no conversation modes.
+  const [historyMode, setHistoryMode] = useState<ConversationMode | null | undefined>(undefined);
+  // A plan written in Plan mode and waiting to be run.
+  const [pendingPlanPath, setPendingPlanPath] = useState<string | null>(null);
+  const conversationMode = useConversationMode(composerContext, {
+    seed: handoff?.composer?.conversationMode ?? null,
+    existing: existingThreadId !== null,
+    sticky: historyMode,
+  });
   // Read at send time by the socket effect's closures, which outlive renders.
-  const turnOptionsRef = useRef(modelChoice.turnFields);
+  const turnOptionsRef = useRef({ ...modelChoice.turnFields, ...conversationMode.turnFields });
   useEffect(() => {
-    turnOptionsRef.current = modelChoice.turnFields;
-  }, [modelChoice.turnFields]);
+    turnOptionsRef.current = { ...modelChoice.turnFields, ...conversationMode.turnFields };
+  }, [modelChoice.turnFields, conversationMode.turnFields]);
+  const composerInputRef = useRef<ComponentRef<typeof TextInput>>(null);
   const scrollRef = useRef<FlatList<ChatTurn>>(null);
   const composerRef = useRef<ChatInputHandle>(null);
   const [messageMenu, setMessageMenu] = useState<MessageMenuTarget | null>(null);
@@ -731,6 +750,14 @@ export default function ThreadScreen() {
       if (!foreign && frame.type === 'turn.started') {
         replyTextRef.current = '';
       }
+      if (!foreign && frame.type === 'done') {
+        const pending = pendingPlanFromDone(
+          frame as { pending_plan_path?: unknown; team_wrapup?: unknown },
+        );
+        if (pending !== undefined) {
+          setPendingPlanPath(pending);
+        }
+      }
       if (!foreign && frame.type === 'turn.ended') {
         // Streamed to completion while the app is backgrounded: the server
         // does not push (this socket is the subscriber), so the device
@@ -988,6 +1015,10 @@ export default function ThreadScreen() {
         );
         setOlderState(olderOffsetRef.current === null ? 'none' : 'more');
         setPolicyState({ threadId, policy: parseHitlSessionPolicy(page.hitl_policy) });
+                setHistoryMode(
+          page.conversation_mode ? parseConversationMode(page.conversation_mode) : null,
+        );
+        setPendingPlanPath(page.pending_plan_path?.trim() || null);
         applyHistory(threadId, page, page.messages);
         setHistoryStatus('idle');
         instantScrollRef.current = true;
@@ -1317,6 +1348,17 @@ export default function ThreadScreen() {
     send(text, attachments);
     // Chips were uploaded for this turn; the composer starts fresh.
     attachmentFlow.clear();
+  };
+
+  // "Run the plan": as in the web dashboard, the conversation moves to Craft
+  // for this turn (the server saves the switch when it recognises the
+  // execute request) and the card goes away.
+  const executePlan = (path: string) => {
+    haptics.selection();
+    setPendingPlanPath(null);
+    conversationMode.select('craft', { persist: false });
+    turnOptionsRef.current = { ...turnOptionsRef.current, conversation_mode: 'craft' };
+    send(strings.composer.planExecuteUtterance(path));
   };
 
   const retrySend = (text: string, attachments?: TurnAttachment[]) => {
@@ -2228,9 +2270,23 @@ export default function ThreadScreen() {
                 onReset={resetHitlPolicy}
               />
             ) : null}
+            {pendingPlanPath && showPlanReady(conversationMode.mode, pendingPlanPath) ? (
+              <View style={styles.planReady}>
+                <PlanReadyCard
+                  title={strings.composer.planReadyTitle}
+                  body={strings.composer.planReadyBody(pendingPlanPath)}
+                  executeLabel={strings.composer.planExecute}
+                  keepEditingLabel={strings.composer.planKeepEditing}
+                  disabled={chat.busy}
+                  onExecute={() => executePlan(pendingPlanPath)}
+                  onKeepEditing={() => composerInputRef.current?.focus()}
+                />
+              </View>
+            ) : null}
             <ChatInput
               ref={composerRef}
               onSend={sendWithAttachments}
+              inputRef={composerInputRef}
               onPickImages={attachmentFlow.pick}
               pendingAttachments={attachmentFlow.pending}
               onRemovePending={attachmentFlow.remove}
@@ -2250,7 +2306,7 @@ export default function ThreadScreen() {
               }
               // Voice conversation needs the server to speak the replies too.
               onVoiceMode={readAloud.available ? () => setVoiceMode(true) : undefined}
-              options={<ComposerOptionsBar model={modelChoice} />}
+              options={<ComposerOptionsBar model={modelChoice} mode={conversationMode} />}
             />
           </View>
         </KeyboardInsetView>
@@ -3062,6 +3118,7 @@ const styles = StyleSheet.create({
     marginLeft: -8,
   },
   inputWrap: { paddingHorizontal: layout.screenMargin },
+  planReady: { paddingBottom: 8 },
   errorCard: {
     alignSelf: 'stretch',
     gap: 10,
