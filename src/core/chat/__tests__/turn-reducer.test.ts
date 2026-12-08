@@ -207,6 +207,34 @@ describe('reduceChatTurn', () => {
   });
 });
 
+describe('turn timestamps', () => {
+  it('stamps a sent message and a reply with the time their action carried', () => {
+    let state = reduceChatTurn(initialChatTurnState(), {
+      type: 'userSend',
+      text: 'hi',
+      at: 1_000,
+    });
+    state = reduceChatTurn(state, { type: 'flushTokens', delta: 'Hel', at: 2_000 });
+    // Later deltas grow the same reply; it keeps the time its first token came.
+    state = reduceChatTurn(state, { type: 'flushTokens', delta: 'lo', at: 9_000 });
+    expect(
+      state.turns.map(t => (t.kind === 'user' || t.kind === 'assistant' ? t.at : null)),
+    ).toEqual([1_000, 2_000]);
+  });
+
+  it('stamps a user message echoed by the server', () => {
+    const state = reduceChatTurn(initialChatTurnState(), {
+      type: 'frame',
+      frame: { type: 'user', content: 'from another device' },
+      defaults: { hitlTitle: 'HITL', sendFailed: 'failed' },
+      at: 5_000,
+    });
+    expect(state.turns).toEqual([
+      expect.objectContaining({ kind: 'user', text: 'from another device', at: 5_000 }),
+    ]);
+  });
+});
+
 describe('mergeHistoryTurns', () => {
   it('appends only unseen live turns', () => {
     const history: ChatTurn[] = [{ kind: 'user', id: '1', text: 'a' }];

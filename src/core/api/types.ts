@@ -183,6 +183,8 @@ export interface HistoryMessage {
   role: ChatRole;
   content: ContentBlock[];
   created_at?: string;
+  /** When the message was written, epoch milliseconds (absent on old rows). */
+  timestamp?: number;
   status?: 'error';
   error_code?: string;
   agent_id?: string;

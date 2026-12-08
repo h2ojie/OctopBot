@@ -13,6 +13,11 @@ appId: com.tencent.octopbot
 - inputText: 'ping from maestro'
 - tapOn:
     id: 'composer-send'
+# The first message of the conversation carries a time caption above it.
+- extendedWaitUntil:
+    visible:
+      id: 'chat-time-separator'
+    timeout: 15000
 # After send the draft clears, so idle trailing control is the mic (not send).
 # While streaming, stop may appear; wait until the composer is idle again.
 # The stop→mic swap lags the streaming flag by a frame, so tolerate the

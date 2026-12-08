@@ -493,6 +493,15 @@ const zh = {
     showAll: '查看完整代码',
     wrap: '自动换行',
   },
+  time: {
+    yesterday: (time: string) => `昨天 ${time}`,
+    weekdays: ['星期日', '星期一', '星期二', '星期三', '星期四', '星期五', '星期六'],
+    months: ['1月', '2月', '3月', '4月', '5月', '6月', '7月', '8月', '9月', '10月', '11月', '12月'],
+    weekday: (weekday: string, time: string) => `${weekday} ${time}`,
+    monthDay: (month: string, day: number, time: string) => `${month}${day}日 ${time}`,
+    fullDate: (year: number, month: string, day: number, time: string) =>
+      `${year}年${month}${day}日 ${time}`,
+  },
   loadError: {
     retry: '重试',
     refreshFailed: '刷新失败，显示的是上次加载的内容',
@@ -1030,6 +1039,15 @@ const en: Dict = {
     copied: 'Copied',
     showAll: 'View full code',
     wrap: 'Wrap lines',
+  },
+  time: {
+    yesterday: (time: string) => `Yesterday ${time}`,
+    weekdays: ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'],
+    months: ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'],
+    weekday: (weekday: string, time: string) => `${weekday} ${time}`,
+    monthDay: (month: string, day: number, time: string) => `${month} ${day} ${time}`,
+    fullDate: (year: number, month: string, day: number, time: string) =>
+      `${month} ${day}, ${year} ${time}`,
   },
   loadError: {
     retry: 'Try again',

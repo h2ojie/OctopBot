@@ -57,6 +57,8 @@ export type ChatTurn =
       attachments?: TurnAttachment[];
       /** Committed into the running turn; withdrawable until the server drains it. */
       steerPending?: boolean;
+      /** Unix ms when the turn was recorded (time separators). */
+      at?: number;
     }
   | {
       kind: 'assistant';
@@ -65,6 +67,8 @@ export type ChatTurn =
       process?: TurnProcess;
       /** Files the assistant sent with this answer, drawn under the text. */
       files?: ChatFile[];
+      /** Unix ms when the turn was recorded (time separators). */
+      at?: number;
     }
   | {
       kind: 'error';
@@ -136,6 +140,8 @@ export type ChatTurnAction =
       type: 'userSend';
       text: string;
       attachments?: TurnAttachment[];
+      /** Epoch ms stamped on the new turn (the reducer stays clock-free). */
+      at?: number;
     }
   | {
       /** A steer into the running turn. Does not reset the answer in progress. */
@@ -162,11 +168,12 @@ export type ChatTurnAction =
   | { type: 'clearRetry'; retryText: string }
   | { type: 'stopRequested' }
   | { type: 'stopTimedOut'; message: string }
-  | { type: 'flushTokens'; delta: string }
+  | { type: 'flushTokens'; delta: string; at?: number }
   | {
       type: 'frame';
       frame: ServerFrame;
       defaults: { hitlTitle: string; sendFailed: string; hitlQuestionTitle?: string };
+      at?: number;
     }
   | {
       /** A file from a live `attachment` frame, already parsed by the screen. */
@@ -174,7 +181,7 @@ export type ChatTurnAction =
       file: ChatFile;
       threadId?: string;
     }
-  | { type: 'hitlDecide'; userMessage?: string }
+  | { type: 'hitlDecide'; userMessage?: string; at?: number }
   | { type: 'hitlFailed'; message: string; restore?: HitlPending | null }
   | {
       type: 'deviceToolCall';
@@ -292,6 +299,7 @@ function appendAssistant(
   idSeq: number,
   delta: string,
   process?: TurnProcess,
+  at?: number,
 ): {
   turns: ChatTurn[];
   idSeq: number;
@@ -299,7 +307,7 @@ function appendAssistant(
   if (turns.length === 0 || turns[turns.length - 1].kind !== 'assistant') {
     const next = nextId({ idSeq } as ChatTurnState, 'a');
     return {
-      turns: [...turns, { kind: 'assistant', id: next.id, text: delta, process }],
+      turns: [...turns, { kind: 'assistant', id: next.id, text: delta, process, at }],
       idSeq: next.idSeq,
     };
   }
@@ -308,7 +316,7 @@ function appendAssistant(
   if (last.kind !== 'assistant') {
     const next = nextId({ idSeq } as ChatTurnState, 'a');
     return {
-      turns: [...turns, { kind: 'assistant', id: next.id, text: delta, process }],
+      turns: [...turns, { kind: 'assistant', id: next.id, text: delta, process, at }],
       idSeq: next.idSeq,
     };
   }
@@ -718,6 +726,7 @@ export function reduceChatTurn(state: ChatTurnState, action: ChatTurnAction): Ch
             id,
             text: action.text,
             attachments: action.attachments,
+            at: action.at,
           },
         ],
         streaming: true,
@@ -777,6 +786,7 @@ export function reduceChatTurn(state: ChatTurnState, action: ChatTurnAction): Ch
         state.idSeq,
         action.delta,
         buildTurnProcess(state.trace, state.process),
+        action.at,
       );
       return {
         ...state,
@@ -857,7 +867,10 @@ export function reduceChatTurn(state: ChatTurnState, action: ChatTurnAction): Ch
       let optimisticUserId: string | null = null;
       if (action.userMessage) {
         const next = nextId({ idSeq } as ChatTurnState, 'u');
-        turns = [...turnsWithoutHitl, { kind: 'user', id: next.id, text: action.userMessage }];
+        turns = [
+          ...turnsWithoutHitl,
+          { kind: 'user', id: next.id, text: action.userMessage, at: action.at },
+        ];
         idSeq = next.idSeq;
         optimisticUserId = next.id;
       }
@@ -1091,7 +1104,7 @@ export function reduceChatTurn(state: ChatTurnState, action: ChatTurnAction): Ch
           return {
             ...next,
             idSeq,
-            turns: [...next.turns, { kind: 'user', id, text: content }],
+            turns: [...next.turns, { kind: 'user', id, text: content, at: action.at }],
           };
         }
         default:
