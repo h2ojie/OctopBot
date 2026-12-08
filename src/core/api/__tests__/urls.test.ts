@@ -5,7 +5,9 @@ import {
   cleartextOrigin,
   firstReachableBaseUrl,
   isCleartext,
+  lastUsernameStorageKey,
   normalizeBaseUrl,
+  serverHost,
 } from '../urls';
 
 describe('normalizeBaseUrl', () => {
@@ -118,5 +120,26 @@ describe('firstReachableBaseUrl', () => {
     const probe = jest.fn(() => Promise.reject(errors[call++]));
     await expect(firstReachableBaseUrl(candidates, probe)).rejects.toBe(errors[1]);
     expect(probe).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe('serverHost', () => {
+  it('returns the host with its port', () => {
+    expect(serverHost('http://192.168.1.10:8088')).toBe('192.168.1.10:8088');
+    expect(serverHost('https://example.com')).toBe('example.com');
+  });
+
+  it('falls back to the input when it cannot be parsed', () => {
+    expect(serverHost('not a url')).toBe('not a url');
+  });
+});
+
+describe('lastUsernameStorageKey', () => {
+  it('keys each server separately with secure-store-safe characters', () => {
+    const a = lastUsernameStorageKey('https://example.com');
+    const b = lastUsernameStorageKey('http://192.168.1.10:8088');
+    expect(a).not.toBe(b);
+    expect(a).toMatch(/^[A-Za-z0-9._-]+$/);
+    expect(b).toMatch(/^[A-Za-z0-9._-]+$/);
   });
 });

@@ -90,3 +90,21 @@ export function cleartextAckStorageKey(baseUrl: string): string {
   const origin = cleartextOrigin(baseUrl).replace(/[^a-zA-Z0-9._-]/g, '_');
   return `octop.cleartextAck.${origin}`;
 }
+
+/** Host (with port) shown when an address answers but is not Octop. */
+export function serverHost(baseUrl: string): string {
+  try {
+    return new URL(baseUrl).host || baseUrl;
+  } catch {
+    return baseUrl;
+  }
+}
+
+/**
+ * Storage key for the last username that signed in to one server. Keyed by
+ * the normalized base URL so each server remembers its own account.
+ */
+export function lastUsernameStorageKey(baseUrl: string): string {
+  // expo-secure-store only accepts [A-Za-z0-9._-].
+  return `octop.lastUsername.${baseUrl.replace(/[^a-zA-Z0-9._-]/g, '_')}`;
+}

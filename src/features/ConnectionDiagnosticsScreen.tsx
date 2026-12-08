@@ -10,6 +10,7 @@ import { ScreenHeader, TOP_EDGES } from '@/platform/screen-header';
 import { copyText } from '@/platform/clipboard';
 import { HttpClient } from '@/core/api/http';
 import { OctopApiError } from '@/core/api/errors';
+import { classifyHealthFailure, isHealthPayload } from '@/core/api/health-probe';
 import {
   clearConnectionEvents,
   formatConnectionEvent,
@@ -23,6 +24,9 @@ import { CODE_FONT } from '@/theme/code-font';
 import { continuousCorners, layout, radius, typeScale, useTokens } from '@/theme';
 
 const HEALTH_TIMEOUT_MS = 10_000;
+
+/** Plain outcome of the last manual test, shown next to the button. */
+type Verdict = { kind: 'reachable'; ms: number } | { kind: 'unreachable' } | { kind: 'error' };
 
 /**
  * Connection diagnostics: the recent socket/HTTP transitions, newest first,
@@ -41,6 +45,7 @@ export function ConnectionDiagnosticsScreen() {
   const [events, setEvents] = useState<readonly ConnectionEvent[]>(() => recentConnectionEvents());
   const [copied, setCopied] = useState(false);
   const [testing, setTesting] = useState(false);
+  const [verdict, setVerdict] = useState<Verdict | null>(null);
 
   // The screen stays mounted while sockets transition — keep the list live.
   useEffect(() => {
@@ -75,15 +80,14 @@ export function ConnectionDiagnosticsScreen() {
 
   // The same anonymous health check the sign-in screen runs, recorded with
   // its round-trip time so a flaky network shows up as numbers, not vibes.
-  // A new test replaces the previous log: the screen answers "how is the
-  // connection right now", not "what happened earlier".
+  // The result is added to the log rather than replacing it: the history
+  // before the test is what a bug report needs.
   const testConnection = useCallback(async () => {
     if (!baseUrl || testing) {
       return;
     }
     setTesting(true);
-    clearConnectionEvents();
-    setEvents(recentConnectionEvents());
+    setVerdict(null);
     const started = Date.now();
     const client = new HttpClient({
       baseUrl,
@@ -93,12 +97,15 @@ export function ConnectionDiagnosticsScreen() {
       timeoutMs: HEALTH_TIMEOUT_MS,
     });
     try {
-      await client.get('/api/health', { anonymous: true });
+      const health: unknown = await client.get('/api/health', { anonymous: true });
+      const ms = Date.now() - started;
+      const ok = isHealthPayload(health);
       logConnection({
         socket: 'http',
-        status: 'ok',
-        detail: `GET /api/health · ${Date.now() - started}ms`,
+        status: ok ? 'ok' : 'error',
+        detail: ok ? `GET /api/health · ${ms}ms` : `GET /api/health · not JSON · ${ms}ms`,
       });
+      setVerdict(ok ? { kind: 'reachable', ms } : { kind: 'error' });
     } catch (error) {
       const reason = error instanceof OctopApiError ? error.message : String(error);
       logConnection({
@@ -106,11 +113,27 @@ export function ConnectionDiagnosticsScreen() {
         status: 'error',
         detail: `GET /api/health · ${reason} · ${Date.now() - started}ms`,
       });
+      setVerdict(
+        classifyHealthFailure(error) === 'network' ? { kind: 'unreachable' } : { kind: 'error' },
+      );
     } finally {
       setTesting(false);
       setEvents(recentConnectionEvents());
     }
   }, [baseUrl, testing]);
+
+  const canTest = Boolean(baseUrl) && !testing;
+  const hasLines = lines.length > 0;
+  // Disabled actions read as inactive by ink, like the sign-in buttons.
+  const inactiveInk = tokens.textTertiary;
+  const verdictText =
+    verdict === null
+      ? null
+      : verdict.kind === 'reachable'
+        ? strings.settings.testReachable(verdict.ms)
+        : verdict.kind === 'unreachable'
+          ? strings.settings.testUnreachable
+          : strings.settings.testServerError;
 
   return (
     <View style={[styles.screen, { backgroundColor: tokens.bg }]} testID="connection-diagnostics">
@@ -128,8 +151,8 @@ export function ConnectionDiagnosticsScreen() {
             <PressableScale
               accessibilityRole="button"
               accessibilityLabel={strings.settings.testConnection}
-              accessibilityState={{ busy: testing }}
-              disabled={!baseUrl || testing}
+              accessibilityState={{ busy: testing, disabled: !canTest }}
+              disabled={!canTest}
               onPress={() => void testConnection()}
               style={[
                 styles.action,
@@ -140,16 +163,19 @@ export function ConnectionDiagnosticsScreen() {
               {testing ? (
                 <ActivityIndicator size="small" color={tokens.accent} />
               ) : (
-                <Zap size={16} color={tokens.accent} />
+                <Zap size={16} color={baseUrl ? tokens.accent : inactiveInk} />
               )}
-              <Text style={[styles.actionLabel, { color: tokens.textPrimary }]}>
+              <Text
+                style={[styles.actionLabel, { color: baseUrl ? tokens.textPrimary : inactiveInk }]}
+              >
                 {testing ? strings.settings.testingConnection : strings.settings.testConnection}
               </Text>
             </PressableScale>
             <PressableScale
               accessibilityRole="button"
               accessibilityLabel={strings.settings.copyDiagnostics}
-              disabled={lines.length === 0}
+              accessibilityState={{ disabled: !hasLines }}
+              disabled={!hasLines}
               onPress={() => void copy()}
               style={[
                 styles.action,
@@ -157,15 +183,18 @@ export function ConnectionDiagnosticsScreen() {
               ]}
               testID="diagnostics-copy"
             >
-              <Copy size={16} color={tokens.accent} />
-              <Text style={[styles.actionLabel, { color: tokens.textPrimary }]}>
+              <Copy size={16} color={hasLines ? tokens.accent : inactiveInk} />
+              <Text
+                style={[styles.actionLabel, { color: hasLines ? tokens.textPrimary : inactiveInk }]}
+              >
                 {copied ? strings.settings.diagnosticsCopied : strings.settings.copyDiagnostics}
               </Text>
             </PressableScale>
             <PressableHighlight
               accessibilityRole="button"
               accessibilityLabel={strings.settings.clearDiagnostics}
-              disabled={lines.length === 0}
+              accessibilityState={{ disabled: !hasLines }}
+              disabled={!hasLines}
               highlightInset="flush"
               highlightRadius={radius.input}
               onPress={() => {
@@ -178,12 +207,29 @@ export function ConnectionDiagnosticsScreen() {
               ]}
               testID="diagnostics-clear"
             >
-              <Trash2 size={16} color={tokens.textSecondary} />
-              <Text style={[styles.actionLabel, { color: tokens.textSecondary }]}>
+              <Trash2 size={16} color={hasLines ? tokens.textSecondary : inactiveInk} />
+              <Text
+                style={[
+                  styles.actionLabel,
+                  { color: hasLines ? tokens.textSecondary : inactiveInk },
+                ]}
+              >
                 {strings.settings.clearDiagnostics}
               </Text>
             </PressableHighlight>
           </View>
+          {verdictText ? (
+            <Text
+              accessibilityLiveRegion="polite"
+              testID="diagnostics-verdict"
+              style={[
+                styles.verdict,
+                { color: verdict?.kind === 'reachable' ? tokens.textPrimary : tokens.danger },
+              ]}
+            >
+              {verdictText}
+            </Text>
+          ) : null}
           {lines.length === 0 ? (
             <Text style={[styles.empty, { color: tokens.textPlaceholder }]}>
               {strings.settings.diagnosticsEmpty}
@@ -237,6 +283,7 @@ const styles = StyleSheet.create({
     ...continuousCorners,
   },
   actionLabel: { ...typeScale.subheadline, fontWeight: '500' },
+  verdict: { ...typeScale.subheadline, fontWeight: '500' },
   empty: { ...typeScale.footnote, textAlign: 'center', paddingVertical: 24 },
   log: {
     borderRadius: radius.card,

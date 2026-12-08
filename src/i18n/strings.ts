@@ -171,6 +171,9 @@ const zh = {
     diagnosticsCopied: '已复制',
     testConnection: '测试连接',
     testingConnection: '测试中…',
+    testReachable: (ms: number) => `服务器可连接 · ${ms} ms`,
+    testUnreachable: '无法连接服务器',
+    testServerError: '服务器有响应，但返回了错误',
     backgroundSettings: '允许后台运行',
   },
   notifications: {
@@ -296,7 +299,7 @@ const zh = {
     credentialsSubtitle: '凭据保存在本机的安全存储中，不会上传到其他地方。',
     changeServer: '修改服务器',
     recent: '最近使用',
-    recentActionsHint: '点按填入，长按删除',
+    recentActionsHint: '点按连接，长按删除',
     removeRecent: '删除',
     cancel: '取消',
     username: '用户名',
@@ -329,6 +332,7 @@ const zh = {
     cleartextMessage:
       '此服务器地址使用 HTTP，登录与令牌将不以 TLS 加密传输。仅在受信任的局域网继续。',
     cleartextContinue: '继续',
+    notOctop: (host: string) => `已连接到 ${host}，但它不是 Octop 服务器。请检查端口或路径。`,
     errors: {
       invalid_url: '服务器地址无效',
       unreachable: '无法连接服务器，请检查地址与网络',
@@ -672,6 +676,9 @@ const en: Dict = {
     diagnosticsCopied: 'Copied',
     testConnection: 'Test connection',
     testingConnection: 'Testing…',
+    testReachable: (ms: number) => `Server reachable · ${ms} ms`,
+    testUnreachable: 'Can’t reach the server',
+    testServerError: 'The server answered with an error',
     backgroundSettings: 'Allow background running',
   },
   notifications: {
@@ -804,7 +811,7 @@ const en: Dict = {
     credentialsSubtitle: 'Credentials stay in secure storage on this device.',
     changeServer: 'Change server',
     recent: 'Recent',
-    recentActionsHint: 'Tap to fill, long-press to remove',
+    recentActionsHint: 'Tap to connect, long-press to remove',
     removeRecent: 'Remove',
     cancel: 'Cancel',
     username: 'Username',
@@ -839,6 +846,8 @@ const en: Dict = {
     cleartextMessage:
       'This server URL uses HTTP. Login and tokens will not be TLS-encrypted. Continue only on a trusted LAN.',
     cleartextContinue: 'Continue',
+    notOctop: (host: string) =>
+      `Reached ${host}, but it isn’t an Octop server — check the port or path`,
     errors: {
       invalid_url: 'Invalid server URL',
       unreachable: 'Cannot reach the server — check the address and network',
