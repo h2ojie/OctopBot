@@ -1,4 +1,12 @@
-import { cleartextAckStorageKey, cleartextOrigin, isCleartext, normalizeBaseUrl } from '../urls';
+import { OctopApiError } from '../errors';
+import {
+  baseUrlCandidates,
+  cleartextAckStorageKey,
+  cleartextOrigin,
+  firstReachableBaseUrl,
+  isCleartext,
+  normalizeBaseUrl,
+} from '../urls';
 
 describe('normalizeBaseUrl', () => {
   it('adds https:// when the scheme is missing', () => {
@@ -55,5 +63,60 @@ describe('cleartextOrigin', () => {
     expect(cleartextAckStorageKey('http://10.0.0.2:8088')).toBe(
       'octop.cleartextAck.http___10.0.0.2_8088',
     );
+  });
+});
+
+describe('baseUrlCandidates', () => {
+  it('tries https then http when no scheme is typed', () => {
+    expect(baseUrlCandidates(' 192.168.1.10:8088/dashboard ')).toEqual([
+      'https://192.168.1.10:8088',
+      'http://192.168.1.10:8088',
+    ]);
+  });
+
+  it('never downgrades an explicit https', () => {
+    expect(baseUrlCandidates('https://octop.example.com')).toEqual(['https://octop.example.com']);
+    expect(baseUrlCandidates('HTTPS://octop.example.com')).toEqual(['https://octop.example.com']);
+  });
+
+  it('keeps an explicit http as the only candidate', () => {
+    expect(baseUrlCandidates('http://10.0.0.2:8088')).toEqual(['http://10.0.0.2:8088']);
+  });
+
+  it('rejects what normalizeBaseUrl rejects', () => {
+    expect(() => baseUrlCandidates('  ')).toThrow('empty URL');
+  });
+});
+
+describe('firstReachableBaseUrl', () => {
+  const networkError = () => new OctopApiError(0, 'NETWORK_ERROR', 'Network request failed');
+  const candidates = ['https://10.0.0.2:8088', 'http://10.0.0.2:8088'];
+
+  it('keeps https when it answers', async () => {
+    const probe = jest.fn(() => Promise.resolve());
+    await expect(firstReachableBaseUrl(candidates, probe)).resolves.toBe(candidates[0]);
+    expect(probe).toHaveBeenCalledTimes(1);
+  });
+
+  it('falls back to http after a transport failure', async () => {
+    const probe = jest.fn((base: string) =>
+      base.startsWith('https:') ? Promise.reject(networkError()) : Promise.resolve(),
+    );
+    await expect(firstReachableBaseUrl(candidates, probe)).resolves.toBe(candidates[1]);
+  });
+
+  it('stops at the first server answer, even an error status', async () => {
+    const answer = new OctopApiError(502, 'HTTP_502', 'bad gateway');
+    const probe = jest.fn(() => Promise.reject(answer));
+    await expect(firstReachableBaseUrl(candidates, probe)).rejects.toBe(answer);
+    expect(probe).toHaveBeenCalledTimes(1);
+  });
+
+  it('rethrows the last failure when nothing answers', async () => {
+    const errors = [networkError(), networkError()];
+    let call = 0;
+    const probe = jest.fn(() => Promise.reject(errors[call++]));
+    await expect(firstReachableBaseUrl(candidates, probe)).rejects.toBe(errors[1]);
+    expect(probe).toHaveBeenCalledTimes(2);
   });
 });

@@ -1,4 +1,6 @@
 # Sign-in journey: server address → connection check → credentials → chat home.
+# OCTOP_URL may omit the scheme: https is tried first, then plain http, and an
+# http server shows the cleartext warning once before signing in.
 # Credentials come from the environment, never the flow file:
 #   maestro --device <id> test --env OCTOP_URL=… --env OCTOP_USER=… --env OCTOP_PASS=… .maestro/login.yaml
 appId: com.tencent.octopbot
@@ -40,6 +42,11 @@ appId: com.tencent.octopbot
     duration: 600
 - tapOn:
     id: 'login-submit'
+- runFlow:
+    when:
+      visible: '使用明文 HTTP？|Use cleartext HTTP\?'
+    commands:
+      - tapOn: '继续|Continue'
 - extendedWaitUntil:
     visible:
       id: 'composer-input'

@@ -13,7 +13,12 @@ import { OctopApiError } from '@/core/api/errors';
 import { defaultMfaStep, knownMfaMethods, type MfaStep } from '@/core/auth/mfa';
 import { captchaNeedsToken } from '@/core/captcha/widget';
 import { HttpClient } from '@/core/api/http';
-import { cleartextAckStorageKey, isCleartext, normalizeBaseUrl } from '@/core/api/urls';
+import {
+  baseUrlCandidates,
+  cleartextAckStorageKey,
+  firstReachableBaseUrl,
+  isCleartext,
+} from '@/core/api/urls';
 import {
   parseServerList,
   removeServer,
@@ -212,22 +217,28 @@ export function LoginScreen({ storage }: { storage?: SecureStorage }) {
       .catch(() => undefined);
   };
 
-  /** Step 1: normalize, probe the server, then move on. */
+  /**
+   * Step 1: normalize, probe the server, then move on. Without a typed scheme
+   * https is tried first and plain http only when https cannot connect; an
+   * http result goes through the cleartext warning before credentials are sent.
+   */
   const next = async () => {
     if (checking) {
       return;
     }
     setError(null);
-    let base: string;
+    let candidates: string[];
     try {
-      base = normalizeBaseUrl(url.trim());
+      candidates = baseUrlCandidates(url.trim());
     } catch {
       setError(strings.login.errors.invalid_url);
       return;
     }
     setChecking(true);
     try {
-      await new AuthApi(probeClient(base)).health();
+      const base = await firstReachableBaseUrl(candidates, candidate =>
+        new AuthApi(probeClient(candidate)).health(),
+      );
       haptics.notify('success');
       setUrl(base);
       rememberServer(base);
@@ -241,7 +252,7 @@ export function LoginScreen({ storage }: { storage?: SecureStorage }) {
       // which one it is so the copy can name the actual problem.
       const failure =
         e instanceof OctopApiError && e.code === 'NETWORK_ERROR'
-          ? await classifyFetchFailure(`${base}/api/health`)
+          ? await classifyFetchFailure(`${candidates[0]}/api/health`)
           : null;
       // A 5xx is the server (or a proxy in front of it) failing, not a
       // wrong address.
