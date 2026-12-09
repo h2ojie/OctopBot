@@ -3,6 +3,7 @@ import {
   historyRetryDelay,
   hitlFromHistory,
   normalizeHistoryPage,
+  reconciledHistoryPage,
 } from '../history-load';
 import { emptyProcessCounts } from '../process-counts';
 import { initialChatTurnState, reduceChatTurn, type ChatTurn } from '../turn-reducer';
@@ -336,5 +337,31 @@ describe('reopening a thread while a reply is running', () => {
     });
     expect(state.resumed).toBeNull();
     expect(state.turns[state.turns.length - 1]).toMatchObject({ kind: 'user', text: 'go' });
+  });
+});
+
+describe('reconciling an accepted decision', () => {
+  const pending = { pending_id: 'accepted', action_requests: [], review_configs: [] };
+  it('never reopens the same pause or interprets a missing activity flag as idle', () => {
+    expect(
+      reconciledHistoryPage({ hitl_pending: pending, turn_active: false }, 'accepted', false)
+        .loading,
+    ).toBe(true);
+    expect(reconciledHistoryPage({}, 'accepted', null).loading).toBe(true);
+    expect(reconciledHistoryPage({ history_loading: true }, 'accepted', false).loading).toBe(true);
+  });
+  it('accepts a fresh subscription, an explicit terminal snapshot, or a different pending id', () => {
+    expect(reconciledHistoryPage({}, 'accepted', true)).toMatchObject({
+      loading: false,
+      turnActive: true,
+      hitlPending: null,
+    });
+    expect(reconciledHistoryPage({ turn_active: false }, 'accepted', null)).toMatchObject({
+      loading: false,
+      turnActive: false,
+    });
+    expect(
+      reconciledHistoryPage({ hitl_pending: { ...pending, pending_id: 'next' } }, 'accepted', null),
+    ).toMatchObject({ loading: false, hitlPending: { pending_id: 'next' } });
   });
 });

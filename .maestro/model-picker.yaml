@@ -20,6 +20,14 @@ appId: com.tencent.octopbot
     timeout: 10000
 - assertVisible:
     id: 'model-option-auto'
+- tapOn:
+    id: 'model-search'
+- inputText: 'no-matching-model-fixture'
+- assertNotVisible:
+    id: 'model-option-auto'
+- tapOn:
+    id: 'model-search-clear'
+- hideKeyboard
 # Auto closes the sheet like a system picker list.
 - tapOn:
     id: 'model-option-auto'

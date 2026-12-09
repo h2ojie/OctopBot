@@ -15,10 +15,10 @@ describe('turnsFromHistory', () => {
       { role: 'assistant', content: [{ type: 'text', text: 'hello' }] },
     ]);
     expect(turns).toEqual([
-      { kind: 'user', id: 'hist-0', text: 'hi', attachments: undefined },
+      { kind: 'user', id: 'hist:@2', text: 'hi', attachments: undefined },
       {
         kind: 'assistant',
-        id: 'hist-1',
+        id: 'hist:@1',
         text: 'hello',
         process: undefined,
         citations: undefined,

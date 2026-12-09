@@ -31,7 +31,7 @@ export interface HitlResumeOptions {
  * back; the turn's outcome is in the thread history.
  */
 export class ResumeStreamInterrupted extends Error {
-  constructor(readonly reason: 'idle' | 'network') {
+  constructor(readonly reason: 'idle' | 'network' | 'eof') {
     super(`hitl resume stream interrupted (${reason})`);
     this.name = 'ResumeStreamInterrupted';
   }
@@ -84,10 +84,21 @@ export class ChatApi {
     };
 
     const parser = new SseParser();
+    let terminal = false;
+    const finish = () => {
+      emit(parser.end());
+      if (!terminal) throw new ResumeStreamInterrupted('eof');
+    };
     const emit = (payloads: string[]) => {
       for (const payload of payloads) {
         const frame = parseSseFrame(payload);
         if (frame) {
+          terminal ||=
+            frame.type === 'done' ||
+            frame.type === 'turn.ended' ||
+            frame.type === 'error' ||
+            frame.type === 'hitl_required' ||
+            (frame.type === 'turn_status' && frame.active === false);
           onFrame(frame);
         }
       }
@@ -110,7 +121,7 @@ export class ChatApi {
         // A transport without body streaming: everything arrives at the end.
         const bytes = new Uint8Array(await response.arrayBuffer());
         emit(parser.push(decodeUtf8(bytes)));
-        emit(parser.end());
+        finish();
         return;
       }
       const decoder = new Utf8StreamDecoder();
@@ -125,9 +136,9 @@ export class ChatApi {
         }
       }
       emit(parser.push(decoder.decode(new Uint8Array(0), true)));
-      emit(parser.end());
+      finish();
     } catch (error) {
-      if (outer?.aborted) {
+      if (outer?.aborted || error instanceof ResumeStreamInterrupted) {
         throw error;
       }
       if (accepted) {

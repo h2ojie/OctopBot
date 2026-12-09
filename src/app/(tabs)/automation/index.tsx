@@ -5,7 +5,7 @@ import { useRouter, useFocusEffect } from 'expo-router';
 import { CalendarClock } from 'lucide-react-native';
 
 import { ScreenHeader, TOP_EDGES } from '@/platform/screen-header';
-import { useTabBarFootprint } from '@/platform/tab-bar';
+import { useContentBottomInset } from '@/platform/content-inset';
 import { ActionSheet } from '@/platform/action-sheet';
 import { AgentAvatar } from '@/components/AgentAvatar';
 import { ListGroup, ListRow } from '@/components/List';
@@ -58,7 +58,7 @@ export default function AutomationScreen() {
   const { openDrawer } = useAppShell();
   const { httpClient, user, ready } = useAuth();
   const router = useRouter();
-  const tabBarFootprint = useTabBarFootprint();
+  const bottomInset = useContentBottomInset();
   const gutters = useReadableGutters();
   const [roster, setRoster] = useState<AgentCrons[]>([]);
   const [refreshing, setRefreshing] = useState(false);
@@ -306,7 +306,7 @@ export default function AutomationScreen() {
         />
         <ScrollView
           contentInsetAdjustmentBehavior="automatic"
-          contentContainerStyle={[styles.content, gutters, { paddingBottom: tabBarFootprint }]}
+          contentContainerStyle={[styles.content, gutters, { paddingBottom: bottomInset }]}
           showsVerticalScrollIndicator={false}
           showsHorizontalScrollIndicator={false}
           refreshControl={

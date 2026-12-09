@@ -20,5 +20,10 @@ appId: com.tencent.octopbot
     id: 'header-back'
 - assertVisible:
     id: 'header-menu'
+- tapOn:
+    id: 'header-menu'
 - assertVisible:
-    text: '我的|Me'
+    id: 'tab-me'
+- back
+- assertNotVisible:
+    id: 'tab-me'

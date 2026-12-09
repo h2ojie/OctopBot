@@ -39,7 +39,7 @@ appId: com.tencent.octopbot
 # The branch opens with the copied history: the user's message and the reply.
 - extendedWaitUntil:
     visible:
-      text: 'branch from maestro'
+      text: '.*branch from maestro.*'
     timeout: 30000
 - assertVisible:
     id: 'chat-reply-body'
@@ -48,5 +48,5 @@ appId: com.tencent.octopbot
 - pressKey: back
 - extendedWaitUntil:
     visible:
-      text: 'branch from maestro'
+      text: '.*branch from maestro.*'
     timeout: 8000

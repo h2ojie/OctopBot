@@ -1,6 +1,5 @@
 import {
   BackHandler,
-  type GestureResponderEvent,
   Keyboard,
   Pressable,
   ScrollView,
@@ -24,6 +23,11 @@ import Animated, {
   useSharedValue,
   withTiming,
 } from 'react-native-reanimated';
+import { usePathname } from 'expo-router';
+import { useDrawerTap } from '@/components/useDrawerTap';
+import { DrawerModules, type DrawerModule } from '@/components/DrawerModules';
+import { useNotifications } from '@/features/notifications-context';
+import { countUnreadThreads } from '@/utils/count-unread';
 import { Blocks, BookOpen, Search, Settings } from 'lucide-react-native';
 import { GestureDetector, usePanGesture } from 'react-native-gesture-handler';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -55,39 +59,6 @@ import {
   useTokens,
 } from '@/theme';
 import { remoteExpertTag } from '@/utils/remote-expert';
-
-/** A touch that travels further than this (pt) is a drag, not a tap. */
-const TAP_SLOP = 10;
-
-/**
- * Press handlers for a drawer row that only fire for a real tap.
- *
- * The panel's swipe-to-close only claims a sideways drag past 12pt, and a
- * vertical-only scroll view does not claim one at all — so without this a
- * short swipe across a row that ends inside it would count as a press and
- * navigate.
- */
-function useTap(onTap: () => void) {
-  const origin = useRef<{ x: number; y: number } | null>(null);
-  return {
-    onPressIn: (event: GestureResponderEvent) => {
-      origin.current = { x: event.nativeEvent.pageX, y: event.nativeEvent.pageY };
-    },
-    onPress: (event: GestureResponderEvent) => {
-      // No origin means the press did not come from a touch (accessibility
-      // activation, keyboard) — those always count.
-      const from = origin.current;
-      origin.current = null;
-      if (
-        from &&
-        Math.hypot(event.nativeEvent.pageX - from.x, event.nativeEvent.pageY - from.y) > TAP_SLOP
-      ) {
-        return;
-      }
-      onTap();
-    },
-  };
-}
 
 /** Chevron that turns with the expand state (UI-thread CSS transition). */
 function Chevron({ expanded, color }: { expanded: boolean; color: string }) {
@@ -136,7 +107,7 @@ export interface DrawerTaskGroup {
 
 /** The Today surface is removed until the server grows the APIs it needs
  *  (no entry anywhere; git history has the screen and digest). */
-export type DrawerRoute = 'knowledge' | 'usage' | 'settings' | 'connect';
+export type DrawerRoute = DrawerModule | 'knowledge' | 'usage' | 'settings' | 'connect';
 
 interface AppDrawerProps {
   /** Requested state; the drawer animates toward it. */
@@ -200,6 +171,8 @@ export function AppDrawer({
 }: AppDrawerProps) {
   const t = useTokens();
   const { t: strings } = useI18n();
+  const pathname = usePathname();
+  const { liveUnread } = useNotifications();
   const insets = useSafeAreaInsets();
   const { width: windowWidth } = useWindowDimensions();
   // The panel grows by the leading inset and pads it back, so a landscape
@@ -350,7 +323,7 @@ export function AppDrawer({
             panelStyle,
           ]}
         >
-          {/* Fixed chrome — only the task groups below scroll. */}
+          {/* The logo and search field stay above the scrolling module and thread list. */}
           <View style={styles.logoRow}>
             <LogoHeader width={62} height={21} color={t.textBody} />
           </View>
@@ -368,64 +341,71 @@ export function AppDrawer({
             </View>
           ) : null}
 
-          {/* Results get the room while a query is typed; clearing it brings
+          <ScrollView
+            style={styles.tasksScroll}
+            // Content width follows the scroll view — a fixed 313pt pin
+            // was a hairline wider than the bordered viewport and let
+            // iOS rubber-band the whole panel sideways. The list locks to
+            // the vertical axis so a sideways drag cannot move it either.
+            alwaysBounceHorizontal={false}
+            directionalLockEnabled
+            overScrollMode="never"
+            contentContainerStyle={styles.tasksScrollContent}
+            showsVerticalScrollIndicator={false}
+            showsHorizontalScrollIndicator={false}
+            // Scrolling the results puts the search keyboard away; a tap
+            // on a row still lands while it is up.
+            keyboardDismissMode="on-drag"
+            keyboardShouldPersistTaps="handled"
+          >
+            {!searching ? (
+              <DrawerModules
+                active={pathname.split('/')[1] || 'chat'}
+                unread={liveUnread || countUnreadThreads(groups) > 0}
+                onNavigate={onNavigate}
+              />
+            ) : null}
+            {/* Results get the room while a query is typed; clearing it brings
             the destinations back. */}
-          <View style={[styles.menuList, searching ? styles.hidden : null]}>
-            <NavRow
-              icon={<Blocks size={20} color={t.textBody} />}
-              label={strings.drawer.connectApps}
-              testID="drawer-connect"
-              onPress={() => onNavigate('connect')}
-            />
-            <NavRow
-              icon={<BookOpen size={20} color={t.textBody} />}
-              label={strings.drawer.knowledge}
-              testID="drawer-knowledge"
-              onPress={() => onNavigate('knowledge')}
-            />
-            <NavRow
-              icon={<MenuTokens width={20} height={20} color={t.textBody} />}
-              label={strings.drawer.tokens}
-              testID="drawer-tokens"
-              onPress={() => onNavigate('usage')}
-            />
-            <NavRow
-              icon={<Settings size={20} color={t.textBody} />}
-              label={strings.drawer.settings}
-              testID="drawer-settings"
-              onPress={() => onNavigate('settings')}
-            />
-          </View>
+            <View style={[styles.menuList, searching ? styles.hidden : null]}>
+              <NavRow
+                icon={<Blocks size={20} color={t.textBody} />}
+                label={strings.drawer.connectApps}
+                testID="drawer-connect"
+                onPress={() => onNavigate('connect')}
+              />
+              <NavRow
+                icon={<BookOpen size={20} color={t.textBody} />}
+                label={strings.drawer.knowledge}
+                testID="drawer-knowledge"
+                onPress={() => onNavigate('knowledge')}
+              />
+              <NavRow
+                icon={<MenuTokens width={20} height={20} color={t.textBody} />}
+                label={strings.drawer.tokens}
+                testID="drawer-tokens"
+                onPress={() => onNavigate('usage')}
+              />
+              <NavRow
+                icon={<Settings size={20} color={t.textBody} />}
+                label={strings.drawer.settings}
+                testID="drawer-settings"
+                onPress={() => onNavigate('settings')}
+              />
+            </View>
 
-          {groups.length > 0 ? (
-            <View style={styles.tasksSection} testID="drawer-tasks">
-              <View style={styles.tasksHeader}>
-                <Text
-                  accessibilityRole="header"
-                  style={[styles.tasksTitle, { color: t.textTertiary }]}
-                >
-                  {strings.drawer.tasks}
-                </Text>
-                <IconChevronDown width={16} height={16} color={t.textTertiary} />
-              </View>
+            {groups.length > 0 ? (
+              <View style={styles.tasksSection} testID="drawer-tasks">
+                <View style={styles.tasksHeader}>
+                  <Text
+                    accessibilityRole="header"
+                    style={[styles.tasksTitle, { color: t.textTertiary }]}
+                  >
+                    {strings.drawer.tasks}
+                  </Text>
+                  <IconChevronDown width={16} height={16} color={t.textTertiary} />
+                </View>
 
-              <ScrollView
-                style={styles.tasksScroll}
-                // Content width follows the scroll view — a fixed 313pt pin
-                // was a hairline wider than the bordered viewport and let
-                // iOS rubber-band the whole panel sideways. The list locks to
-                // the vertical axis so a sideways drag cannot move it either.
-                alwaysBounceHorizontal={false}
-                directionalLockEnabled
-                overScrollMode="never"
-                contentContainerStyle={styles.tasksScrollContent}
-                showsVerticalScrollIndicator={false}
-                showsHorizontalScrollIndicator={false}
-                // Scrolling the results puts the search keyboard away; a tap
-                // on a row still lands while it is up.
-                keyboardDismissMode="on-drag"
-                keyboardShouldPersistTaps="handled"
-              >
                 {shownGroups.map(group => {
                   // Matches are never hidden behind a collapsed group: a search
                   // opens every group and leaves the saved state for later.
@@ -529,9 +509,9 @@ export function AppDrawer({
                     />
                   </View>
                 ) : null}
-              </ScrollView>
-            </View>
-          ) : null}
+              </View>
+            ) : null}
+          </ScrollView>
         </Animated.View>
 
         <TextPrompt
@@ -567,7 +547,7 @@ function MoreThreadsRow({
   onPress: () => void;
 }) {
   const t = useTokens();
-  const tap = useTap(onPress);
+  const tap = useDrawerTap(onPress);
   return (
     <PressableHighlight
       accessibilityRole="button"
@@ -607,7 +587,7 @@ function GroupRow({
     { bridge: group.bridge, bridge_connection_name: group.bridgeConnectionName },
     strings.experts.remoteTag,
   );
-  const tap = useTap(onPress);
+  const tap = useDrawerTap(onPress);
   const activityLabel = activity === 'idle' ? null : strings.drawer.groupActivity[activity];
   const accessibilityLabel = [group.name, tag, activityLabel].filter(Boolean).join(', ');
   return (
@@ -669,7 +649,7 @@ function NavRow({
   testID?: string;
 }) {
   const t = useTokens();
-  const tap = useTap(onPress);
+  const tap = useDrawerTap(onPress);
   return (
     <PressableHighlight
       accessibilityRole="button"
@@ -731,7 +711,6 @@ const styles = StyleSheet.create({
   },
   tasksSection: {
     // Design Frame 2147231496: section gap 4; rows carry their own rhythm.
-    flex: 1,
     marginTop: 12,
     paddingHorizontal: 12,
     minHeight: 0,

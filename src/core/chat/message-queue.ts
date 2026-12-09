@@ -8,16 +8,22 @@
  * thread drops what never reached the server.
  */
 
-import type { ServerFrame, TurnAttachment } from '../api/types';
+import type { ServerFrame, TurnAttachment, UserTurnFrame } from '../api/types';
 import type { ChatConnectionStatus } from './chat-socket';
 
 /** Matches the web console's cap (`CHAT_QUEUE_MAX_ITEMS`). */
 export const MESSAGE_QUEUE_LIMIT = 10;
 
+export type QueuedTurnOptions = Pick<
+  UserTurnFrame,
+  'model' | 'reasoning_mode' | 'reasoning_effort' | 'conversation_mode' | 'knowledge_base_ids'
+>;
+
 export interface QueuedMessage {
   id: string;
   text: string;
   attachments?: TurnAttachment[];
+  options?: QueuedTurnOptions;
 }
 
 export interface MessageQueueState {
@@ -47,9 +53,9 @@ export interface MessageQueueState {
 
 export type MessageQueueAction =
   /** An explicit send or retry. Also lifts a hold. */
-  | { type: 'enqueue'; text: string; attachments?: TurnAttachment[] }
+  | { type: 'enqueue'; text: string; attachments?: TurnAttachment[]; options?: QueuedTurnOptions }
   /** Put a draft back at the head (a steer the server rejected, or a failed send). */
-  | { type: 'prepend'; text: string; attachments?: TurnAttachment[] }
+  | { type: 'prepend'; text: string; attachments?: TurnAttachment[]; options?: QueuedTurnOptions }
   | { type: 'cancel'; id: string }
   /** The draft left the queue to be sent or steered. */
   | { type: 'sent'; id: string }
@@ -73,9 +79,9 @@ export function reduceMessageQueue(
 ): MessageQueueState {
   switch (action.type) {
     case 'enqueue':
-      return append(state, action.text, action.attachments, false);
+      return append(state, action.text, action.attachments, false, action.options);
     case 'prepend':
-      return append(state, action.text, action.attachments, true);
+      return append(state, action.text, action.attachments, true, action.options);
     case 'cancel':
     case 'sent': {
       const items = state.items.filter(item => item.id !== action.id);
@@ -101,6 +107,7 @@ function append(
   rawText: string,
   rawAttachments: TurnAttachment[] | undefined,
   atHead: boolean,
+  options?: QueuedTurnOptions,
 ): MessageQueueState {
   const text = rawText.trim();
   const attachments = rawAttachments && rawAttachments.length > 0 ? rawAttachments : undefined;
@@ -111,7 +118,7 @@ function append(
     return state;
   }
   const seq = state.seq + 1;
-  const item: QueuedMessage = { id: `q-${seq}`, text, attachments };
+  const item: QueuedMessage = { id: `q-${seq}`, text, attachments, options };
   return {
     ...state,
     seq,
@@ -137,7 +144,8 @@ function applyFrame(state: MessageQueueState, frame: ServerFrame): MessageQueueS
       return state.turnOpen ? { ...state, turnOpen: false } : state;
     }
     case 'turn_status': {
-      const active = (frame as { active?: unknown }).active === true;
+      const active = frame.active;
+      if (typeof active !== 'boolean') return state;
       return state.turnOpen === active ? state : { ...state, turnOpen: active };
     }
     default:

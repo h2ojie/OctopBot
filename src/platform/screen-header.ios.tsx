@@ -40,6 +40,7 @@ function pressedFeedback({ pressed }: { pressed: boolean }) {
  */
 export function ScreenHeader({
   title,
+  titleIcon,
   subtitle,
   largeTitle,
   brand,
@@ -60,12 +61,14 @@ export function ScreenHeader({
     handlers.current = { onMenu, onBack, onCompose, onMore };
   }, [onMenu, onBack, onCompose, onMore]);
   const hasMenu = Boolean(onMenu);
+  const hasCompose = Boolean(onCompose);
+  const hasBack = Boolean(onBack);
   const hasMore = Boolean(onMore);
 
   useLayoutEffect(() => {
     // A pushed screen gets the system back button; only a deep link with no
     // history behind it needs one drawn by hand.
-    const needsFallbackBack = Boolean(onBack) && !navigation.canGoBack();
+    const needsFallbackBack = hasBack && !navigation.canGoBack();
     navigation.setOptions({
       headerShown: true,
       headerTransparent: false,
@@ -83,13 +86,16 @@ export function ScreenHeader({
           )
         : subtitle
           ? () => (
-              <View style={styles.titleStack}>
-                <Text style={[styles.title, { color: t.textPrimary }]} numberOfLines={1}>
-                  {title}
-                </Text>
-                <Text style={[styles.subtitle, { color: t.textSecondary }]} numberOfLines={1}>
-                  {subtitle}
-                </Text>
+              <View style={styles.titleRow}>
+                {titleIcon}
+                <View style={styles.titleStack}>
+                  <Text style={[styles.title, { color: t.textPrimary }]} numberOfLines={1}>
+                    {title}
+                  </Text>
+                  <Text style={[styles.subtitle, { color: t.textSecondary }]} numberOfLines={1}>
+                    {subtitle}
+                  </Text>
+                </View>
               </View>
             )
           : undefined,
@@ -126,7 +132,7 @@ export function ScreenHeader({
             )
           : undefined,
       headerRight:
-        onCompose || hasMore
+        hasCompose || hasMore
           ? () => (
               <View style={styles.trailing}>
                 {hasMore ? (
@@ -146,7 +152,7 @@ export function ScreenHeader({
                     />
                   </Pressable>
                 ) : null}
-                {onCompose ? (
+                {hasCompose ? (
                   <Pressable
                     accessibilityRole="button"
                     accessibilityLabel={composeLabel ?? strings.a11y.compose}
@@ -174,13 +180,14 @@ export function ScreenHeader({
   }, [
     navigation,
     brand,
+    titleIcon,
     title,
     subtitle,
     largeTitle,
     hasMenu,
     hasMore,
-    onBack,
-    onCompose,
+    hasBack,
+    hasCompose,
     composeLabel,
     composeSymbol,
     strings.appName,
@@ -206,6 +213,13 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 24,
+  },
+  titleRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    flexShrink: 1,
+    gap: 8,
   },
   titleStack: {
     alignItems: 'center',

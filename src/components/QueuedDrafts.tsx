@@ -1,5 +1,6 @@
-import { ScrollView, StyleSheet, Text, View } from 'react-native';
-import { CornerDownLeft, Pencil, X } from 'lucide-react-native';
+import { useState } from 'react';
+import { Pressable, useWindowDimensions, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { ChevronDown, ChevronUp, CornerDownLeft, Pencil, X } from 'lucide-react-native';
 
 import { IconButton } from '@/components/IconButton';
 import type { QueuedMessage } from '@/core/chat/message-queue';
@@ -15,6 +16,7 @@ export function QueuedDrafts({
   steerLabel,
   editLabel,
   cancelLabel,
+  canSteer,
   onSteer,
   onEdit,
   onCancel,
@@ -24,68 +26,87 @@ export function QueuedDrafts({
   steerLabel: string;
   editLabel: string;
   cancelLabel: string;
+  canSteer: boolean;
   onSteer: (id: string) => void;
   onEdit: (id: string) => void;
   onCancel: (id: string) => void;
 }) {
   const { tokens: t } = useTheme();
+  const [expanded, setExpanded] = useState(true);
+  const { height } = useWindowDimensions();
+  const Chevron = expanded ? ChevronUp : ChevronDown;
   if (items.length === 0) {
     return null;
   }
   return (
     <View style={styles.wrap}>
-      <Text style={[styles.title, { color: t.textTertiary }]}>{title}</Text>
-      <ScrollView
-        style={styles.list}
-        keyboardShouldPersistTaps="handled"
-        nestedScrollEnabled
-        showsVerticalScrollIndicator={false}
-        showsHorizontalScrollIndicator={false}
+      <Pressable
+        testID="queue-toggle"
+        accessibilityRole="button"
+        accessibilityState={{ expanded }}
+        onPress={() => setExpanded(value => !value)}
+        style={styles.toggle}
       >
-        {items.map((item, index) => {
-          const testID = `chat-queued-${index}`;
-          const names = (item.attachments ?? [])
-            .map(attachment => attachment.filename ?? attachment.workspace_path)
-            .filter(name => name.length > 0);
-          const label = [item.text, ...names].filter(part => part.length > 0).join('\n');
-          return (
-            <View key={item.id} testID={testID} style={[styles.row, { backgroundColor: t.fill }]}>
-              <Text style={[styles.body, { color: t.textSecondary }]} numberOfLines={2}>
-                {label}
-              </Text>
-              <IconButton
-                label={steerLabel}
-                testID={`${testID}-steer`}
-                size={layout.hitTarget}
-                onPress={() => onSteer(item.id)}
-              >
-                <CornerDownLeft size={18} color={t.accent} />
-              </IconButton>
-              <IconButton
-                label={editLabel}
-                testID={`${testID}-edit`}
-                size={layout.hitTarget}
-                onPress={() => onEdit(item.id)}
-              >
-                <Pencil size={18} color={t.textSecondary} />
-              </IconButton>
-              <IconButton
-                label={cancelLabel}
-                testID={`${testID}-cancel`}
-                size={layout.hitTarget}
-                onPress={() => onCancel(item.id)}
-              >
-                <X size={18} color={t.textTertiary} />
-              </IconButton>
-            </View>
-          );
-        })}
-      </ScrollView>
+        <Text style={[styles.title, { color: t.textSecondary }]}>
+          {title} · {items.length}
+        </Text>
+        <Chevron size={16} color={t.textSecondary} />
+      </Pressable>
+      {expanded ? (
+        <ScrollView
+          style={[styles.list, { maxHeight: height * 0.19 }]}
+          keyboardShouldPersistTaps="handled"
+          nestedScrollEnabled
+          showsVerticalScrollIndicator={false}
+          showsHorizontalScrollIndicator={false}
+        >
+          {items.map((item, index) => {
+            const testID = `chat-queued-${index}`;
+            const names = (item.attachments ?? [])
+              .map(attachment => attachment.filename ?? attachment.workspace_path)
+              .filter(name => name.length > 0);
+            const label = [item.text, ...names].filter(part => part.length > 0).join('\n');
+            return (
+              <View key={item.id} testID={testID} style={[styles.row, { backgroundColor: t.fill }]}>
+                <Text style={[styles.body, { color: t.textSecondary }]} numberOfLines={2}>
+                  {label}
+                </Text>
+                <IconButton
+                  disabled={!canSteer}
+                  label={steerLabel}
+                  testID={`${testID}-steer`}
+                  size={layout.hitTarget}
+                  onPress={() => onSteer(item.id)}
+                >
+                  <CornerDownLeft size={18} color={t.accent} />
+                </IconButton>
+                <IconButton
+                  label={editLabel}
+                  testID={`${testID}-edit`}
+                  size={layout.hitTarget}
+                  onPress={() => onEdit(item.id)}
+                >
+                  <Pencil size={18} color={t.textSecondary} />
+                </IconButton>
+                <IconButton
+                  label={cancelLabel}
+                  testID={`${testID}-cancel`}
+                  size={layout.hitTarget}
+                  onPress={() => onCancel(item.id)}
+                >
+                  <X size={18} color={t.textTertiary} />
+                </IconButton>
+              </View>
+            );
+          })}
+        </ScrollView>
+      ) : null}
     </View>
   );
 }
 
 const styles = StyleSheet.create({
+  toggle: { flexDirection: 'row', alignItems: 'center', minHeight: layout.hitTarget },
   wrap: {
     paddingHorizontal: 12,
     paddingTop: 8,
@@ -96,7 +117,6 @@ const styles = StyleSheet.create({
     paddingHorizontal: 4,
   },
   list: {
-    maxHeight: 168,
     flexGrow: 0,
   },
   row: {

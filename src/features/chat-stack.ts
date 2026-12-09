@@ -26,6 +26,27 @@ function focusedRoute(state: NavStateLike): NavRouteLike | undefined {
   return state.routes[state.index ?? state.routes.length - 1];
 }
 
+function moduleTabs(root: NavStateLike | undefined) {
+  let state = root;
+  while (state) {
+    const route = focusedRoute(state);
+    if (route?.name === TABS_ROUTE) return route.state;
+    state = route?.state;
+  }
+  return undefined;
+}
+
+/** Switching modules restores its stack; selecting it again opens its root. */
+export function drawerModuleAction(root: NavStateLike | undefined, name: string) {
+  const tabs = moduleTabs(root);
+  const route = tabs?.routes.find(item => item.name === name);
+  if (!tabs?.key || !route) return null;
+  if (focusedRoute(tabs) === route && route.state?.key && (route.state.index ?? 0) > 0) {
+    return { type: 'POP_TO_TOP', target: route.state.key };
+  }
+  return { type: 'JUMP_TO', target: tabs.key, payload: { name } };
+}
+
 export interface ChatStackInfo {
   /** The chat tab is the tab on screen. */
   chatFocused: boolean;
@@ -40,28 +61,15 @@ export interface ChatStackInfo {
  * stack holds. Null when the tab group is not on screen.
  */
 export function readChatStack(root: NavStateLike | undefined): ChatStackInfo | null {
-  let state = root;
-  while (state) {
-    const route = focusedRoute(state);
-    if (!route) {
-      return null;
-    }
-    if (route.name === TABS_ROUTE) {
-      const tabs = route.state;
-      if (!tabs) {
-        return null;
-      }
-      const chatState = tabs.routes.find(r => r.name === CHAT_TAB)?.state;
-      const top = chatState ? focusedRoute(chatState) : undefined;
-      return {
-        chatFocused: focusedRoute(tabs)?.name === CHAT_TAB,
-        threadOnTop: top?.name === THREAD_ROUTE,
-        chatStackKey: chatState?.key,
-      };
-    }
-    state = route.state;
-  }
-  return null;
+  const tabs = moduleTabs(root);
+  if (!tabs) return null;
+  const chatState = tabs.routes.find(r => r.name === CHAT_TAB)?.state;
+  const top = chatState ? focusedRoute(chatState) : undefined;
+  return {
+    chatFocused: focusedRoute(tabs)?.name === CHAT_TAB,
+    threadOnTop: top?.name === THREAD_ROUTE,
+    chatStackKey: chatState?.key,
+  };
 }
 
 /**

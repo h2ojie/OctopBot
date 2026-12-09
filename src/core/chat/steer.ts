@@ -13,12 +13,15 @@
 
 import type { ServerFrame, TurnAttachment } from '../api/types';
 
+import type { QueuedTurnOptions } from './message-queue';
+
 export interface PendingSteer {
   clientPendingId: string;
   /** Equals `clientPendingId` until `steer.queued` names the server id. */
   pendingId: string;
   text: string;
   attachments?: TurnAttachment[];
+  options?: QueuedTurnOptions;
   withdrawing: boolean;
 }
 
@@ -48,13 +51,20 @@ export type SteerNotice =
       clientPendingId: string;
       text: string;
       attachments?: TurnAttachment[];
+      options?: QueuedTurnOptions;
       reason: 'withdrawn' | 'rejected';
     }
   /** Withdrawal came too late: the model already consumed the text. */
   | { kind: 'alreadyDrained' };
 
 export type SteerAction =
-  | { type: 'commit'; text: string; attachments?: TurnAttachment[] }
+  | {
+      type: 'commit';
+      text: string;
+      attachments?: TurnAttachment[];
+      options?: QueuedTurnOptions;
+      clientPendingId?: string;
+    }
   | { type: 'frame'; frame: ServerFrame }
   | { type: 'withdrawing'; clientPendingId: string; value: boolean }
   | { type: 'dropPending'; clientPendingId: string };
@@ -69,7 +79,7 @@ export function reduceSteer(
 ): { state: SteerSession; notices: SteerNotice[] } {
   switch (action.type) {
     case 'commit':
-      return commit(state, action.text, action.attachments);
+      return commit(state, action);
     case 'frame':
       return applyFrame(state, action.frame);
     case 'withdrawing':
@@ -100,21 +110,22 @@ export function steerCanWithdraw(state: SteerSession, clientPendingId: string): 
 
 function commit(
   state: SteerSession,
-  rawText: string,
-  rawAttachments: TurnAttachment[] | undefined,
+  action: Extract<SteerAction, { type: 'commit' }>,
 ): { state: SteerSession; notices: SteerNotice[] } {
-  const text = rawText.trim();
+  const text = action.text.trim();
+  const rawAttachments = action.attachments;
   const attachments = rawAttachments && rawAttachments.length > 0 ? rawAttachments : undefined;
   if (!text && !attachments) {
     return { state, notices: [] };
   }
   const seq = state.seq + 1;
-  const clientPendingId = `s-${seq}`;
+  const clientPendingId = action.clientPendingId ?? `s-${seq}`;
   const item: PendingSteer = {
     clientPendingId,
     pendingId: clientPendingId,
     text,
     attachments,
+    options: action.options,
     withdrawing: false,
   };
   return {
@@ -130,10 +141,8 @@ function applyFrame(
   switch (frame.type) {
     case 'turn.started': {
       const turnId = textField(frame, 'turn_id') || state.activeTurnId;
+      if (turnId && turnId === state.activeTurnId) return { state, notices: [] };
       const notices: SteerNotice[] = [{ kind: 'release' }];
-      if (turnId === state.activeTurnId && state.pending.length === 0) {
-        return { state, notices };
-      }
       // An idle commit became an ordinary turn. Stop tracking it so a later
       // `turn.ended` does not delete the row.
       return { state: { ...state, activeTurnId: turnId, pending: [] }, notices };
@@ -296,6 +305,7 @@ function rejectCommit(
         clientPendingId,
         text: pending.text,
         attachments: pending.attachments,
+        options: pending.options,
         reason: 'rejected',
       },
     ],
@@ -331,6 +341,7 @@ function settleRemoval(
           clientPendingId: pending.clientPendingId,
           text: pending.text,
           attachments: pending.attachments,
+          options: pending.options,
           reason: 'withdrawn',
         },
       ],

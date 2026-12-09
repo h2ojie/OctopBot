@@ -3,7 +3,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
 
 import { ScreenHeader, TOP_EDGES } from '@/platform/screen-header';
-import { useTabBarFootprint } from '@/platform/tab-bar';
+import { useContentBottomInset } from '@/platform/content-inset';
 import { AgentAvatar } from '@/components/AgentAvatar';
 import { SettingsRow, SettingsSection } from '@/components/Settings';
 import { useAuth } from '@/features/auth';
@@ -31,7 +31,7 @@ export default function MeScreen() {
   const { openDrawer } = useAppShell();
   const { baseUrl, user, logout } = useAuth();
   const router = useRouter();
-  const tabBarFootprint = useTabBarFootprint();
+  const bottomInset = useContentBottomInset();
   const gutters = useReadableGutters();
   const username = user?.username ?? strings.me.notLoggedIn;
 
@@ -49,7 +49,7 @@ export default function MeScreen() {
         <ScreenHeader title={strings.me.title} onMenu={openDrawer} />
         <ScrollView
           contentInsetAdjustmentBehavior="automatic"
-          contentContainerStyle={[styles.content, gutters, { paddingBottom: tabBarFootprint }]}
+          contentContainerStyle={[styles.content, gutters, { paddingBottom: bottomInset }]}
           showsVerticalScrollIndicator={false}
           showsHorizontalScrollIndicator={false}
         >

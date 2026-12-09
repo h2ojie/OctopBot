@@ -8,7 +8,7 @@ appId: com.tencent.octopbot
     commands:
       - tapOn: 'Cancel'
 - extendedWaitUntil:
-    visible: '.*(Chats|对话).*'
+    visible: '.*(Message your AI assistant|给 AI 助手发消息).*'
     timeout: 60000
 
 # Drawer → knowledge
@@ -36,6 +36,8 @@ appId: com.tencent.octopbot
 - tapOn: '.*(Back|返回).*'
 
 # Experts live
+- tapOn:
+    point: '8%,8%'
 - tapOn: '.*(Experts|专家).*'
 - extendedWaitUntil:
     visible: '.*Case Support Desk.*'
@@ -47,6 +49,8 @@ appId: com.tencent.octopbot
 
 # Back to chat — attach menu is covered on Android (composer-controls);
 # iOS 27 AX lacks reliable hit targets for the + glyph.
+- tapOn:
+    point: '8%,8%'
 - tapOn: '.*(Chats|对话).*'
 - extendedWaitUntil:
     visible: '.*(Message your AI assistant|给 AI 助手发消息).*'

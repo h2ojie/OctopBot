@@ -1,3 +1,4 @@
+import { prependHistoryTurns } from './history-paging';
 /**
  * Pure chat-turn fold: history, live frames, send/stop/HITL busy state.
  * The screen owns timers, sockets, and HTTP; this module owns transcript truth.
@@ -124,6 +125,8 @@ export interface HitlPending {
 }
 
 export interface ChatTurnState {
+  /** The prompt opened by a local send or by the reader. */
+  expandedPrompt: string | null;
   threadId: string | null;
   turns: ChatTurn[];
   /** True while tokens are flowing or a turn is active. */
@@ -154,6 +157,8 @@ export interface ChatTurnState {
 
 export type ChatTurnAction =
   | { type: 'reset' }
+  | { type: 'togglePrompt'; id: string }
+  | { type: 'collapsePrompt' }
   | { type: 'threadReady'; threadId: string }
   | {
       type: 'historyLoaded';
@@ -166,6 +171,8 @@ export type ChatTurnAction =
       trace?: ProcessStep[];
       /** The server is still streaming a turn: show it as replying until a terminal frame. */
       turnActive?: boolean;
+      /** Recovery after an accepted resume: the server snapshot supersedes the local busy latch. */
+      reconciled?: boolean;
     }
   | {
       /** The transcript rebuilt from every history row read, after an older page. */
@@ -234,6 +241,7 @@ export type ChatTurnAction =
 export function initialChatTurnState(): ChatTurnState {
   return {
     threadId: null,
+    expandedPrompt: null,
     turns: [],
     streaming: false,
     busy: false,
@@ -269,15 +277,14 @@ function frameThreadId(frame: ServerFrame): string | undefined {
  */
 export function endsStopWait(frame: ServerFrame): boolean {
   switch (frame.type) {
-    case 'turn.started':
     case 'turn.resumed':
-    case 'turn.ended':
-    case 'done':
+      return 'phase' in frame && frame.phase === 'hitl_paused';
     case 'error':
+    case 'turn.ended':
     case 'hitl_required':
       return true;
     case 'turn_status':
-      return (frame as { active?: unknown }).active !== true;
+      return frame.active === false;
     default:
       return false;
   }
@@ -678,6 +685,10 @@ export function reduceChatTurn(state: ChatTurnState, action: ChatTurnAction): Ch
     case 'reset':
       return initialChatTurnState();
 
+    case 'togglePrompt':
+      return { ...state, expandedPrompt: state.expandedPrompt === action.id ? null : action.id };
+    case 'collapsePrompt':
+      return state.expandedPrompt === null ? state : { ...state, expandedPrompt: null };
     case 'threadReady':
       if (state.threadId === action.threadId) {
         return state;
@@ -692,7 +703,7 @@ export function reduceChatTurn(state: ChatTurnState, action: ChatTurnAction): Ch
       }
       return {
         ...state,
-        turns: mergeHistoryTurns(state.turns, action.turns),
+        turns: prependHistoryTurns(state.turns, action.turns),
       };
     }
     case 'historyLoaded': {
@@ -710,6 +721,7 @@ export function reduceChatTurn(state: ChatTurnState, action: ChatTurnAction): Ch
         sameThread ? state.turns.filter(t => t.id !== resumedId) : [],
         action.turns,
       );
+      if (action.reconciled) turns = turns.filter(t => t.kind !== 'hitl');
       let process = action.process ?? emptyProcessCounts();
       let trace = action.trace ?? state.trace;
       const hitl = action.hitl === undefined ? state.hitl : action.hitl;
@@ -739,7 +751,7 @@ export function reduceChatTurn(state: ChatTurnState, action: ChatTurnAction): Ch
         ];
       }
       // Preserve an in-flight live turn; history must not unlock the composer mid-stream.
-      const liveBusy = state.streaming || state.stopRequested || state.busy;
+      const liveBusy = !action.reconciled && (state.streaming || state.stopRequested || state.busy);
       // A turn still running server-side reads as replying from the first
       // frame; the subscribe reply (`turn_status`) confirms or clears it.
       const remoteStreaming = action.turnActive === true && hitl === null;
@@ -809,14 +821,14 @@ export function reduceChatTurn(state: ChatTurnState, action: ChatTurnAction): Ch
 
     case 'steerDropped': {
       const ids = new Set(action.clientPendingIds.map(id => `steer:${id}`));
-      const turns = state.turns.filter(turn => !(turn.kind === 'user' && ids.has(turn.id)));
+      const turns = state.turns.filter(
+        turn => !(turn.kind === 'user' && turn.steerPending && ids.has(turn.id)),
+      );
       return turns.length === state.turns.length ? state : { ...state, turns };
     }
 
     case 'steerSettled': {
-      const kept = state.turns.filter(
-        turn => !(turn.kind === 'user' && turn.id.startsWith('steer:')),
-      );
+      const kept = state.turns.filter(turn => !(turn.kind === 'user' && turn.steerPending));
       const text = action.text.trim();
       const attachments =
         action.attachments && action.attachments.length > 0 ? action.attachments : undefined;
@@ -847,6 +859,7 @@ export function reduceChatTurn(state: ChatTurnState, action: ChatTurnAction): Ch
       return {
         ...state,
         idSeq,
+        expandedPrompt: id,
         turns: [
           ...state.turns,
           {
@@ -1172,17 +1185,18 @@ export function reduceChatTurn(state: ChatTurnState, action: ChatTurnAction): Ch
             optimisticUserId: null,
             hitlErrorId: null,
             turns: next.turns.filter(t => t.kind !== 'hitl' && t.id !== next.hitlErrorId),
-            stopRequested: false,
+            stopRequested: next.stopRequested,
           };
         case 'turn_status': {
-          const active = (action.frame as { active?: unknown }).active === true;
+          const active = action.frame.active;
+          if (typeof active !== 'boolean') return next;
           if (!active) {
             // Finished between the history read and the subscribe.
             next = endResumed(next);
           }
           return {
             ...next,
-            streaming: active,
+            streaming: active && !next.hitl,
             busy: active || next.hitl !== null,
             stopRequested: active ? next.stopRequested : false,
           };
@@ -1191,7 +1205,10 @@ export function reduceChatTurn(state: ChatTurnState, action: ChatTurnAction): Ch
         case 'done': {
           // A pause for approval leaves its call waiting, not stopped.
           const paused = (action.frame as { hitl_paused?: unknown }).hitl_paused === true;
-          return clearBusy(endResumed(paused ? next : settleTrace(next)));
+          const ended = clearBusy(endResumed(paused ? next : settleTrace(next)));
+          return next.stopRequested && action.frame.type === 'done'
+            ? { ...ended, busy: true, stopRequested: true }
+            : ended;
         }
         case 'error': {
           next = settleTrace(next);

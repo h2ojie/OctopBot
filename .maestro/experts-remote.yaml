@@ -10,6 +10,8 @@ appId: com.tencent.octopbot
 
 # Experts tab — remote rows carry the shadow id and the remote tag.
 - tapOn:
+    id: 'header-menu'
+- tapOn:
     id: 'tab-experts'
 - extendedWaitUntil:
     visible:

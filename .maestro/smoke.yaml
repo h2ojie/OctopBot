@@ -20,7 +20,7 @@ appId: com.tencent.octopbot
     id: 'drawer-tokens'
 - assertVisible:
     id: 'drawer-settings'
-# Navigate via drawer (closes it) — tab bar is hidden while a pushed screen is open
+# Choosing a drawer destination closes the panel and opens Settings.
 - tapOn:
     id: 'drawer-settings'
 - extendedWaitUntil:
@@ -39,5 +39,10 @@ appId: com.tencent.octopbot
     visible:
       id: 'composer-input'
     timeout: 30000
+- tapOn:
+    id: 'header-menu'
 - assertVisible:
-    text: '我的|Me'
+    id: 'tab-me'
+- back
+- assertNotVisible:
+    id: 'tab-me'

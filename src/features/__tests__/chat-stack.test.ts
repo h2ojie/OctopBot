@@ -1,4 +1,9 @@
-import { planThreadOpen, readChatStack, type NavStateLike } from '../chat-stack';
+import {
+  drawerModuleAction,
+  planThreadOpen,
+  readChatStack,
+  type NavStateLike,
+} from '../chat-stack';
 
 /** Root state with the tab group focused; the router wraps it in its own slot. */
 function rootWith(tabs: NavStateLike): NavStateLike {
@@ -97,4 +102,23 @@ describe('planThreadOpen', () => {
     expect(planThreadOpen({ chatFocused: false, threadOnTop: false }, false)).toBe('push');
     expect(planThreadOpen(null, false)).toBe('push');
   });
+});
+
+it('addresses each module by name and preserves the stack of an inactive module', () => {
+  const tabs = { ...tabsWith('me', ['index', '[threadId]']), key: 'modules' };
+  for (const route of tabs.routes) {
+    expect(drawerModuleAction(rootWith(tabs), route.name)).toEqual({
+      type: 'JUMP_TO',
+      target: 'modules',
+      payload: { name: route.name },
+    });
+  }
+  expect(drawerModuleAction(rootWith(tabs), 'knowledge')).toBeNull();
+  const chat = { key: 'chat-stack', index: 1, routes: [{ name: 'index' }, { name: '[threadId]' }] };
+  expect(
+    drawerModuleAction(
+      rootWith({ key: 'modules', routes: [{ name: 'chat', state: chat }] }),
+      'chat',
+    ),
+  ).toEqual({ type: 'POP_TO_TOP', target: 'chat-stack' });
 });

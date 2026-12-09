@@ -87,6 +87,15 @@ export function ComposerOptionsBar({
   return (
     <>
       <ComposerOptionsRow>
+        {showModel ? (
+          <ComposerOptionChip
+            icon={<Cpu size={14} color={t.textSecondary} />}
+            label={thinking ? `${name} · ${thinking}` : name}
+            accessibilityLabel={strings.composer.modelChipLabel(name, thinking)}
+            onPress={() => open('model')}
+            testID="composer-option-model"
+          />
+        ) : null}
         {currentMode ? (
           <ComposerOptionChip
             icon={
@@ -101,15 +110,6 @@ export function ComposerOptionsBar({
             highlighted={currentMode !== DEFAULT_CONVERSATION_MODE}
             onPress={() => open('mode')}
             testID="composer-option-mode"
-          />
-        ) : null}
-        {showModel ? (
-          <ComposerOptionChip
-            icon={<Cpu size={14} color={t.textSecondary} />}
-            label={thinking ? `${name} · ${thinking}` : name}
-            accessibilityLabel={strings.composer.modelChipLabel(name, thinking)}
-            onPress={() => open('model')}
-            testID="composer-option-model"
           />
         ) : null}
         {knowledgeIds ? (

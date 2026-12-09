@@ -23,7 +23,7 @@ import {
 import { useI18n } from '@/i18n/I18nProvider';
 import { haptics } from '@/platform/haptics';
 import { ScreenHeader, TOP_EDGES } from '@/platform/screen-header';
-import { useTabBarFootprint } from '@/platform/tab-bar';
+import { useContentBottomInset } from '@/platform/content-inset';
 import { layout, typeScale, useTokens } from '@/theme';
 import { firstRouteParam } from '@/utils/route-params';
 
@@ -38,7 +38,7 @@ export function ExpertDetailScreen() {
   const { httpClient, user, ready } = useAuth();
   const router = useRouter();
   const navigation = useNavigation<TransitionAwareNavigation>();
-  const tabBarFootprint = useTabBarFootprint();
+  const bottomInset = useContentBottomInset();
   const params = useLocalSearchParams<{
     agentId?: string | string[];
     name?: string | string[];
@@ -110,7 +110,7 @@ export function ExpertDetailScreen() {
         <ScreenHeader title={title} onBack={goBack} />
         <ScrollView
           contentInsetAdjustmentBehavior="automatic"
-          contentContainerStyle={[styles.content, { paddingBottom: tabBarFootprint + 16 }]}
+          contentContainerStyle={[styles.content, { paddingBottom: bottomInset + 16 }]}
           showsVerticalScrollIndicator={false}
           showsHorizontalScrollIndicator={false}
           refreshControl={

@@ -14,6 +14,8 @@ appId: com.tencent.octopbot
     timeout: 180000
 # Attach needs a selected expert workspace.
 - tapOn:
+    id: 'header-menu'
+- tapOn:
     id: 'tab-experts'
 - extendedWaitUntil:
     visible:

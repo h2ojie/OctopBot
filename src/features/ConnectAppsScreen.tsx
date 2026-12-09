@@ -9,7 +9,7 @@ import { useCalendarSync } from '@/features/calendar-sync-context';
 import { useI18n } from '@/i18n/I18nProvider';
 import { haptics } from '@/platform/haptics';
 import { openAppSettings } from '@/platform/linking';
-import { useTabBarFootprint } from '@/platform/tab-bar';
+import { useContentBottomInset } from '@/platform/content-inset';
 import { ScreenHeader, TOP_EDGES } from '@/platform/screen-header';
 import { telephony } from '@/platform/telephony';
 import {
@@ -32,7 +32,7 @@ export function ConnectAppsScreen() {
   const tokens = useTokens();
   const { t: strings } = useI18n();
   const router = useRouter();
-  const tabBarFootprint = useTabBarFootprint();
+  const bottomInset = useContentBottomInset();
   const gutters = useReadableGutters();
   const { consent, setConsent, permission, contactsPermission, smsPermission, calendars } =
     useCalendarSync();
@@ -50,7 +50,7 @@ export function ConnectAppsScreen() {
       <SafeAreaView edges={TOP_EDGES} style={styles.safe}>
         <ScreenHeader title={strings.connectApps.title} onBack={() => router.back()} />
         <ScrollView
-          contentContainerStyle={[styles.content, gutters, { paddingBottom: tabBarFootprint + 24 }]}
+          contentContainerStyle={[styles.content, gutters, { paddingBottom: bottomInset + 24 }]}
           showsVerticalScrollIndicator={false}
           showsHorizontalScrollIndicator={false}
         >

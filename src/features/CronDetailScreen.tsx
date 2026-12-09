@@ -28,7 +28,7 @@ import { useCronRuns } from '@/features/use-cron-runs';
 import { useI18n } from '@/i18n/I18nProvider';
 import { haptics } from '@/platform/haptics';
 import { ScreenHeader, TOP_EDGES } from '@/platform/screen-header';
-import { useTabBarFootprint } from '@/platform/tab-bar';
+import { useContentBottomInset } from '@/platform/content-inset';
 import { layout, typeScale, useTokens, useReadableGutters } from '@/theme';
 import { isRunActive } from '@/utils/cron-runs';
 import { firstRouteParam } from '@/utils/route-params';
@@ -44,7 +44,7 @@ export function CronDetailScreen() {
   const { httpClient, user, ready } = useAuth();
   const router = useRouter();
   const navigation = useNavigation<TransitionAwareNavigation>();
-  const tabBarFootprint = useTabBarFootprint();
+  const bottomInset = useContentBottomInset();
   const gutters = useReadableGutters();
   const params = useLocalSearchParams<{
     cronId?: string | string[];
@@ -356,7 +356,7 @@ export function CronDetailScreen() {
         <ScreenHeader title={title} onBack={goBack} />
         <ScrollView
           contentInsetAdjustmentBehavior="automatic"
-          contentContainerStyle={[styles.content, gutters, { paddingBottom: tabBarFootprint + 16 }]}
+          contentContainerStyle={[styles.content, gutters, { paddingBottom: bottomInset + 16 }]}
           showsVerticalScrollIndicator={false}
           showsHorizontalScrollIndicator={false}
           refreshControl={

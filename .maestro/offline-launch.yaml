@@ -13,7 +13,7 @@ appId: com.tencent.octopbot
 - launchApp
 - extendedWaitUntil:
     visible:
-      id: 'tab-chat'
+      id: 'header-menu'
     timeout: 60000
 - assertNotVisible:
     id: 'login-url'

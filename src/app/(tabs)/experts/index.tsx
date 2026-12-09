@@ -5,7 +5,7 @@ import { useCallback, useMemo, useState } from 'react';
 import { useFocusEffect, useRouter } from 'expo-router';
 
 import { ScreenHeader, TOP_EDGES } from '@/platform/screen-header';
-import { useTabBarFootprint } from '@/platform/tab-bar';
+import { useContentBottomInset } from '@/platform/content-inset';
 import { AgentAvatar } from '@/components/AgentAvatar';
 import { IconButton } from '@/components/IconButton';
 import { ListGroup, ListRow } from '@/components/List';
@@ -38,7 +38,7 @@ export default function ExpertsScreen() {
   const { openDrawer } = useAppShell();
   const { httpClient, user, ready } = useAuth();
   const router = useRouter();
-  const tabBarFootprint = useTabBarFootprint();
+  const bottomInset = useContentBottomInset();
   const gutters = useReadableGutters();
   const [agents, setAgents] = useState<AgentSummary[]>([]);
   const [refreshing, setRefreshing] = useState(false);
@@ -132,7 +132,7 @@ export default function ExpertsScreen() {
         </View>
         <ScrollView
           contentInsetAdjustmentBehavior="automatic"
-          contentContainerStyle={[styles.content, gutters, { paddingBottom: tabBarFootprint }]}
+          contentContainerStyle={[styles.content, gutters, { paddingBottom: bottomInset }]}
           showsVerticalScrollIndicator={false}
           showsHorizontalScrollIndicator={false}
           keyboardShouldPersistTaps="handled"

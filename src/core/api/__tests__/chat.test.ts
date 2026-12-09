@@ -218,3 +218,14 @@ describe('ChatApi.resumeHitl', () => {
     await expect(done).rejects.not.toBeInstanceOf(ResumeStreamInterrupted);
   });
 });
+
+it('treats EOF after successful admission without a terminal frame as an interrupted resume', async () => {
+  const frame = jest.fn();
+  await expect(
+    makeApi().resumeHitl('main', BODY, frame, {
+      fetch: () => Promise.resolve(new Response('data: {"type":"token","content":"partial"}\n\n')),
+      idleTimeoutMs: 1000,
+    }),
+  ).rejects.toEqual(new ResumeStreamInterrupted('eof'));
+  expect(frame.mock.calls).toEqual([[{ type: 'token', content: 'partial' }]]);
+});

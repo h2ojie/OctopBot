@@ -1,17 +1,16 @@
-import { TabsShell } from '@/platform/tabs-shell';
+import { Tabs } from 'expo-router';
 
-/**
- * Chat is the home tab. Without this the tab group, when it is created as the
- * root stack's anchor (a cold launch, or under a deep-linked screen), would
- * open on whichever tab sorts first by route name instead.
- */
+// Preserve each module's navigation stack and deep links. The drawer owns
+// their visible controls. Hardware back from another module returns to chat.
 export const unstable_settings = { anchor: 'chat' };
 
-/**
- * Tab routes are shared; only the bar around them is platform-specific.
- * `platform/tabs-shell` picks the shell (iOS system tab bar, docked bar
- * elsewhere), so this file stays a single route declaration.
- */
-export default function TabsLayout() {
-  return <TabsShell />;
+export default function ModuleLayout() {
+  return (
+    <Tabs backBehavior="initialRoute" tabBar={() => null} screenOptions={{ headerShown: false }}>
+      <Tabs.Screen name="chat" />
+      <Tabs.Screen name="experts" />
+      <Tabs.Screen name="automation" />
+      <Tabs.Screen name="me" />
+    </Tabs>
+  );
 }

@@ -8,6 +8,8 @@ appId: com.tencent.octopbot
     timeout: 180000
 # Ensure an expert is selected so attach is wired on chat home.
 - tapOn:
+    id: 'header-menu'
+- tapOn:
     id: 'tab-experts'
 - extendedWaitUntil:
     visible:

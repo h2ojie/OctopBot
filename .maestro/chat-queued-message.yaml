@@ -38,9 +38,21 @@ appId: com.tencent.octopbot
 - inputText: 'queued bravo'
 - tapOn:
     id: 'composer-send'
+- tapOn:
+    id: 'queue-toggle'
+- assertNotVisible:
+    id: 'chat-queued-0-edit'
+- tapOn:
+    id: 'queue-toggle'
+- tapOn:
+    id: 'chat-queued-1-edit'
+- assertVisible:
+    id: 'composer-send'
+- tapOn:
+    id: 'composer-send'
 # Cancel the first parked draft (alpha); bravo stays queued.
 - tapOn:
-    id: 'chat-queued-.*-cancel'
+    id: 'chat-queued-0-cancel'
 - assertNotVisible: 'queued alpha'
 - assertVisible: 'queued bravo'
 # When the first reply ends, bravo is sent as its own turn and the queue empties.
@@ -52,5 +64,7 @@ appId: com.tencent.octopbot
     visible:
       id: 'composer-voice'
     timeout: 120000
-- assertVisible: 'queued bravo'
-- assertNotVisible: 'queued alpha'
+- assertVisible:
+    id: 'chat-user-bubble'
+    text: '.*queued bravo.*'
+- assertNotVisible: '.*queued alpha.*'

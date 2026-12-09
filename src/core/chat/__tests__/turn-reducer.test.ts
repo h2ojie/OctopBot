@@ -208,14 +208,10 @@ describe('mergeHistoryTurns', () => {
 describe('endsStopWait', () => {
   it('matches every frame type that clears stopRequested in the reducer', () => {
     const terminal: Record<string, unknown>[] = [
-      { type: 'turn.started', thread_id: 't-1' },
-      { type: 'turn.resumed', thread_id: 't-1' },
       { type: 'turn.ended', thread_id: 't-1' },
-      { type: 'done', thread_id: 't-1' },
       { type: 'error', thread_id: 't-1' },
       { type: 'hitl_required', thread_id: 't-1' },
       { type: 'turn_status', thread_id: 't-1', active: false },
-      { type: 'turn_status', thread_id: 't-1' },
     ];
     for (const frame of terminal) {
       expect(endsStopWait(frame as never)).toBe(true);
@@ -224,6 +220,10 @@ describe('endsStopWait', () => {
 
   it('does not match streaming or non-terminal frames', () => {
     const nonTerminal: Record<string, unknown>[] = [
+      { type: 'turn.started', thread_id: 't-1' },
+      { type: 'turn.resumed', thread_id: 't-1' },
+      { type: 'done', thread_id: 't-1' },
+      { type: 'turn_status', thread_id: 't-1' },
       { type: 'turn_status', thread_id: 't-1', active: true },
       { type: 'token', thread_id: 't-1', content: 'x' },
       { type: 'reasoning', thread_id: 't-1', content: 'x' },
@@ -920,4 +920,52 @@ describe('tool call details', () => {
     });
     expect(state.turns[2]).toMatchObject({ kind: 'error', text: 'boom' });
   });
+});
+
+it('holds a requested stop across a late start and payload done until turn.ended', () => {
+  const defaults = { hitlTitle: 'Approval', sendFailed: 'Failed' };
+  let state = reduceChatTurn(initialChatTurnState(), { type: 'stopRequested' });
+  state = reduceChatTurn(state, {
+    type: 'frame',
+    frame: { type: 'turn.started', turn_id: 't', seq: 1, phase: 'run' },
+    defaults,
+  });
+  state = reduceChatTurn(state, { type: 'frame', frame: { type: 'done' }, defaults });
+  expect(state.stopRequested).toBe(true);
+  state = reduceChatTurn(state, {
+    type: 'frame',
+    frame: { type: 'turn.ended', turn_id: 't', failed: null },
+    defaults,
+  });
+  expect(state.stopRequested).toBe(false);
+});
+
+it('uses the authoritative history after an accepted resume instead of restoring its old card', () => {
+  const state = reduceChatTurn(initialChatTurnState(), {
+    type: 'hitlDecide',
+    userMessage: 'approved',
+  });
+  const updated = reduceChatTurn(state, {
+    type: 'historyLoaded',
+    threadId: 'a',
+    turns: [],
+    hitl: null,
+    turnActive: false,
+    reconciled: true,
+  });
+  expect(updated.hitl).toBeNull();
+  expect(updated.turns.some(row => row.kind === 'hitl')).toBe(false);
+  expect(updated.busy).toBe(false);
+});
+
+it('keeps previously released user rows when a later steer is settled', () => {
+  let state = reduceChatTurn(initialChatTurnState(), {
+    type: 'steerInserted',
+    clientPendingId: 'old',
+    text: 'first',
+  });
+  state = reduceChatTurn(state, { type: 'steerReleased' });
+  state = reduceChatTurn(state, { type: 'steerInserted', clientPendingId: 'next', text: 'second' });
+  state = reduceChatTurn(state, { type: 'steerSettled', messageId: 'server', text: 'second' });
+  expect(state.turns.map(row => row.id)).toEqual(['steer:old', 'server']);
 });

@@ -47,7 +47,7 @@ interface ChatInputProps {
    * Composing state swaps the stop/send button (per design). Attachments
    * are the already-uploaded chips; omitted for a text-only send.
    */
-  onSend?: (text: string, attachments?: TurnAttachment[]) => void;
+  onSend?: (text: string, attachments?: TurnAttachment[]) => boolean | void;
   /** Leading + opens a source chooser, then calls this. Omit to hide the button. */
   onPickImages?: (source: AttachSource) => void;
   /** Chips above the field; the screen owns upload state. */
@@ -144,6 +144,7 @@ export function ChatInput({
   // Set once the user (or a seed) has put text in the field, so a draft that
   // finishes loading late never overwrites it.
   const edited = useRef(initialText !== undefined);
+  const previousKey = useRef(draftKey);
   const [appliedRestore, setAppliedRestore] = useState(0);
 
   const updateText = (next: string) => {
@@ -153,6 +154,14 @@ export function ChatInput({
       composerDrafts.set(draftKey, next);
     }
   };
+
+  useEffect(() => {
+    // A lazily created thread receives its server key after the user can
+    // already have typed the next message.
+    if (!previousKey.current && draftKey && edited.current && text)
+      composerDrafts.set(draftKey, text);
+    previousKey.current = draftKey;
+  }, [draftKey, text]);
 
   useEffect(() => {
     if (!draftKey || composerDrafts.hydrated()) {
@@ -191,12 +200,14 @@ export function ChatInput({
     () => ({
       draft: () => text,
       fill: next => {
+        edited.current = true;
         setText(next);
+        if (draftKey) composerDrafts.set(draftKey, next);
         baseBeforeVoice.current = next;
         fieldRef.current?.focus();
       },
     }),
-    [fieldRef, text],
+    [fieldRef, text, draftKey],
   );
   const pending = pendingAttachments ?? [];
   const hasPending = pending.length > 0;
@@ -212,6 +223,7 @@ export function ChatInput({
     const joined = base ? `${base}${base.endsWith(' ') || !spoken ? '' : ' '}${spoken}` : spoken;
     setText(joined);
     if (!interim) {
+      updateText(joined);
       baseBeforeVoice.current = joined;
     }
   };
@@ -229,12 +241,12 @@ export function ChatInput({
   });
 
   const submit = () => {
-    if (!composing || !canSend || !attachmentsReady || streaming || voice.busy) {
+    if (!composing || !canSend || !attachmentsReady || voice.busy) {
       return;
     }
     haptics.impact('light');
     const ready = pending.flatMap(item => (item.attachment ? [item.attachment] : []));
-    onSend?.(text.trim(), ready.length > 0 ? ready : undefined);
+    if (onSend?.(text.trim(), ready.length > 0 ? ready : undefined) === false) return;
     setText('');
     if (draftKey) {
       composerDrafts.clear(draftKey);
@@ -263,7 +275,7 @@ export function ChatInput({
   const swapEntering = reduceMotion ? undefined : SWAP_IN;
 
   const trailing = (() => {
-    if (streaming) {
+    if (streaming && !composing) {
       return (
         <Animated.View key="stop" entering={swapEntering}>
           <IconButton
@@ -422,9 +434,7 @@ export function ChatInput({
         </Text>
       ) : null}
       <View style={styles.bar}>
-        {onPickImages ? (
-          <AttachButton onPick={onPickImages} disabled={streaming || voice.busy} />
-        ) : null}
+        {onPickImages ? <AttachButton onPick={onPickImages} disabled={voice.busy} /> : null}
         <View
           style={[
             styles.inputWrap,
@@ -587,7 +597,6 @@ const styles = StyleSheet.create({
   cardSystem: {
     // No card: the composer is a strip on the system background, and the
     // field itself carries the fill, the way a native message composer does.
-    backgroundColor: 'transparent',
     shadowOpacity: 0,
     shadowRadius: 0,
     elevation: 0,

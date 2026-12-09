@@ -15,6 +15,11 @@ import type { ChatTurn } from './turn-reducer';
  * (a delivery tool runs before the reply that announces it); an exchange
  * that ends without one gets a file-only answer so nothing is dropped.
  */
+export function historyTime(row: HistoryMessage): number | undefined {
+  const value = row.timestamp ?? Date.parse(row.created_at ?? '');
+  return Number.isFinite(value) ? value : undefined;
+}
+
 export function turnsFromHistory(agentId: string, messages: HistoryMessage[]): ChatTurn[] {
   const exchangeProcesses = exchangeProcessesFromHistory(messages);
   const exchangeCitations = exchangeCitationsFromHistory(messages);
@@ -23,6 +28,8 @@ export function turnsFromHistory(agentId: string, messages: HistoryMessage[]): C
   // Index of this exchange's latest answer, for files that follow it.
   let answerIndex = -1;
 
+  let deliveryRow = 0;
+  const rowId = (index: number) => `hist:${messages[index].id || `@${messages.length - index}`}`;
   const flush = () => {
     if (pending.length === 0) {
       return;
@@ -31,7 +38,13 @@ export function turnsFromHistory(agentId: string, messages: HistoryMessage[]): C
     if (answer?.kind === 'assistant') {
       turns[answerIndex] = { ...answer, files: mergeChatFiles(answer.files ?? [], pending) };
     } else {
-      turns.push({ kind: 'assistant', id: `hist-${turns.length}`, text: '', files: pending });
+      turns.push({
+        kind: 'assistant',
+        id: rowId(deliveryRow),
+        at: historyTime(messages[deliveryRow]),
+        text: '',
+        files: pending,
+      });
     }
     pending = [];
   };
@@ -40,7 +53,9 @@ export function turnsFromHistory(agentId: string, messages: HistoryMessage[]): C
     const m = messages[i];
     if (m.role === 'tool') {
       // Team rooms tag each member's rows; their files live in that member's workspace.
-      pending = mergeChatFiles(pending, chatFilesFromHistory(m, m.agent_id ?? agentId));
+      const files = chatFilesFromHistory(m, m.agent_id ?? agentId);
+      if (files.length && !pending.length) deliveryRow = i;
+      pending = mergeChatFiles(pending, files);
       continue;
     }
     if (m.role !== 'user' && m.role !== 'assistant') {
@@ -59,17 +74,19 @@ export function turnsFromHistory(agentId: string, messages: HistoryMessage[]): C
     if (!text && (attachments === undefined || attachments.length === 0) && !hasFiles) {
       continue;
     }
-    const id = `hist-${turns.length}`;
+    const id = rowId(i);
+    const at = historyTime(m);
     if (m.status === 'error') {
       turns.push({ kind: 'error', id, text: text || (attachments?.[0]?.filename ?? '') });
     } else if (m.role === 'user') {
-      turns.push({ kind: 'user', id, text, attachments });
+      turns.push({ kind: 'user', id, at, text, attachments });
     } else {
       turns.push({
         kind: 'assistant',
         id,
         text,
         process: exchangeProcesses.get(i),
+        at,
         messageId: m.id,
         intermediate: m.content.some(block => block.type === 'tool_use'),
         citations: exchangeCitations.get(i),

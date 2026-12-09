@@ -68,6 +68,26 @@ export function normalizeHistoryPage(page: Partial<HistoryPage>): HistorySnapsho
 }
 
 /**
+ * A projection can still show the accepted pause, or omit turn_active on
+ * older servers. Keep waiting until history or the new subscription knows
+ * what followed the decision. A different pending id can be answered.
+ */
+export function reconciledHistoryPage(
+  raw: Partial<HistoryPage>,
+  acceptedId: string | null,
+  subscribedActive: boolean | null,
+): HistorySnapshot {
+  const page = normalizeHistoryPage(raw);
+  const active = typeof raw.turn_active === 'boolean' ? raw.turn_active : subscribedActive;
+  const stalePause = acceptedId !== null && page.hitlPending?.pending_id === acceptedId;
+  return {
+    ...page,
+    loading: page.loading || stalePause || (active === null && !page.hitlPending),
+    turnActive: active ?? page.hitlPending !== null,
+  };
+}
+
+/**
  * How long to wait before asking for the history again, or null to stop:
  * the page is ready, or `attempt` (0-based count of retries already made)
  * used up the budget. The server hint is clamped so a bad value can neither

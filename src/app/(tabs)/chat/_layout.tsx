@@ -14,7 +14,7 @@ const INSTANT_ENTRY = { animation: 'none' } as const;
  */
 export const unstable_settings = { anchor: 'index' };
 
-/** Chat tab = own stack: home (index) → thread view. Tab bar stays visible. */
+/** Shared stack for the chat home and its threads. */
 export default function ChatLayout() {
   // Reduce Motion swaps the platform push for a fade. A conversation opened
   // from elsewhere rises gently from bottom to top; one started on the chat

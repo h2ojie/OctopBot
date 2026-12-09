@@ -9,18 +9,16 @@ appId: com.tencent.octopbot
     commands:
       - tapOn: 'Cancel'
 - extendedWaitUntil:
-    visible: '.*Octop.*'
+    visible: '.*(Message your AI assistant|给 AI 助手发消息).*'
     timeout: 60000
-# Chat home greeting (en or zh)
-- assertVisible: '.*(personal AI companion|专属 AI 伙伴|Hi!).*'
-# Tab bar labels
+- assertVisible: '.*(Message your AI assistant|给 AI 助手发消息).*'
+- tapOn:
+    point: '8%,8%'
+# Primary modules in the drawer
 - assertVisible: '.*(Chats|对话).*'
 - assertVisible: '.*(Experts|专家).*'
 - assertVisible: '.*(Automation|自动化).*'
 - assertVisible: '.*(Me|我的).*'
-# Composer chrome
-- assertVisible: '.*(Message your AI assistant|给 AI 助手发消息).*'
-
 # Experts tab
 - tapOn: '.*(Experts|专家).*'
 - extendedWaitUntil:
@@ -28,6 +26,8 @@ appId: com.tencent.octopbot
     timeout: 30000
 
 # Me → Settings → version/licenses (labels)
+- tapOn:
+    point: '8%,8%'
 - tapOn: '.*(Me|我的).*'
 - extendedWaitUntil:
     visible: '.*(Settings|设置).*'

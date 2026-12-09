@@ -10,13 +10,7 @@ appId: com.tencent.octopbot
     timeout: 180000
 # A relaunch can restore the last thread; the picker only exists on the list,
 # so step back first when the app opens mid-conversation.
-- runFlow:
-    when:
-      notVisible:
-        id: 'select-expert'
-    commands:
-      - tapOn:
-          id: 'header-back'
+- runFlow: subflows/home-resume.yaml
 - extendedWaitUntil:
     visible:
       id: 'select-expert'
@@ -49,7 +43,9 @@ appId: com.tencent.octopbot
 
 # 3. Experts: search filters the list, clear brings it back.
 - tapOn:
-    text: '专家|Experts'
+    id: 'header-menu'
+- tapOn:
+    id: 'tab-experts'
 - extendedWaitUntil:
     visible:
       id: 'experts-search'
@@ -66,12 +62,14 @@ appId: com.tencent.octopbot
       id: 'expert-[A-Z0-9]+'
     timeout: 10000
 
-# The keyboard covers the tab bar, so put it away before switching tabs.
+# Dismiss the search keyboard before switching modules in the drawer.
 - hideKeyboard
 
 # 4. Me: profile block above the settings groups.
 - tapOn:
-    text: '我的|Me'
+    id: 'header-menu'
+- tapOn:
+    id: 'tab-me'
 - extendedWaitUntil:
     visible:
       id: 'me-settings'
@@ -81,13 +79,17 @@ appId: com.tencent.octopbot
 
 # 5. Automation tab responds, then back to the chat home.
 - tapOn:
-    text: '自动化|Automation'
+    id: 'header-menu'
+- tapOn:
+    id: 'tab-automation'
 - extendedWaitUntil:
     visible:
       id: 'header-menu'
     timeout: 15000
 - tapOn:
-    text: '对话|Chats'
+    id: 'header-menu'
+- tapOn:
+    id: 'tab-chat'
 - extendedWaitUntil:
     visible:
       id: 'composer-input'

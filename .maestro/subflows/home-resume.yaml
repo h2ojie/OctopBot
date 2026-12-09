@@ -1,20 +1,19 @@
-# Reach the chat home from any restored tab or thread. The tab bar exists
-# on every tab, so waiting for it covers cold-start bundle load; the chat
-# tab then reaches home from any tab (and returns to the list from a thread).
+# Restore the chat module, then return a restored thread to its home.
 appId: com.tencent.octopbot
 ---
 - extendedWaitUntil:
     visible:
-      id: 'tab-chat'
+      id: 'header-menu'
     timeout: 180000
-- runFlow:
-    when:
+- repeat:
+    times: 2
+    while:
       notVisible:
         id: 'select-expert'
     commands:
       - tapOn:
+          id: 'header-menu'
+      - tapOn:
           id: 'tab-chat'
-- extendedWaitUntil:
-    visible:
-      id: 'select-expert'
-    timeout: 30000
+- assertVisible:
+    id: 'select-expert'

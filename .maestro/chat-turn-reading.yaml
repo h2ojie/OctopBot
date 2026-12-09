@@ -1,0 +1,42 @@
+# A freshly sent prompt opens automatically and stays pinned while the reader scrolls.
+appId: com.tencent.octopbot
+---
+- launchApp
+- runFlow: subflows/home-resume.yaml
+- tapOn:
+    id: 'composer-input'
+- inputText: 'Reading check. Write 60 numbered lines with a short sentence on each line. Finish on line 60.'
+- tapOn:
+    id: 'composer-send'
+- extendedWaitUntil:
+    visible:
+      id: 'chat-prompt-copy'
+    timeout: 30000
+- tapOn:
+    id: 'chat-prompt-copy'
+- assertVisible:
+    id: 'chat-prompt-expanded'
+- extendedWaitUntil:
+    visible:
+      id: 'reply-copy'
+    timeout: 180000
+- assertVisible:
+    id: 'chat-user-bubble'
+    text: '.*Reading check.*'
+- assertVisible:
+    id: 'chat-prompt-expanded'
+- swipe:
+    start: 50%, 55%
+    end: 50%, 74%
+    duration: 450
+- assertNotVisible:
+    id: 'chat-prompt-expanded'
+- assertVisible:
+    id: 'chat-user-bubble'
+    text: '.*Reading check.*'
+
+- tapOn:
+    id: 'chat-user-bubble'
+    text: '.*Reading check.*'
+- assertVisible:
+    id: 'chat-prompt-copy'

@@ -1,7 +1,8 @@
 import { serializeUserTurn } from '../api/attachments';
 import type { ClientFrame, ServerFrame, UserTurnFrame } from '../api/types';
 import { logConnection, type ConnectionSocket } from '../connection-log';
-import type { HandshakeRejection } from './handshake-probe';
+import type { HttpClient } from '../api/http';
+import { chatSocketProbe, type HandshakeRejection } from './handshake-probe';
 
 export type ChatConnectionStatus =
   'idle' | 'connecting' | 'open' | 'reconnecting' | 'closed' | 'unauthorized';
@@ -30,6 +31,18 @@ export interface ChatSocketOptions {
    * forever. A rejection ends the socket the same way its close code would.
    */
   probeRejection?: () => Promise<HandshakeRejection | null>;
+}
+
+export function createThreadSocket(
+  agentId: string,
+  http: () => HttpClient,
+  options: Omit<ChatSocketOptions, 'path' | 'probeRejection'>,
+) {
+  return new ChatSocket({
+    ...options,
+    path: `/api/agents/${agentId}/chat/ws`,
+    probeRejection: chatSocketProbe(http, agentId),
+  });
 }
 
 const DEFAULT_RECONNECT_DELAYS = [1000, 2000, 5000, 10000, 30000];
@@ -473,8 +486,14 @@ export class ChatSocket {
     if (this.state !== 'open' || this.socket === null) {
       return false;
     }
-    this.socket.send(JSON.stringify(frame));
-    return true;
+    try {
+      this.socket.send(JSON.stringify(frame));
+      return true;
+    } catch {
+      // The native transport can already be closed while its close event
+      // is still queued on the JS thread.
+      return false;
+    }
   }
 
   private scheduleReconnect(reason?: string): void {

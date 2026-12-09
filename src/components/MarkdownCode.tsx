@@ -9,17 +9,16 @@ import {
   type StyleProp,
   type TextStyle,
 } from 'react-native';
-import { useEffect, useMemo, useState } from 'react';
+import { useMemo, useState } from 'react';
 import { useReducedMotion } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { Check, Copy, Maximize2, WrapText, X } from 'lucide-react-native';
+import { Maximize2, WrapText, X } from 'lucide-react-native';
 import Svg, { Defs, LinearGradient, Rect, Stop } from 'react-native-svg';
 
 import { IconButton } from '@/components/IconButton';
 import { PressableScale } from '@/components/PressableScale';
 import { useI18n } from '@/i18n/I18nProvider';
-import { copyText } from '@/platform/clipboard';
-import { haptics } from '@/platform/haptics';
+import { CopyButton } from '@/components/CopyButton';
 import { CODE_FONT } from '@/theme/code-font';
 import { resolveSyntaxColors } from '@/theme/syntax-colors';
 import { continuousCorners, layout, radius, typeScale, useTheme } from '@/theme';
@@ -68,7 +67,12 @@ export function CodeFence({ code, language }: { code: string; language?: string 
           {language ?? strings.code.plain}
         </Text>
         <View style={styles.headerActions}>
-          <CopyButton code={body} />
+          <CopyButton
+            text={body}
+            label={strings.code.copy}
+            copiedLabel={strings.code.copied}
+            testID="code-copy"
+          />
           <IconButton
             label={strings.code.showAll}
             size={32}
@@ -141,44 +145,6 @@ export function CodeFence({ code, language }: { code: string; language?: string 
         colors={colors}
       />
     </View>
-  );
-}
-
-/** Copy with a transient check swap — feedback comes from the write landing. */
-function CopyButton({ code, size = 32 }: { code: string; size?: number }) {
-  const { tokens } = useTheme();
-  const { t: strings } = useI18n();
-  const [copied, setCopied] = useState(false);
-
-  useEffect(() => {
-    if (!copied) {
-      return;
-    }
-    const timer = setTimeout(() => setCopied(false), 1600);
-    return () => clearTimeout(timer);
-  }, [copied]);
-
-  return (
-    <IconButton
-      label={copied ? strings.code.copied : strings.code.copy}
-      size={size}
-      onPress={() => {
-        void copyText(code).then(ok => {
-          if (!ok) {
-            return;
-          }
-          haptics.selection();
-          setCopied(true);
-        });
-      }}
-      testID="code-copy"
-    >
-      {copied ? (
-        <Check size={16} color={tokens.success} strokeWidth={2} />
-      ) : (
-        <Copy size={16} color={tokens.textSecondary} strokeWidth={1.8} />
-      )}
-    </IconButton>
   );
 }
 
@@ -271,7 +237,13 @@ function CodeViewer({
                 strokeWidth={1.8}
               />
             </IconButton>
-            <CopyButton code={code} size={36} />
+            <CopyButton
+              text={code}
+              label={strings.code.copy}
+              copiedLabel={strings.code.copied}
+              testID="code-copy"
+              size={36}
+            />
             <IconButton
               label={strings.common.close}
               size={36}

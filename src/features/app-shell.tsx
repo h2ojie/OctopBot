@@ -20,7 +20,8 @@ import {
   type AppShellValue,
   useAppShell,
 } from '@/features/app-shell-context';
-import { planThreadOpen, readChatStack } from '@/features/chat-stack';
+import { holdBlankChat } from '@/features/chat-entry';
+import { drawerModuleAction, planThreadOpen, readChatStack } from '@/features/chat-stack';
 import { useI18n } from '@/i18n/I18nProvider';
 import { threadActivityTime } from '@/utils/drawer-threads';
 
@@ -226,8 +227,8 @@ export function AppShellProvider({ children }: { children: ReactNode }) {
               iconName: agent.icon_name,
               iconUrl: agent.icon_url,
               color: agent.color,
-                bridge: agent.bridge,
-                bridgeConnectionName: agent.bridge_connection_name ?? undefined,
+              bridge: agent.bridge,
+              bridgeConnectionName: agent.bridge_connection_name ?? undefined,
             };
           }
           if (activeUserIdRef.current !== forUserId || !isCurrentThreadsReply(ticket)) {
@@ -583,19 +584,10 @@ export function AppShellProvider({ children }: { children: ReactNode }) {
       reportThreadActivity,
       navigate: route => {
         setDrawerOpen(false);
-        if (route === 'knowledge') {
-          router.push('/knowledge');
-          return;
-        }
-        if (route === 'usage') {
-          router.push('/usage');
-          return;
-        }
-        if (route === 'connect') {
-          router.push('/connect');
-          return;
-        }
-        router.push('/settings');
+        const action = drawerModuleAction(navigationRef.getRootState(), route);
+        if (action?.type === 'POP_TO_TOP' && route === 'chat') holdBlankChat();
+        if (action) navigationRef.dispatch(action);
+        else router.navigate(`/${route}`);
       },
       loadGroupThreads,
       openThread,
@@ -616,6 +608,7 @@ export function AppShellProvider({ children }: { children: ReactNode }) {
       drawerActiveChat,
       user,
       router,
+      navigationRef,
       reload,
       getActiveChat,
       markThreadRead,

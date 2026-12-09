@@ -1,6 +1,4 @@
-# Tab bar behaviour: pressing a focused tab keeps you on that tab, and pops
-# its stack back to the root. Used to walk global history and land on the
-# first tab instead.
+# Selecting a drawer module twice returns its stack to the root.
 appId: com.tencent.octopbot
 ---
 - launchApp
@@ -8,23 +6,21 @@ appId: com.tencent.octopbot
     visible:
       id: 'composer-input'
     timeout: 180000
-- runFlow:
-    when:
-      notVisible:
-        id: 'select-expert'
-    commands:
-      - tapOn:
-          id: 'header-back'
+- runFlow: subflows/home-resume.yaml
 
 # 1. A second press on Experts stays on Experts.
 - tapOn:
-    text: '专家|Experts'
+    id: 'header-menu'
+- tapOn:
+    id: 'tab-experts'
 - extendedWaitUntil:
     visible:
       id: 'experts-search'
     timeout: 20000
 - tapOn:
-    text: '专家|Experts'
+    id: 'header-menu'
+- tapOn:
+    id: 'tab-experts'
 - assertVisible:
     id: 'experts-search'
 - assertNotVisible:
@@ -32,13 +28,17 @@ appId: com.tencent.octopbot
 
 # 2. A second press on Me stays on Me.
 - tapOn:
-    text: '我的|Me'
+    id: 'header-menu'
+- tapOn:
+    id: 'tab-me'
 - extendedWaitUntil:
     visible:
       id: 'me-settings'
     timeout: 15000
 - tapOn:
-    text: '我的|Me'
+    id: 'header-menu'
+- tapOn:
+    id: 'tab-me'
 - assertVisible:
     id: 'me-settings'
 - assertNotVisible:
@@ -46,7 +46,9 @@ appId: com.tencent.octopbot
 
 # 3. Inside a thread, pressing the (focused) chat tab returns to the list.
 - tapOn:
-    text: '对话|Chats'
+    id: 'header-menu'
+- tapOn:
+    id: 'tab-chat'
 - extendedWaitUntil:
     visible:
       id: 'select-expert'
@@ -73,7 +75,9 @@ appId: com.tencent.octopbot
 - assertNotVisible:
     id: 'select-expert'
 - tapOn:
-    text: '对话|Chats'
+    id: 'header-menu'
+- tapOn:
+    id: 'tab-chat'
 - extendedWaitUntil:
     visible:
       id: 'select-expert'

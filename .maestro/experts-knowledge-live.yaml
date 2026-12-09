@@ -11,6 +11,8 @@ appId: com.tencent.octopbot
 
 # Experts tab — roster should include seeded Case experts
 - tapOn:
+    id: 'header-menu'
+- tapOn:
     id: 'tab-experts'
 - extendedWaitUntil:
     visible:

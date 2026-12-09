@@ -10,6 +10,8 @@ appId: com.tencent.octopbot
 
 # The roster marks the expert as stopped instead of hiding it.
 - tapOn:
+    id: 'header-menu'
+- tapOn:
     id: 'tab-experts'
 - extendedWaitUntil:
     visible:

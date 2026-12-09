@@ -12,6 +12,8 @@ appId: com.tencent.octopbot
     file: subflows/home-resume.yaml
 - setAirplaneMode: enabled
 - tapOn:
+    id: 'header-menu'
+- tapOn:
     id: 'tab-experts'
 - extendedWaitUntil:
     visible:

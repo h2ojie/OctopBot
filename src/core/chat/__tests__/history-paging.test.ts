@@ -55,6 +55,9 @@ describe('historyRowKey', () => {
     const b = { ...user(undefined, 'hi'), created_at: '2026-01-01T00:01:00Z' };
     expect(historyRowKey(a)).not.toBe(historyRowKey(b));
     expect(historyRowKey(a)).toBe(historyRowKey({ ...a }));
+    expect(historyRowKey({ ...a, timestamp: 100 })).not.toBe(
+      historyRowKey({ ...a, timestamp: 200 }),
+    );
   });
 });
 
@@ -262,4 +265,15 @@ describe('olderHistoryLoaded', () => {
     state = reduceChatTurn(state, { type: 'olderHistoryLoaded', threadId: 't', turns: rebuilt });
     expect(state.turns.map(t => t.id)).toEqual(['hist:m-1', 'hist:m-3']);
   });
+});
+
+it('keeps a later live prompt even when the older page contains the same words', () => {
+  const live = { kind: 'user', id: 'u-1', text: 'again' } as const;
+  const state = { ...initialChatTurnState(), threadId: 't', turns: [live] };
+  const updated = reduceChatTurn(state, {
+    type: 'olderHistoryLoaded',
+    threadId: 't',
+    turns: replayTurnsFromHistory('a', [user('old', 'again')]),
+  });
+  expect(updated.turns.map(row => row.id)).toEqual(['hist:old', 'u-1']);
 });

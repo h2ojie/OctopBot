@@ -1,4 +1,4 @@
-# Tab shell coverage: Chat / Experts / Automation / Me (+ Settings entry).
+# Drawer navigation: Chat / Experts / Automation / Me (+ Settings entry).
 # Dev client with a seeded session (octopbot://dev-session when needed).
 # Requires at least one expert on the server: the composer's attach control
 # only renders once an expert is selected, and a fresh install has no
@@ -8,6 +8,10 @@ appId: com.tencent.octopbot
 - launchApp
 - runFlow:
     file: subflows/home-resume.yaml
+- assertNotVisible:
+    id: 'tab-chat'
+- tapOn:
+    id: 'header-menu'
 - assertVisible:
     id: 'tab-chat'
 - assertVisible:
@@ -15,6 +19,9 @@ appId: com.tencent.octopbot
 - assertVisible:
     id: 'tab-automation'
 - assertVisible:
+    id: 'tab-me'
+- back
+- assertNotVisible:
     id: 'tab-me'
 
 # Select an expert so composer-attach is present regardless of install history.
@@ -32,12 +39,22 @@ appId: com.tencent.octopbot
     id: 'expert-sheet'
 
 - tapOn:
+    id: 'header-menu'
+- tapOn:
     id: 'tab-experts'
 - extendedWaitUntil:
     visible:
       id: 'experts-list'
     timeout: 30000
 
+- back
+- extendedWaitUntil:
+    visible:
+      id: 'composer-input'
+    timeout: 10000
+
+- tapOn:
+    id: 'header-menu'
 - tapOn:
     id: 'tab-automation'
 - extendedWaitUntil:
@@ -45,6 +62,8 @@ appId: com.tencent.octopbot
       id: 'header-menu'
     timeout: 30000
 
+- tapOn:
+    id: 'header-menu'
 - tapOn:
     id: 'tab-me'
 - extendedWaitUntil:
@@ -71,6 +90,8 @@ appId: com.tencent.octopbot
       id: 'me-settings'
     timeout: 30000
 
+- tapOn:
+    id: 'header-menu'
 - tapOn:
     id: 'tab-chat'
 - extendedWaitUntil:

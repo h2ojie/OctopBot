@@ -25,6 +25,7 @@ const COMPOSE_ICONS: Record<ComposeSymbol, LucideIcon> = {
 export interface ScreenHeaderProps {
   /** Compact title, e.g. a conversation name. */
   title?: string;
+  titleIcon?: ReactNode;
   /** Second line under the compact title, e.g. connection state. */
   subtitle?: string;
   /** Large, left-aligned title for a top-level screen. */
@@ -55,6 +56,7 @@ export interface ScreenHeaderProps {
  */
 export function ScreenHeader({
   title,
+  titleIcon,
   subtitle,
   largeTitle,
   largeSubtitle,
@@ -75,6 +77,7 @@ export function ScreenHeader({
     <>
       <AppHeader
         title={title}
+        titleIcon={titleIcon}
         subtitle={subtitle}
         onMenu={onMenu}
         onBack={onBack}

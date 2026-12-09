@@ -1,4 +1,6 @@
-import { ChatSocket, parseFrame } from '../chat-socket';
+import { OctopApiError } from '../../api/errors';
+import type { HttpClient } from '../../api/http';
+import { createThreadSocket, ChatSocket, parseFrame } from '../chat-socket';
 import type { ChatConnectionStatus } from '../chat-socket';
 
 class FakeSocket {
@@ -453,6 +455,37 @@ describe('ChatSocket', () => {
       });
       return { socket, statuses, probeRejection };
     }
+
+    it.each([
+      ['bridge:connection:agent', 401, '/api/auth/me', 'unauthorized'],
+      ['agent', 403, '/api/agents/agent', 'closed'],
+      ['agent', 404, '/api/agents/agent', 'closed'],
+    ] as const)(
+      'recovers the production handshake rejection for %s / %i',
+      async (agent, status, path, expected) => {
+        jest.useFakeTimers();
+        const get = jest.fn(() =>
+          Promise.reject(new OctopApiError(status, 'HTTP_ERROR', 'refused')),
+        );
+        const socket = createThreadSocket(agent, () => ({ get }) as unknown as HttpClient, {
+          baseUrl: 'https://server.example',
+          tokenFactory: () => Promise.resolve('<token>'),
+          onFrame: jest.fn(),
+          onStatus: jest.fn(),
+          socketFactory: url => new FakeSocket(url) as unknown as WebSocket,
+          reconnectDelaysMs: [10],
+        });
+        const connecting = socket.connect().catch(() => undefined);
+        await jest.advanceTimersByTimeAsync(0);
+        FakeSocket.created[0].serverClose(1006);
+        await connecting;
+        await jest.advanceTimersByTimeAsync(1000);
+        expect(get).toHaveBeenCalledWith(path);
+        expect(socket.status).toBe(expected);
+        expect(FakeSocket.created).toHaveLength(1);
+        socket.close();
+      },
+    );
 
     it('signs out instead of retrying when the token turned out expired', async () => {
       jest.useFakeTimers();

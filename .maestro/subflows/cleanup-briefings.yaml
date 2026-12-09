@@ -6,6 +6,9 @@
 appId: com.tencent.octopbot
 ---
 - tapOn:
+    id: 'header-menu'
+    optional: true
+- tapOn:
     id: 'tab-automation'
     optional: true
 - runFlow:

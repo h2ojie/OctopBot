@@ -1,4 +1,4 @@
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { StyleSheet, Text, View } from 'react-native';
 import { useEffect, useState } from 'react';
 import Animated, {
   useAnimatedStyle,
@@ -16,8 +16,6 @@ import { IconArrowRight, IconChevronSmall, IconGlobe } from '@/components/icons'
 import { useI18n } from '@/i18n/I18nProvider';
 import type { FileSource } from '@/platform/file-opener';
 import { haptics } from '@/platform/haptics';
-import { dismissKeyboard } from '@/platform/keyboard';
-import { PRESSABLE_PLATFORM_PROPS } from '@/platform/pressable-props';
 import { RemoteImage } from '@/platform/remote-image';
 import { CODE_FONT } from '@/theme/code-font';
 import {
@@ -27,7 +25,6 @@ import {
   layout,
   motion,
   radius,
-  scaleType,
   typeScale,
   useTokens,
 } from '@/theme';
@@ -87,128 +84,6 @@ export function SpeakerLabel({ label, header = false }: { label: string; header?
       pointerEvents="none"
       style={styles.speaker}
     />
-  );
-}
-
-/** User bubble per design: 4% overlay, tailed corner, body text; long-press to copy. */
-export function UserBubble({
-  text,
-  images,
-  attachmentNames,
-  onPressImage,
-  textScale = 1,
-  speakerLabel,
-  onLongPress,
-  longPressHint,
-}: {
-  text: string;
-  /** Inline image thumbnails (preferred over filename-only chips). */
-  images?: BubbleImage[];
-  /** Non-image filenames (or image fallback when no resolvable URI). */
-  attachmentNames?: string[];
-  /** Opens a thumbnail full screen; thumbnails are plain images without it. */
-  onPressImage?: (image: BubbleImage) => void;
-  /** The reader's chat text size, as a multiplier of the reading style. */
-  textScale?: number;
-  /** Who sent it ("You"), read before the message by screen readers. */
-  speakerLabel?: string;
-  /** Opens the message menu. The menu then owns the long press, so the text
-   * is not selectable in place; the menu's Select Text opens it in a sheet
-   * where any part can be selected, as in Messages. */
-  onLongPress?: () => void;
-  /** Screen-reader hint naming what the long press offers. */
-  longPressHint?: string;
-}) {
-  const t = useTokens();
-  const { t: strings } = useI18n();
-  const hasImages = images !== undefined && images.length > 0;
-  // Read the bubble as one line ("You, …") unless it holds tappable
-  // thumbnails; grouping would hide those, so the name is read on its own.
-  const grouped = speakerLabel !== undefined && !(hasImages && onPressImage);
-  const groupLabel = grouped
-    ? [speakerLabel, ...(images ?? []).map(image => image.label), ...(attachmentNames ?? []), text]
-        .filter(part => part.length > 0)
-        .join(', ')
-    : undefined;
-  return (
-    <Pressable
-      {...PRESSABLE_PLATFORM_PROPS}
-      // Without a menu the bubble stays a plain container, so each image and
-      // file name keeps its own screen-reader stop.
-      accessible={grouped || onLongPress !== undefined || undefined}
-      accessibilityLabel={groupLabel}
-      accessibilityHint={onLongPress ? longPressHint : undefined}
-      // The menu as a named action too: TalkBack's actions list and the
-      // VoiceOver rotor reach it without the press-and-hold gesture.
-      accessibilityActions={
-        onLongPress ? [{ name: 'longpress', label: strings.a11y.messageMenu }] : undefined
-      }
-      onAccessibilityAction={event => {
-        if (event.nativeEvent.actionName === 'longpress') {
-          onLongPress?.();
-        }
-      }}
-      // Claiming the touch for the long press keeps the transcript from
-      // putting the keyboard away on a tap, so the bubble does it.
-      onPress={onLongPress ? dismissKeyboard : undefined}
-      onLongPress={onLongPress}
-      delayLongPress={350}
-      testID="chat-user-bubble"
-      style={[styles.bubble, { backgroundColor: t.overlaySubtle }]}
-    >
-      {speakerLabel !== undefined && !grouped ? <SpeakerLabel label={speakerLabel} /> : null}
-      {hasImages ? (
-        <View style={styles.bubbleImages} testID="chat-bubble-images">
-          {images.map((image, index) => {
-            const thumb = (
-              <RemoteImage
-                uri={image.uri}
-                headers={image.headers}
-                accessibilityLabel={onPressImage ? undefined : image.label}
-                testID={`chat-bubble-image-${index}`}
-                style={styles.bubbleThumb}
-                contentFit="cover"
-              />
-            );
-            return onPressImage ? (
-              <PressableScale
-                key={`${image.uri}-${index}`}
-                accessibilityRole="imagebutton"
-                accessibilityLabel={image.label}
-                accessibilityHint={strings.chat.imageOpenHint}
-                onPress={() => onPressImage(image)}
-              >
-                {thumb}
-              </PressableScale>
-            ) : (
-              <View key={`${image.uri}-${index}`}>{thumb}</View>
-            );
-          })}
-        </View>
-      ) : null}
-      {attachmentNames?.map((name, index) => (
-        <Text
-          key={`${name}-${index}`}
-          numberOfLines={1}
-          ellipsizeMode="middle"
-          style={[styles.bubbleAttachment, { color: t.textSecondary }]}
-        >
-          {name}
-        </Text>
-      ))}
-      {text ? (
-        <Text
-          selectable={!onLongPress}
-          style={[
-            styles.bubbleText,
-            scaleType(typeScale.reading, textScale),
-            { color: t.textBody },
-          ]}
-        >
-          {text}
-        </Text>
-      ) : null}
-    </Pressable>
   );
 }
 
@@ -560,36 +435,6 @@ const styles = StyleSheet.create({
   label: {
     ...typeScale.subheadline,
     flexShrink: 1,
-  },
-  bubble: {
-    alignSelf: 'flex-end',
-    maxWidth: '82%',
-    borderTopLeftRadius: radius.bubble,
-    borderTopRightRadius: radius.bubble,
-    borderBottomRightRadius: radius.bubbleTail,
-    borderBottomLeftRadius: radius.bubble,
-    ...continuousCorners,
-    paddingHorizontal: 14,
-    paddingVertical: 9,
-  },
-  bubbleText: {
-    ...typeScale.reading,
-  },
-  bubbleImages: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: 6,
-    marginBottom: 6,
-  },
-  bubbleThumb: {
-    width: 120,
-    height: 120,
-    borderRadius: radius.pill,
-    ...continuousCorners,
-  },
-  bubbleAttachment: {
-    ...typeScale.footnote,
-    marginBottom: 2,
   },
   processBlock: {
     alignSelf: 'stretch',

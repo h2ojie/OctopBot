@@ -20,9 +20,6 @@ import { useI18n } from '@/i18n/I18nProvider';
 import { haptics } from '@/platform/haptics';
 import { layout, typeScale, useTokens } from '@/theme';
 
-/** Catalogs longer than this get a search field. */
-const SEARCH_THRESHOLD = 8;
-
 /**
  * Model + thinking sheet for one conversation. Thinking settings for the
  * current model sit on top (they are adjusted in place); picking a model
@@ -46,6 +43,12 @@ export function ModelPickerSheet({
   const modes = reasoningModes(capability);
   const efforts = reasoningEfforts(capability);
   const models = filterModels(catalog, query);
+  const groups = new Map<string, typeof models>();
+  for (const model of models) {
+    const group = groups.get(model.provider_name);
+    if (group) group.push(model);
+    else groups.set(model.provider_name, [model]);
+  }
   const showAuto =
     !query.trim() || strings.composer.modelAuto.toLowerCase().includes(query.trim().toLowerCase());
 
@@ -122,7 +125,7 @@ export function ModelPickerSheet({
             ))}
           </ListGroup>
         ) : null}
-        {catalog.length > SEARCH_THRESHOLD ? (
+        {catalog.length > 0 ? (
           <SearchField
             value={query}
             onChangeText={setQuery}
@@ -131,38 +134,40 @@ export function ModelPickerSheet({
             testID="model-search"
           />
         ) : null}
-        {showAuto || models.length > 0 ? (
-          <ListGroup header={capability ? strings.composer.modelList : undefined}>
-            {showAuto ? (
-              <ListRow
-                title={strings.composer.modelAuto}
-                subtitle={strings.composer.modelAutoHint}
-                selected={selected === null}
-                last={models.length === 0}
-                testID="model-option-auto"
-                onPress={() => pick(null)}
-              />
-            ) : null}
-            {models.map((model, index) => {
+        {showAuto ? (
+          <ListGroup>
+            <ListRow
+              title={strings.composer.modelAuto}
+              subtitle={strings.composer.modelAutoHint}
+              selected={selected === null}
+              last
+              testID="model-option-auto"
+              onPress={() => pick(null)}
+            />
+          </ListGroup>
+        ) : null}
+        {[...groups].map(([provider, rows]) => (
+          <ListGroup key={provider} header={provider}>
+            {rows.map((model, index) => {
               const ref = modelRef(model);
               return (
                 <ListRow
                   key={ref}
                   title={model.name || model.model}
-                  subtitle={model.provider_name}
                   selected={selected === ref}
-                  last={index === models.length - 1}
+                  last={index === rows.length - 1}
                   testID={`model-option-${ref}`}
                   onPress={() => pick(ref)}
                 />
               );
             })}
           </ListGroup>
-        ) : (
+        ))}
+        {!showAuto && !models.length ? (
           <Text style={[styles.empty, { color: t.textSecondary }]}>
             {strings.composer.modelEmpty}
           </Text>
-        )}
+        ) : null}
       </View>
     </BottomSheet>
   );

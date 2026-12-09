@@ -14,6 +14,7 @@ import { layout, typeScale, useReadableGutters, useTokens } from '@/theme';
 interface AppHeaderProps {
   /** Center content: app logo (default) or title + optional subtitle. */
   title?: string;
+  titleIcon?: ReactNode;
   subtitle?: string;
   onMenu?: () => void;
   /** Pushed screens pass this: a back chevron replaces the menu button. */
@@ -43,6 +44,7 @@ interface AppHeaderProps {
  */
 export function AppHeader({
   title,
+  titleIcon,
   subtitle,
   onMenu,
   onBack,
@@ -94,24 +96,27 @@ export function AppHeader({
       </View>
 
       {title ? (
-        <View style={styles.titleStack}>
-          <Text
-            accessibilityRole="header"
-            style={[styles.title, { color: t.textPrimary }]}
-            numberOfLines={1}
-            maxFontSizeMultiplier={1.4}
-          >
-            {title}
-          </Text>
-          {subtitle ? (
+        <View style={styles.titleRow}>
+          {titleIcon}
+          <View style={styles.titleStack}>
             <Text
-              style={[styles.subtitle, { color: t.textTertiary }]}
+              accessibilityRole="header"
+              style={[styles.title, { color: t.textPrimary }]}
               numberOfLines={1}
               maxFontSizeMultiplier={1.4}
             >
-              {subtitle}
+              {title}
             </Text>
-          ) : null}
+            {subtitle ? (
+              <Text
+                style={[styles.subtitle, { color: t.textTertiary }]}
+                numberOfLines={1}
+                maxFontSizeMultiplier={1.4}
+              >
+                {subtitle}
+              </Text>
+            ) : null}
+          </View>
         </View>
       ) : (
         <View accessible accessibilityRole="header" accessibilityLabel={strings.appName}>
@@ -210,8 +215,15 @@ const styles = StyleSheet.create({
     paddingVertical: 4,
     gap: 8,
   },
+  titleRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    flexShrink: 1,
+    gap: 8,
+  },
   titleStack: {
-    flex: 1,
+    flexShrink: 1,
     alignItems: 'center',
   },
   side: {

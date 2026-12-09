@@ -9,9 +9,10 @@
  */
 
 import type { HistoryMessage } from '../api/types';
-import { historyAttachments, readableText } from '../api/threads';
-import { exchangeProcessesFromHistory } from './process-steps';
+import { historyTime } from './history-turns';
 import type { ChatTurn } from './turn-reducer';
+
+export { turnsFromHistory as replayTurnsFromHistory } from './history-turns';
 
 /** Rows asked for per history request (the server clamps to 1..200). */
 export const HISTORY_PAGE_SIZE = 50;
@@ -40,7 +41,7 @@ export function historyRowKey(row: HistoryMessage): string {
   if (typeof row.id === 'string' && row.id.length > 0) {
     return `id:${row.id}`;
   }
-  return `row:${row.role}:${row.created_at ?? ''}:${JSON.stringify(row.content)}`;
+  return `row:${row.role}:${row.timestamp ?? row.created_at ?? ''}:${JSON.stringify(row.content)}`;
 }
 
 /**
@@ -64,11 +65,6 @@ export function joinHistoryRows(
   return fresh.length === 0 ? newer : [...fresh, ...newer];
 }
 
-/** Server time of a row in ms, when it sent one. */
-function rowTime(row: HistoryMessage): number | null {
-  return typeof row.timestamp === 'number' && Number.isFinite(row.timestamp) ? row.timestamp : null;
-}
-
 /**
  * The rows of an older page that come before every row already held (both
  * oldest-first). Offsets count from the newest stored row, so every row
@@ -89,52 +85,18 @@ export function olderHistoryRows(page: HistoryMessage[], held: HistoryMessage[])
   if (anchor >= 0) {
     candidates = page.slice(0, anchor);
   } else {
-    const limit = rowTime(oldest);
-    if (limit !== null) {
+    const limit = historyTime(oldest);
+    if (limit !== undefined) {
       // Equal times are kept: rows of one exchange can share a timestamp,
       // and the id check below still drops a held one.
       candidates = page.filter(row => {
-        const time = rowTime(row);
-        return time === null || time <= limit;
+        const time = historyTime(row);
+        return time === undefined || time <= limit;
       });
     }
   }
   const heldKeys = new Set(held.map(historyRowKey));
   return candidates.filter(row => !heldKeys.has(historyRowKey(row)));
-}
-
-/**
- * Transcript turns for the rows read so far (oldest-first). Ids come from the
- * server message id, or from the row's distance to the newest row read —
- * both stay the same when older rows are joined in front, so list keys are
- * stable across pages and never collide.
- */
-export function replayTurnsFromHistory(agentId: string, rows: HistoryMessage[]): ChatTurn[] {
-  const exchangeProcesses = exchangeProcessesFromHistory(rows);
-  const turns: ChatTurn[] = [];
-  for (let i = 0; i < rows.length; i += 1) {
-    const m = rows[i];
-    if (m.role !== 'user' && m.role !== 'assistant') {
-      continue;
-    }
-    const text = readableText(m.content);
-    const attachments = m.role === 'user' ? historyAttachments(agentId, m) : undefined;
-    if (!text && (attachments === undefined || attachments.length === 0)) {
-      continue;
-    }
-    const id =
-      typeof m.id === 'string' && m.id.length > 0
-        ? `${HISTORY_ID_PREFIX}${m.id}`
-        : `${HISTORY_ID_PREFIX}@${rows.length - i}`;
-    if (m.status === 'error') {
-      turns.push({ kind: 'error', id, text: text || (attachments?.[0]?.filename ?? '') });
-    } else if (m.role === 'user') {
-      turns.push({ kind: 'user', id, text, attachments });
-    } else {
-      turns.push({ kind: 'assistant', id, text, process: exchangeProcesses.get(i) });
-    }
-  }
-  return turns;
 }
 
 /**
@@ -165,6 +127,8 @@ function sameProcess(a: ChatTurn, b: ChatTurn): boolean {
     return a.kind === b.kind;
   }
   return (
+    a.files?.length === b.files?.length &&
+    a.citations?.length === b.citations?.length &&
     a.process?.tools === b.process?.tools &&
     a.process?.thinking === b.process?.thinking &&
     a.process?.steps.length === b.process?.steps.length

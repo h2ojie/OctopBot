@@ -7,6 +7,8 @@ appId: com.tencent.octopbot
 - runFlow:
     file: subflows/home-resume.yaml
 - tapOn:
+    id: 'header-menu'
+- tapOn:
     id: 'tab-automation'
 - extendedWaitUntil:
     visible:
