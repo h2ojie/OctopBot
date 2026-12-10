@@ -324,9 +324,11 @@ function CodeViewer({
 export function InlineCode({
   text,
   inheritedStyle,
+  fontSize = typeScale.callout.fontSize,
 }: {
   text: string;
   inheritedStyle?: StyleProp<TextStyle>;
+  fontSize?: number;
 }) {
   const { tokens, resolvedMode } = useTheme();
   const colors = useMemo(() => resolveSyntaxColors(tokens, resolvedMode), [tokens, resolvedMode]);
@@ -344,10 +346,10 @@ export function InlineCode({
     <Text
       style={[
         lineMetrics,
-        styles.inline,
         chip ? styles.inlineChip : null,
         {
           color: colors.title,
+          fontSize,
           backgroundColor: chip ? tokens.overlaySubtle : undefined,
           fontFamily: CODE_FONT,
           fontWeight: '400',
@@ -456,9 +458,6 @@ const styles = StyleSheet.create({
   viewerCodeWrap: {
     flex: 1,
     paddingLeft: CODE_PAD,
-  },
-  inline: {
-    fontSize: typeScale.callout.fontSize,
   },
   inlineChip: {
     paddingHorizontal: 5,

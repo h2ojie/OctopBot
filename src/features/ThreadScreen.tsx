@@ -41,7 +41,7 @@ import {
   Square,
   Volume2,
 } from 'lucide-react-native';
-import { ReplyMarkdown } from '@/components/ReplyMarkdown';
+import { ReplyMarkdown, type ReplyMarkdownStyles } from '@/components/ReplyMarkdown';
 
 import { ChatScreenHeader } from '@/features/ChatScreenHeader';
 import { TOP_EDGES } from '@/platform/screen-header';
@@ -498,16 +498,19 @@ export function ThreadScreen() {
   // Markdown typography from the token system — no hardcoded colors.
   // Body text rides `reading` (looser leading for CJK paragraphs); headings
   // keep clear space above so sections separate from the prose they end.
-  const mdStyles = useMemo(
+  const mdStyles = useMemo<ReplyMarkdownStyles>(
     () => ({
       body: { color: tokens.textBody, ...scaleType(typeScale.reading, textScale) },
-      paragraph: { marginTop: 0, marginBottom: 12 },
+      // A short blank line separates blocks within the same native selection.
+      paragraphGap: scaleType(typeScale.caption2, textScale),
+      sectionGap: { marginTop: 12 },
       strong: { color: tokens.textPrimary, fontWeight: '600' as const },
-      em: { color: tokens.textBody },
-      link: { color: tokens.accent },
-      bullet_text_icon: { color: tokens.textSecondary },
-      bullet_list: { marginTop: 0, marginBottom: 12 },
-      ordered_list: { marginTop: 0, marginBottom: 12 },
+      em: { fontStyle: 'italic' },
+      s: { textDecorationLine: 'line-through' },
+      link: { color: tokens.accent, textDecorationLine: 'underline' },
+      marker: { color: tokens.textSecondary },
+      code_inline: scaleType(typeScale.callout, textScale),
+      image: { color: tokens.textTertiary, ...scaleType(typeScale.footnote, textScale) },
       blockquote: {
         backgroundColor: tokens.overlaySubtle,
         borderLeftColor: tokens.borderStrong,
@@ -516,26 +519,35 @@ export function ThreadScreen() {
         paddingHorizontal: 12,
         paddingVertical: 6,
       },
-      blockquote_text: { color: tokens.textSecondary },
+      blockquote_text: { color: tokens.textSecondary, backgroundColor: tokens.overlaySubtle },
       heading1: {
         color: tokens.textPrimary,
         ...scaleType(typeScale.title2, textScale),
-        marginTop: 18,
-        marginBottom: 8,
       },
       heading2: {
         color: tokens.textPrimary,
         ...scaleType(typeScale.title3, textScale),
-        marginTop: 14,
-        marginBottom: 8,
       },
       heading3: {
         color: tokens.textPrimary,
         ...scaleType(typeScale.headline, textScale),
-        marginTop: 12,
-        marginBottom: 6,
       },
-      hr: { backgroundColor: tokens.borderSubtle, height: 1 },
+      heading4: {
+        ...scaleType(typeScale.subheadline, textScale),
+        fontWeight: '600',
+        color: tokens.textPrimary,
+      },
+      heading5: {
+        ...scaleType(typeScale.footnote, textScale),
+        fontWeight: '600',
+        color: tokens.textPrimary,
+      },
+      heading6: {
+        ...scaleType(typeScale.caption2, textScale),
+        fontWeight: '600',
+        color: tokens.textPrimary,
+      },
+      hr: { backgroundColor: tokens.borderSubtle, height: 1, marginTop: 12 },
       // Cells must not flex:1 — that crushes wide tables into the viewport.
       // Horizontal scroll lives on MarkdownTable; the grid sizes to content.
       table: {
@@ -2529,7 +2541,7 @@ const AssistantTurnItem = memo(function AssistantTurnItem({
   id: string;
   text: string;
   streaming: boolean;
-  mdStyles: Record<string, object>;
+  mdStyles: ReplyMarkdownStyles;
   onLinkPress: (url: string) => boolean;
   /** How this answer was produced — shown above it, not after it. */
   process?: { tools: number; thinking: number; steps: ProcessStep[] };

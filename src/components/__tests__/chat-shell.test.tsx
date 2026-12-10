@@ -1,5 +1,8 @@
 import { act, useState, type ReactElement } from 'react';
-import { createRoot, type TestInstance } from 'test-renderer';
+import { createRoot, type TestInstance, type TestNode } from 'test-renderer';
+import { StyleSheet, type TextStyle } from 'react-native';
+import { CODE_FONT } from '@/theme/code-font';
+import { typeScale } from '@/theme/tokens';
 
 import { ComposerOptionChip, ComposerOptionsRow } from '@/components/ComposerOptions';
 import { ReplyMarkdown } from '@/components/ReplyMarkdown';
@@ -25,7 +28,7 @@ jest.mock('@/theme', () => {
   return {
     ...tokens,
     useTokens: () => tokens.lightTokens,
-    useTheme: () => ({ tokens: tokens.lightTokens }),
+    useTheme: () => ({ tokens: tokens.lightTokens, resolvedMode: 'light' }),
   };
 });
 jest.mock('@/i18n/I18nProvider', () => ({
@@ -92,7 +95,16 @@ jest.mock('@/platform/text-prompt', () => ({ TextPrompt: 'Prompt' }));
 jest.mock('@/platform/clipboard', () => ({ copyText: jest.fn() }));
 jest.mock('@/components/IconButton', () => ({ IconButton: 'Button' }));
 jest.mock('react-native-fit-image', () => 'Image');
-jest.mock('react-native-svg', () => ({ Svg: 'Svg', Path: 'Path', Rect: 'Rect' }));
+jest.mock('react-native-svg', () => ({
+  __esModule: true,
+  default: 'Svg',
+  Svg: 'Svg',
+  Path: 'Path',
+  Rect: 'Rect',
+  Defs: 'Defs',
+  LinearGradient: 'LinearGradient',
+  Stop: 'Stop',
+}));
 jest.mock('react-native-reanimated', () => ({
   __esModule: true,
   default: { View: 'View' },
@@ -123,6 +135,8 @@ jest.mock('react-native', () => ({
   useWindowDimensions: () => ({ height: 700, width: 360, fontScale: 1 }),
 }));
 jest.mock('lucide-react-native', () => ({
+  Maximize2: 'Icon',
+  WrapText: 'Icon',
   ListPlus: 'Icon',
   Pin: 'Icon',
   MessageSquarePlus: 'Icon',
@@ -488,46 +502,213 @@ it('keeps fixed actions outside the horizontal chip strip and the field above th
   await ui.close();
 });
 
-it('enables native selection for finished prose and table cells and keeps inline links actionable', async () => {
+function visibleText(node: TestNode): string {
+  return typeof node === 'string' ? node : node.children.map(visibleText).join('');
+}
+
+it('keeps headings, formatted paragraphs, mixed nested lists and quotes in one Android text host', async () => {
   const link = jest.fn(() => false);
+  const styles = {
+    heading1: typeScale.title2,
+    strong: { fontWeight: '600' },
+    em: { fontStyle: 'italic' },
+    s: { textDecorationLine: 'line-through' },
+    link: { textDecorationLine: 'underline' },
+    code_inline: typeScale.title3,
+  } satisfies Record<string, TextStyle>;
+  const text = [
+    '# 标题',
+    '',
+    '第一段 **粗体**、*斜体*、~~删除~~、`code` 和 [链接](https://example.org)。',
+    '',
+    '第二段',
+    '',
+    '3. 有序',
+    '   - 嵌套',
+    '     续行  ',
+    '     硬换行',
+    '4. 下一项',
+    '',
+    '> 引用',
+    '',
+    '###### 末尾',
+  ].join('\n');
+  const reply = (streaming: boolean) => (
+    <ReplyMarkdown mdStyles={styles} streaming={streaming} text={text} onLinkPress={link} />
+  );
+  const ui = await render(reply(true));
+  const body = () => ui.nodes('chat-reply-body')[0];
+  expect(body().queryAll(node => node.props.selectable === true)).toHaveLength(0);
+  expect(body().queryAll(node => node.props.selectable === false)).toHaveLength(1);
+  expect(visibleText(body())).toMatch(/▍$/);
+
+  await ui.update(reply(false));
+  const roots = body().queryAll(node => node.props.selectable === true);
+  expect(roots).toHaveLength(1);
+  const [root] = roots;
+  expect(root.type).toBe('Text');
+  expect(root.queryAll(node => node.type !== 'Text')).toHaveLength(0);
+  expect(visibleText(root)).toBe(
+    [
+      '标题',
+      '',
+      '第一段 粗体、斜体、删除、code 和 链接。',
+      '',
+      '第二段',
+      '',
+      '3. 有序',
+      '   • 嵌套',
+      '     续行',
+      '     硬换行',
+      '4. 下一项',
+      '',
+      '│ 引用',
+      '',
+      '末尾',
+    ].join('\n'),
+  );
+  const span = (label: string) => root.queryAll(node => node.children[0] === label)[0];
+  expect(StyleSheet.flatten(span('标题').props.style)).toMatchObject(styles.heading1);
+  expect(span('粗体').props.style).toMatchObject(styles.strong);
+  expect(span('斜体').props.style).toMatchObject(styles.em);
+  expect(span('删除').props.style).toMatchObject(styles.s);
+  expect(StyleSheet.flatten(span('code').props.style)).toMatchObject({
+    fontFamily: CODE_FONT,
+    fontSize: styles.code_inline.fontSize,
+  });
+  expect(span('链接').props.style).toMatchObject(styles.link);
+  expect(span('链接').props.onLongPress).toEqual(expect.any(Function));
+  await act(() => span('链接').props.onLongPress());
+  expect(link).not.toHaveBeenCalled();
+  await press(span('链接'));
+  expect(link).toHaveBeenCalledTimes(1);
+  expect(link).toHaveBeenCalledWith('https://example.org');
+  await ui.close();
+});
+
+it('splits native selection at a fence, a scrollable table and a rule, keeping cell links actionable', async () => {
+  const link = jest.fn(() => false);
+  const text = [
+    'Above',
+    '',
+    '~~~ts',
+    'const x = 1;',
+    '~~~',
+    '',
+    'Between',
+    '',
+    '| Header |',
+    '| --- |',
+    '| [Cell](https://example.org) |',
+    '',
+    'Below',
+    '',
+    '---',
+    '',
+    'End',
+  ].join('\n');
   const reply = (streaming: boolean) => (
     <ReplyMarkdown
-      mdStyles={{}}
+      mdStyles={{ tr: { flexDirection: 'row' } }}
       streaming={streaming}
-      text={'A [link](https://example.org).\n\n| Header |\n| --- |\n| Cell |'}
+      text={text}
       onLinkPress={link}
     />
   );
   const ui = await render(reply(true));
   const body = () => ui.nodes('chat-reply-body')[0];
-  expect(body().props.onLongPress).toBeUndefined();
-  expect(body().queryAll(node => node.props.selectable === false).length).toBeGreaterThanOrEqual(3);
+  expect(body().queryAll(node => node.props.selectable === true)).toHaveLength(0);
   await ui.update(reply(false));
-  expect(body().queryAll(node => node.props.selectable === true).length).toBeGreaterThanOrEqual(3);
-  expect(body().queryAll(node => node.props.onLongPress !== undefined)).toHaveLength(0);
-  await press(
-    body().queryAll(node => node.type === 'Text' && typeof node.props.onPress === 'function')[0],
+  expect(
+    body().queryAll(node => node.props.onLongPress && node.props.accessibilityRole !== 'link'),
+  ).toHaveLength(0);
+  const topLevel = body().children.filter(
+    (child): child is TestInstance => typeof child !== 'string',
   );
+  expect(topLevel.map(node => (node.type === 'Text' ? visibleText(node) : node.type))).toEqual([
+    'Above',
+    'View',
+    'Between',
+    'View',
+    'Below',
+    'View',
+    'End',
+  ]);
+  const fence = topLevel[1];
+  expect(visibleText(fence)).toContain('const x = 1;');
+  expect(fence.queryAll(node => node.props.testID === 'code-expand')).toHaveLength(1);
+  jest.mocked(copyText).mockResolvedValue(true);
+  await press(fence.queryAll(node => node.props.testID === 'code-copy')[0]);
+  expect(copyText).toHaveBeenLastCalledWith('const x = 1;');
+  const table = topLevel[3];
+  const scroll = table.queryAll(node => node.type === 'ScrollView' && node.props.horizontal)[0];
+  expect(scroll.props.scrollEnabled).toBe(false);
+  await act(() => {
+    scroll.props.onLayout({ nativeEvent: { layout: { width: 200 } } });
+    scroll.props.onContentSizeChange(350);
+  });
+  expect(scroll.props.scrollEnabled).toBe(true);
+  expect(scroll.props.showsHorizontalScrollIndicator).toBe(true);
+  expect(table.queryAll(node => node.props.selectable === true).map(visibleText)).toEqual([
+    'Header',
+    'Cell',
+  ]);
+  await press(table.queryAll(node => node.props.accessibilityRole === 'link')[0]);
   expect(link).toHaveBeenCalledWith('https://example.org');
   await ui.close();
 });
 
-it('uses a read-only iOS text view for range selection and keeps linked spans tappable', async () => {
-  const { SelectableText: IOSSelectableText } = jest.requireActual<
-    typeof import('@/platform/selectable-text.ios')
-  >('@/platform/selectable-text.ios');
-  const ui = await render(<IOSSelectableText testID="body" text="Prompt" />);
-  expect(ui.nodes('body')[0].props).toMatchObject({
-    editable: false,
-    multiline: true,
-    scrollEnabled: false,
-  });
-  await ui.update(<IOSSelectableText testID="body" containsLink text="Link" />);
-  expect(ui.nodes('body')[0].type).toBe('Text');
-  expect(ui.nodes('body')[0].props.selectable).toBe(true);
-  await ui.update(<IOSSelectableText testID="body" selectable={false} text="Streaming" />);
-  expect(ui.nodes('body')[0].props.selectable).toBe(false);
-  await ui.close();
+it('uses one iOS read-only input for consecutive prose and isolates only the tappable paragraph', async () => {
+  const ios = jest.requireActual<typeof import('@/platform/selectable-text.ios')>(
+    '@/platform/selectable-text.ios',
+  );
+  const ui = await render(<ios.SelectableText testID="prompt" text="Prompt" />);
+  expect(ui.nodes('prompt')[0].props).toMatchObject({ value: 'Prompt', editable: false });
+  const host = jest.requireMock<{
+    ISOLATE_LINKED_PARAGRAPHS: boolean;
+    SelectableText: typeof ios.SelectableText;
+  }>('@/platform/selectable-text');
+  const policy = jest.replaceProperty(
+    host,
+    'ISOLATE_LINKED_PARAGRAPHS',
+    ios.ISOLATE_LINKED_PARAGRAPHS,
+  );
+  const component = jest.spyOn(host, 'SelectableText').mockImplementation(ios.SelectableText);
+  const link = jest.fn(() => false);
+  const reply = (streaming: boolean) => (
+    <ReplyMarkdown
+      streaming={streaming}
+      mdStyles={{}}
+      onLinkPress={link}
+      text={'# Title\n\nParagraph\n\n[Link](https://example.org)\n\n> Quote\n\n- Item'}
+    />
+  );
+  try {
+    await ui.update(reply(true));
+    const body = () => ui.nodes('chat-reply-body')[0];
+    expect(
+      body().queryAll(node => node.type === 'TextInput' || node.props.selectable === true),
+    ).toHaveLength(0);
+    await ui.update(reply(false));
+    const inputs = body().queryAll(node => node.type === 'TextInput');
+    expect(inputs.map(visibleText)).toEqual(['Title\n\nParagraph', '│ Quote\n\n• Item']);
+    for (const input of inputs) {
+      expect(input.props).toMatchObject({
+        editable: false,
+        multiline: true,
+        scrollEnabled: false,
+        dataDetectorTypes: 'none',
+      });
+    }
+    const linked = body().queryAll(node => node.props.selectable === true);
+    expect(linked.map(visibleText)).toEqual(['Link']);
+    await press(linked[0].queryAll(node => node.props.accessibilityRole === 'link')[0]);
+    expect(link).toHaveBeenCalledWith('https://example.org');
+  } finally {
+    await ui.close();
+    component.mockRestore();
+    policy.restore();
+  }
 });
 
 it('opens cached sessions from the title, stays in the current thread and switches across experts', async () => {

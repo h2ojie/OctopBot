@@ -1,8 +1,10 @@
 import { StyleSheet, Text, TextInput } from 'react-native';
 import type { SelectableTextProps } from '@/platform/selectable-text.types';
 
-/** UITextView supports range selection. Linked paragraphs stay in RN Text
- * so tapping an inline link still runs the app's URL confirmation. */
+// UITextView supports range selection but does not dispatch presses to nested
+// RN Text links. Keep only the linked paragraph in RN's copy-enabled Text.
+export const ISOLATE_LINKED_PARAGRAPHS = true;
+
 export function SelectableText({
   text,
   children,

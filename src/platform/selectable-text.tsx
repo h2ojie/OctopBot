@@ -1,7 +1,9 @@
 import { Text } from 'react-native';
 import type { SelectableTextProps } from '@/platform/selectable-text.types';
 
-/** Native selection stays on the formatted paragraph, including its inline links. */
+// Android's selectable TextView handles link taps and range selection together.
+export const ISOLATE_LINKED_PARAGRAPHS = false;
+
 export function SelectableText({
   text,
   children,
