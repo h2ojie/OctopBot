@@ -36,6 +36,29 @@ appId: com.tencent.octopbot
     direction: DOWN
 - assertVisible:
     id: 'recent-sessions-sheet'
+# A populated account can page the list without leaving the sheet.
+- runFlow:
+    when:
+      visible:
+        id: 'recent-count'
+        text: '20 / [0-9]+'
+    commands:
+      - scrollUntilVisible:
+          element:
+            id: 'recent-load-more'
+          direction: DOWN
+      - tapOn:
+          id: 'recent-load-more'
+      - assertVisible:
+          id: 'recent-count'
+          text: '2[1-9]|3[0-9]|40( / [0-9]+)?'
+      - tapOn:
+          id: 'recent-close'
+      - tapOn:
+          id: 'header-recent-sessions'
+      - assertVisible:
+          id: 'recent-count'
+          text: '20 / [0-9]+'
 - pressKey: back
 - assertNotVisible:
     id: 'recent-sessions-sheet'

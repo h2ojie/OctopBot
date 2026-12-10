@@ -1,5 +1,6 @@
 import {
   selectRecentSessions,
+  sortedRecentSessions,
   type SessionGroup,
   type SessionThread,
 } from '@/core/chat/recent-sessions';
@@ -78,13 +79,19 @@ it('places unknown times last and breaks ties by pin, title, thread and expert I
   expect(ids(groups.toReversed())).toEqual(ids(groups));
 });
 
-it('takes the newest twenty across the tree and accepts a smaller or empty window', () => {
-  const groups = [group('a', ...Array.from({ length: 32 }, (_, i) => thread(String(i), i)))];
-  expect(selectRecentSessions(groups).map(item => item.lastActive)).toEqual(
-    Array.from({ length: 20 }, (_, i) => 31 - i),
+it('defaults to the newest twenty and takes larger windows from the full cross-expert order', () => {
+  const groups = ['a', 'b'].map((id, parity) =>
+    group(id, ...Array.from({ length: 32 }, (_, i) => thread(String(i), 2 * i + parity))),
   );
-  expect(selectRecentSessions(groups, 99)).toHaveLength(20);
-  expect(selectRecentSessions(groups, 2)).toHaveLength(2);
+  const ordered = sortedRecentSessions(groups);
+  expect(ordered.map(item => item.lastActive)).toEqual(
+    Array.from({ length: 64 }, (_, i) => 63 - i),
+  );
+  expect(selectRecentSessions(groups)).toEqual(ordered.slice(0, 20));
+  expect(selectRecentSessions(groups, 40)).toEqual(ordered.slice(0, 40));
+  expect(selectRecentSessions(groups, 99)).toEqual(ordered);
+  expect(selectRecentSessions(groups, 2)).toEqual(ordered.slice(0, 2));
+  expect(selectRecentSessions(groups, 0)).toEqual([]);
   expect(selectRecentSessions(groups, -1)).toEqual([]);
   expect(selectRecentSessions([])).toEqual([]);
 });

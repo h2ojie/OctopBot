@@ -1,6 +1,6 @@
 import { useCallback, useState } from 'react';
 import { RecentSessionsSheet } from '@/components/RecentSessionsSheet';
-import { selectRecentSessions } from '@/core/chat/recent-sessions';
+import { sortedRecentSessions } from '@/core/chat/recent-sessions';
 import type { ChatConnectionStatus } from '@/core/chat/chat-socket';
 import { useAppShell } from '@/features/app-shell';
 import { haptics } from '@/platform/haptics';
@@ -41,7 +41,7 @@ export function ChatScreenHeader({ status, agentId, threadId, onOpenRecent, ...h
       <ScreenHeader {...header} statusColor={statusColor} onTitlePress={openRecent} />
       {open && (
         <RecentSessionsSheet
-          sessions={selectRecentSessions(drawerGroups)}
+          sessions={sortedRecentSessions(drawerGroups)}
           agentId={agentId}
           threadId={threadId}
           onClose={() => setOpen(false)}

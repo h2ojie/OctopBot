@@ -28,16 +28,13 @@ export interface RecentSession extends SessionExpert, SessionThread {
   agentName: string;
 }
 
-const MAX_RECENT = 20;
+export const RECENT_SESSIONS_PAGE_SIZE = 20;
 
 function compareText(a: string, b: string): number {
   return a < b ? -1 : a > b ? 1 : 0;
 }
 
-export function selectRecentSessions(
-  groups: readonly SessionGroup[],
-  limit = MAX_RECENT,
-): RecentSession[] {
+export function sortedRecentSessions(groups: readonly SessionGroup[]): RecentSession[] {
   return groups
     .flatMap(({ agentId, name, iconName, iconUrl, color, bridge, bridgeConnectionName, items }) =>
       items.map(thread => ({
@@ -58,6 +55,12 @@ export function selectRecentSessions(
         compareText(a.title, b.title) ||
         compareText(a.threadId, b.threadId) ||
         compareText(a.agentId, b.agentId),
-    )
-    .slice(0, Math.max(0, Math.min(limit, MAX_RECENT)));
+    );
+}
+
+export function selectRecentSessions(
+  groups: readonly SessionGroup[],
+  limit = RECENT_SESSIONS_PAGE_SIZE,
+): RecentSession[] {
+  return sortedRecentSessions(groups).slice(0, Math.max(0, limit));
 }

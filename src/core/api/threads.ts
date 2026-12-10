@@ -137,6 +137,11 @@ export class ThreadsApi {
     return this.http.get(`${agentPath(agentId)}/threads?limit=${limit}`);
   }
 
+  /** Octop forwards the limit to SQLite, where -1 returns every thread for this expert. */
+  listAll(agentId: string): Promise<ThreadSummary[]> {
+    return this.list(agentId, -1);
+  }
+
   create(agentId: string): Promise<CreatedThread> {
     return this.http.post(`${agentPath(agentId)}/threads`);
   }
@@ -150,7 +155,9 @@ export class ThreadsApi {
       params.set('offset', String(query.offset));
     }
     const qs = params.toString();
-    return this.http.get(`${agentPath(agentId)}/threads/${encodeURIComponent(threadId)}/history${qs ? `?${qs}` : ''}`);
+    return this.http.get(
+      `${agentPath(agentId)}/threads/${encodeURIComponent(threadId)}/history${qs ? `?${qs}` : ''}`,
+    );
   }
 
   update(agentId: string, threadId: string, patch: ThreadUpdate): Promise<ThreadSummary> {

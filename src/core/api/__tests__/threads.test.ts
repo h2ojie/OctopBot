@@ -69,6 +69,11 @@ describe('ThreadsApi request shapes', () => {
     ]);
   });
 
+  it('requests the complete per-expert list for the session tree', async () => {
+    const { http, calls } = fakeHttp();
+    await new ThreadsApi(http).listAll('bridge:c1:main');
+    expect(calls).toEqual([{ path: '/api/agents/bridge%3Ac1%3Amain/threads?limit=-1' }]);
+  });
 });
 
 describe('composeUserTurn', () => {

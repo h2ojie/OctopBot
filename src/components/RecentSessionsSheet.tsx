@@ -29,8 +29,9 @@ import { PressableHighlight } from '@/components/PressableHighlight';
 import { TypingDots } from '@/components/TypingDots';
 import { UnreadBadge, UnreadDot } from '@/components/UnreadBadge';
 import { READABLE_MAX_WIDTH } from '@/core/adaptive-layout';
-import type { RecentSession } from '@/core/chat/recent-sessions';
+import { RECENT_SESSIONS_PAGE_SIZE, type RecentSession } from '@/core/chat/recent-sessions';
 import { useI18n } from '@/i18n/I18nProvider';
+import { haptics } from '@/platform/haptics';
 import {
   continuousCorners,
   EASE_SHEET,
@@ -106,6 +107,9 @@ export function RecentSessionsSheet({ sessions, agentId, threadId, onClose, onSe
     transform: [{ translateY: reduced ? 0 : (progress.get() - 1) * panelHeight.get() }],
   }));
   const [now] = useState(Date.now);
+  const [visibleCount, setVisibleCount] = useState(RECENT_SESSIONS_PAGE_SIZE);
+  const visibleSessions = sessions.slice(0, visibleCount);
+  const hasMore = visibleCount < sessions.length;
   return (
     <Modal transparent visible animationType="none" statusBarTranslucent onRequestClose={close}>
       <GestureHandlerRootView
@@ -141,8 +145,8 @@ export function RecentSessionsSheet({ sessions, agentId, threadId, onClose, onSe
               <Text accessibilityRole="header" style={[styles.heading, { color: t.textPrimary }]}>
                 {strings.chat.recentSessions}
               </Text>
-              <Text style={[typeScale.footnote, { color: t.textSecondary }]}>
-                {sessions.length}
+              <Text testID="recent-count" style={[typeScale.footnote, { color: t.textSecondary }]}>
+                {hasMore ? `${visibleCount} / ${sessions.length}` : sessions.length}
               </Text>
               <IconButton testID="recent-close" label={strings.common.close} onPress={close}>
                 <X size={19} color={t.textSecondary} />
@@ -160,7 +164,7 @@ export function RecentSessionsSheet({ sessions, agentId, threadId, onClose, onSe
                 {strings.chat.recentEmpty}
               </Text>
             ) : null}
-            {sessions.map(item => {
+            {visibleSessions.map(item => {
               const current = item.agentId === agentId && item.threadId === threadId;
               const title = item.title.trim() || strings.chat.newThread;
               const detail = [item.agentName, sessionTimeLabel(item.lastActive, now, strings.time)]
@@ -210,6 +214,22 @@ export function RecentSessionsSheet({ sessions, agentId, threadId, onClose, onSe
                 </PressableHighlight>
               );
             })}
+            {hasMore && (
+              <PressableHighlight
+                testID="recent-load-more"
+                accessibilityRole="button"
+                accessibilityLabel={strings.chat.loadMore}
+                onPress={() => {
+                  haptics.selection();
+                  setVisibleCount(count => count + RECENT_SESSIONS_PAGE_SIZE);
+                }}
+                style={[styles.loadMore, { borderTopColor: t.borderSubtle }]}
+              >
+                <Text style={[typeScale.subheadline, { color: t.accent }]}>
+                  {strings.chat.loadMore}
+                </Text>
+              </PressableHighlight>
+            )}
           </ScrollView>
         </Animated.View>
       </GestureHandlerRootView>
@@ -248,5 +268,12 @@ const styles = StyleSheet.create({
     paddingVertical: 8,
   },
   text: { flex: 1, gap: 2 },
+  loadMore: {
+    alignItems: 'center',
+    justifyContent: 'center',
+    minHeight: layout.hitTarget,
+    paddingVertical: 8,
+    borderTopWidth: StyleSheet.hairlineWidth,
+  },
   empty: { ...typeScale.body, padding: layout.screenMargin },
 });

@@ -736,6 +736,8 @@ it('opens cached sessions from the title, stays in the current thread and switch
   const title = () => ui.nodes('header-recent-sessions')[0];
   await press(title());
   expect(mockReload).toHaveBeenCalledTimes(1);
+  expect(ui.nodes('recent-load-more')).toHaveLength(0);
+  expect(visibleText(ui.nodes('recent-count')[0])).toBe('2');
   const current = ui.nodes('recent-session-a-one')[0];
   expect(current.props.accessibilityState).toEqual({ selected: true });
   expect(current.props.accessibilityLabel).toMatch(
@@ -749,6 +751,51 @@ it('opens cached sessions from the title, stays in the current thread and switch
   await press(ui.nodes('recent-session-b-one')[0]);
   expect(mockOpenConversation).toHaveBeenCalledWith('b', 'one', 'Second thread');
   expect(ui.nodes('recent-sessions-sheet')).toHaveLength(0);
+  await ui.close();
+});
+
+it('appends twenty recent sessions per tap and resets the window on reopen', async () => {
+  const total = 63;
+  mockGroups = [
+    {
+      agentId: 'a',
+      name: 'First',
+      items: Array.from({ length: total }, (_, i) => ({
+        threadId: String(i),
+        title: String(i),
+        pinned: false,
+        lastActive: i,
+        unreadCount: 0,
+        activity: 'idle',
+      })),
+    },
+  ];
+  const ui = await render(<ChatScreenHeader title="First" />);
+  const checkPage = (shown: number) => {
+    const rows = ui.container.queryAll(node =>
+      String(node.props.testID).startsWith('recent-session-'),
+    );
+    expect(rows.map(row => row.props.testID)).toEqual(
+      Array.from({ length: shown }, (_, i) => `recent-session-a-${total - 1 - i}`),
+    );
+    expect(visibleText(ui.nodes('recent-count')[0])).toBe(
+      shown < total ? `${shown} / ${total}` : String(total),
+    );
+    expect(ui.nodes('recent-load-more')).toHaveLength(shown < total ? 1 : 0);
+  };
+  await press(ui.nodes('header-recent-sessions')[0]);
+  checkPage(20);
+  expect(ui.nodes('recent-load-more')[0].props).toMatchObject({
+    accessibilityRole: 'button',
+    accessibilityLabel: 'Load more',
+  });
+  for (const shown of [40, 60, total]) {
+    await press(ui.nodes('recent-load-more')[0]);
+    checkPage(shown);
+  }
+  await press(ui.nodes('recent-close')[0]);
+  await press(ui.nodes('header-recent-sessions')[0]);
+  checkPage(20);
   await ui.close();
 });
 
@@ -767,6 +814,7 @@ it('recognizes a downward title pull and dismisses an empty panel by scrim, clos
   for (const action of ['recent-scrim', 'recent-close', 'swipe', 'back']) {
     await act(() => titleGesture.onActivate());
     const panel = ui.nodes('recent-sessions-sheet')[0];
+    expect(ui.nodes('recent-load-more')).toHaveLength(0);
     expect(
       panel.queryAll(node =>
         node.children.includes('Start a conversation and it will appear here.'),

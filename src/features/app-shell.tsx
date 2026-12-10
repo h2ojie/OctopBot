@@ -123,7 +123,7 @@ export function AppShellProvider({ children }: { children: ReactNode }) {
           agents.map(async a => ({
             agent: a,
             // null = this expert's list failed, which is not "no threads".
-            threads: await threadsApi.list(a.agent_id).catch(() => null),
+            threads: await threadsApi.listAll(a.agent_id).catch(() => null),
           })),
         );
         // Ignore results that finished after logout / account switch, or
@@ -203,7 +203,7 @@ export function AppShellProvider({ children }: { children: ReactNode }) {
       const ticket = requests.begin(threadsRequest(agentId));
       void (async () => {
         try {
-          const threads = await new ThreadsApi(httpClient).list(agentId).catch(() => null);
+          const threads = await new ThreadsApi(httpClient).listAll(agentId).catch(() => null);
           if (!threads || activeUserIdRef.current !== forUserId || !isCurrentThreadsReply(ticket)) {
             return;
           }
@@ -280,7 +280,7 @@ export function AppShellProvider({ children }: { children: ReactNode }) {
       // fallback refresh path for a group that missed the batch.
       const ticket = requests.begin(threadsRequest(group.agentId));
       void new ThreadsApi(httpClient)
-        .list(group.agentId)
+        .listAll(group.agentId)
         .then(threads => {
           if (!isCurrentThreadsReply(ticket)) {
             return;
