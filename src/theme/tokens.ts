@@ -56,6 +56,8 @@ export interface ThemeTokens {
   splashGlowCore: string;
   /** Positive status (an expert that is running). */
   success: string;
+  /** A connection is being restored. */
+  warning: string;
   /** Soft fill behind a positive status, the same role as `dangerSoft`. */
   successSoft: string;
   /** Ambient shadow under the composer (design: black 5%, radius 32). */
@@ -241,6 +243,7 @@ export const lightTokens: ThemeTokens = {
   splashGlow: '#FF701E',
   splashGlowCore: '#FFD3B4',
   success: '#2B9A66',
+  warning: '#996600',
   successSoft: 'rgba(43,154,102,0.12)',
   shadow: 'rgba(0,0,0,0.05)',
   shadowSoft: 'rgba(0,0,0,0.03)',
@@ -284,6 +287,7 @@ export const darkTokens: ThemeTokens = {
   splashGlow: '#FF701E',
   splashGlowCore: '#FFE2C7',
   success: '#4CC38A',
+  warning: '#F0B54A',
   successSoft: 'rgba(76,195,138,0.16)',
   shadow: 'rgba(0,0,0,0.40)',
   shadowSoft: 'rgba(0,0,0,0.30)',

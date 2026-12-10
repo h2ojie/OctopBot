@@ -1,8 +1,11 @@
+import type { ReactNode } from 'react';
 import type { StyleProp, TextStyle } from 'react-native';
 
-/** Props shared by the default and iOS read-only selectable text. */
 export interface SelectableTextProps {
-  text: string;
+  text?: string;
+  children?: ReactNode;
+  selectable?: boolean;
   style?: StyleProp<TextStyle>;
   testID?: string;
+  containsLink?: boolean;
 }

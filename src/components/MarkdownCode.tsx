@@ -15,6 +15,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Maximize2, WrapText, X } from 'lucide-react-native';
 import Svg, { Defs, LinearGradient, Rect, Stop } from 'react-native-svg';
 
+import { SelectableText } from '@/platform/selectable-text';
 import { IconButton } from '@/components/IconButton';
 import { PressableScale } from '@/components/PressableScale';
 import { useI18n } from '@/i18n/I18nProvider';
@@ -43,7 +44,15 @@ const VIEWER_PAD = 12;
  * copy / expand actions, near-body monospace, and long blocks clipped behind
  * a fade into a full-screen viewer (line numbers + wrap toggle).
  */
-export function CodeFence({ code, language }: { code: string; language?: string }) {
+export function CodeFence({
+  code,
+  language,
+  selectable = true,
+}: {
+  code: string;
+  language?: string;
+  selectable?: boolean;
+}) {
   const { tokens, resolvedMode } = useTheme();
   const { t: strings } = useI18n();
   const { fontScale } = useWindowDimensions();
@@ -104,11 +113,11 @@ export function CodeFence({ code, language }: { code: string; language?: string 
           showsVerticalScrollIndicator={false}
           contentContainerStyle={styles.codePad}
         >
-          <Text selectable style={[CODE_TEXT, { color: colors.plain }]}>
+          <SelectableText selectable={selectable} style={[CODE_TEXT, { color: colors.plain }]}>
             {spans.map((span, index) => (
               <SyntaxChunk key={index} span={span} colors={colors} />
             ))}
-          </Text>
+          </SelectableText>
         </ScrollView>
         {clipped ? (
           <View pointerEvents="none" style={styles.fade}>
@@ -137,6 +146,7 @@ export function CodeFence({ code, language }: { code: string; language?: string 
         </PressableScale>
       ) : null}
       <CodeViewer
+        selectable={selectable}
         visible={viewerOpen}
         onClose={() => setViewerOpen(false)}
         code={body}
@@ -156,6 +166,7 @@ export function CodeFence({ code, language }: { code: string; language?: string 
  * its number, in a virtualized list for long files.
  */
 function CodeViewer({
+  selectable,
   visible,
   onClose,
   code,
@@ -163,6 +174,7 @@ function CodeViewer({
   spans,
   colors,
 }: {
+  selectable: boolean;
   visible: boolean;
   onClose: () => void;
   code: string;
@@ -195,11 +207,11 @@ function CodeViewer({
   // The last lines must scroll clear of the home indicator.
   const bodyPad = [styles.viewerPad, { paddingBottom: VIEWER_PAD + insets.bottom }];
   const codeText = (
-    <Text selectable style={[CODE_TEXT, { color: colors.plain }]}>
+    <SelectableText selectable={selectable} style={[CODE_TEXT, { color: colors.plain }]}>
       {spans.map((span, index) => (
         <SyntaxChunk key={index} span={span} colors={colors} />
       ))}
-    </Text>
+    </SelectableText>
   );
   return (
     <Modal
@@ -266,14 +278,14 @@ function CodeViewer({
             renderItem={({ item, index }) => (
               <View style={styles.viewerLine}>
                 <Text style={gutterStyle}>{index + 1}</Text>
-                <Text
-                  selectable
+                <SelectableText
+                  selectable={selectable}
                   style={[CODE_TEXT, styles.viewerCodeWrap, { color: colors.plain }]}
                 >
                   {item.map((span, spanIndex) => (
                     <SyntaxChunk key={spanIndex} span={span} colors={colors} />
                   ))}
-                </Text>
+                </SelectableText>
               </View>
             )}
           />
@@ -330,7 +342,6 @@ export function InlineCode({
   const chip = text.length <= 24 && !/\s/.test(text);
   return (
     <Text
-      selectable
       style={[
         lineMetrics,
         styles.inline,

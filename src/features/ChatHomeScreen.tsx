@@ -5,7 +5,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ChevronDown } from 'lucide-react-native';
 
 import { useSessionSocket } from '@/features/session-socket-context';
-import { ScreenHeader, TOP_EDGES } from '@/platform/screen-header';
+import { ChatScreenHeader } from '@/features/ChatScreenHeader';
+import { TOP_EDGES } from '@/platform/screen-header';
 import { useContentBottomInset } from '@/platform/content-inset';
 import { AgentRuntimeBanner } from '@/components/AgentRuntimeBanner';
 import { BottomSheet } from '@/components/BottomSheet';
@@ -420,6 +421,11 @@ export default function ChatHomeScreen() {
     setFreshKey(key => key + 1);
   };
 
+  const cancelPendingResume = useCallback(() => {
+    resumeGen.current += 1;
+    setHoldForResume(false);
+  }, []);
+
   const headerAvatar = useMemo(
     () =>
       selected ? (
@@ -440,7 +446,9 @@ export default function ChatHomeScreen() {
       <SafeAreaView edges={TOP_EDGES} style={styles.safe}>
         {/* The composer rests above the gesture inset and rides the keyboard. */}
         <KeyboardInsetView restingInset={bottomInset} gap={layout.keyboardGap} style={styles.fill}>
-          <ScreenHeader
+          <ChatScreenHeader
+            status={status}
+            onOpenRecent={cancelPendingResume}
             brand={!selected}
             title={selected?.name}
             subtitle={

@@ -19,7 +19,7 @@ import {
 } from 'react';
 import Animated, { FadeIn, useReducedMotion } from 'react-native-reanimated';
 import { Svg, Path, Rect } from 'react-native-svg';
-import { AudioLines, File, RotateCw, X } from 'lucide-react-native';
+import { AudioLines, File, ListPlus, RotateCw, X } from 'lucide-react-native';
 
 import { IconButton } from '@/components/IconButton';
 import { IconMic } from '@/components/icons';
@@ -81,7 +81,7 @@ interface ChatInputProps {
   ref?: Ref<ChatInputHandle>;
   /** Opens hands-free voice conversation over the current thread. */
   onVoiceMode?: () => void;
-  /** Per-conversation settings strip (model, …) drawn above the field. */
+  /** Per-conversation settings chips between the attach and trailing controls. */
   options?: ReactNode;
   /** Lets the screen focus the field (e.g. to keep refining a plan). */
   inputRef?: RefObject<ComponentRef<typeof TextInput> | null>;
@@ -91,7 +91,7 @@ interface ChatInputProps {
 // an entrance — an exiting glyph would hold its slot and shove the field.
 const SWAP_IN = FadeIn.duration(motion.press).easing(EASE_OUT);
 
-/** Visual frame of the trailing glyph button; hitSlop makes it 44pt. */
+/** Visual disc inside a full-size button. */
 const GLYPH_FRAME = 28;
 
 /** Body line height from the type scale — the field's only growth unit. */
@@ -281,7 +281,6 @@ export function ChatInput({
           <IconButton
             label={stopping ? strings.a11y.stopping : strings.a11y.stop}
             testID="composer-stop"
-            size={GLYPH_FRAME}
             disabled={stopping}
             busy={stopping}
             onPress={stop}
@@ -303,7 +302,6 @@ export function ChatInput({
           <IconButton
             label={voice.recording ? strings.a11y.stopVoice : strings.a11y.voice}
             testID="composer-voice"
-            size={GLYPH_FRAME}
             busy={voice.transcribing}
             onPress={onMic}
           >
@@ -321,7 +319,6 @@ export function ChatInput({
             <IconButton
               label={stopping ? strings.a11y.stopping : strings.a11y.stop}
               testID="composer-stop"
-              size={GLYPH_FRAME}
               disabled={stopping}
               busy={stopping}
               onPress={stop}
@@ -336,9 +333,8 @@ export function ChatInput({
             </IconButton>
           ) : null}
           <IconButton
-            label={strings.a11y.send}
+            label={streaming ? strings.a11y.queueSend : strings.a11y.send}
             testID="composer-send"
-            size={GLYPH_FRAME}
             disabled={!canSend || !attachmentsReady}
             onPress={submit}
           >
@@ -348,7 +344,11 @@ export function ChatInput({
                 { backgroundColor: t.accent, opacity: canSend && attachmentsReady ? 1 : 0.4 },
               ]}
             >
-              <SendGlyph color={t.textInverse} />
+              {streaming ? (
+                <ListPlus size={17} color={t.textInverse} />
+              ) : (
+                <SendGlyph color={t.textInverse} />
+              )}
             </View>
           </IconButton>
         </Animated.View>
@@ -363,7 +363,6 @@ export function ChatInput({
           <IconButton
             label={strings.voiceMode.open}
             testID="composer-voice-mode"
-            size={GLYPH_FRAME}
             onPress={() => {
               haptics.impact('light');
               onVoiceMode();
@@ -372,12 +371,7 @@ export function ChatInput({
             <AudioLines size={21} color={t.textSecondary} />
           </IconButton>
         ) : null}
-        <IconButton
-          label={strings.a11y.voice}
-          testID="composer-voice"
-          size={GLYPH_FRAME}
-          onPress={onMic}
-        >
+        <IconButton label={strings.a11y.voice} testID="composer-voice" onPress={onMic}>
           <IconMic width={22} height={22} color={t.textSecondary} />
         </IconButton>
       </Animated.View>
@@ -388,13 +382,13 @@ export function ChatInput({
     <View
       style={[
         styles.card,
-        SYSTEM_CHROME
-          ? null
-          : { backgroundColor: t.surface, shadowColor: t.shadow, shadowOpacity: 1 },
-        SYSTEM_CHROME ? styles.cardSystem : null,
+        !SYSTEM_CHROME && {
+          backgroundColor: t.surface,
+          borderWidth: StyleSheet.hairlineWidth,
+          borderColor: t.borderSubtle,
+        },
       ]}
     >
-      {options}
       {hasPending ? (
         <ScrollView
           horizontal
@@ -433,43 +427,44 @@ export function ChatInput({
           {strings.attachments.failedHint}
         </Text>
       ) : null}
-      <View style={styles.bar}>
+      <View
+        style={[
+          styles.inputWrap,
+          SYSTEM_CHROME ? styles.inputWrapSystem : null,
+          SYSTEM_CHROME ? { backgroundColor: t.fill } : null,
+        ]}
+      >
+        <TextInput
+          ref={fieldRef}
+          style={[styles.input, { color: t.textBody, maxHeight: inputMaxHeight }]}
+          // Android reserves extra font padding above and below the line, so
+          // the box measured for one line is taller than the line itself and
+          // the placeholder gets clipped. The prop is native-only and missing
+          // from RN's TS types.
+          {...INPUT_TEXT_METRICS}
+          placeholder={
+            voice.recording
+              ? strings.voice.listening
+              : voice.transcribing
+                ? strings.voice.transcribing
+                : strings.chatHome.inputPlaceholder
+          }
+          placeholderTextColor={t.textPlaceholder}
+          selectionColor={t.accent}
+          value={text}
+          onChangeText={updateText}
+          // Return adds a line, as in Messages; the send button sends.
+          multiline
+          submitBehavior="newline"
+          autoFocus={!!initialText}
+          editable={!voice.busy}
+          testID="composer-input"
+        />
+      </View>
+      <View style={styles.bar} testID="composer-toolbar">
         {onPickImages ? <AttachButton onPick={onPickImages} disabled={voice.busy} /> : null}
-        <View
-          style={[
-            styles.inputWrap,
-            SYSTEM_CHROME ? styles.inputWrapSystem : null,
-            SYSTEM_CHROME ? { backgroundColor: t.fill } : null,
-          ]}
-        >
-          <TextInput
-            ref={fieldRef}
-            style={[styles.input, { color: t.textBody, maxHeight: inputMaxHeight }]}
-            // Android reserves extra font padding above and below the line, so
-            // the box measured for one line is taller than the line itself and
-            // the placeholder gets clipped. The prop is native-only and missing
-            // from RN's TS types.
-            {...INPUT_TEXT_METRICS}
-            placeholder={
-              voice.recording
-                ? strings.voice.listening
-                : voice.transcribing
-                  ? strings.voice.transcribing
-                  : strings.chatHome.inputPlaceholder
-            }
-            placeholderTextColor={t.textPlaceholder}
-            selectionColor={t.accent}
-            value={text}
-            onChangeText={updateText}
-            // Return adds a line, as in Messages; the send button sends.
-            multiline
-            submitBehavior="newline"
-            autoFocus={!!initialText}
-            editable={!voice.busy}
-            testID="composer-input"
-          />
-        </View>
-        {trailing ? <View style={styles.trailingSlot}>{trailing}</View> : null}
+        <View style={styles.optionsSlot}>{options}</View>
+        {trailing}
       </View>
     </View>
   );
@@ -588,55 +583,25 @@ const styles = StyleSheet.create({
   card: {
     borderRadius: radius.input,
     ...continuousCorners,
-    // Design: soft 32-radius ambient shadow.
-    shadowOffset: { width: 0, height: 0 },
-    shadowOpacity: 1,
-    shadowRadius: 32,
-    elevation: 2,
-  },
-  cardSystem: {
-    // No card: the composer is a strip on the system background, and the
-    // field itself carries the fill, the way a native message composer does.
-    shadowOpacity: 0,
-    shadowRadius: 0,
-    elevation: 0,
+    paddingHorizontal: 4,
+    paddingTop: 4,
   },
   inputWrap: {
-    flex: 1,
     justifyContent: 'center',
-    borderRadius: 18,
-    ...continuousCorners,
-    paddingHorizontal: SYSTEM_CHROME ? 12 : 0,
+    paddingHorizontal: 12,
+    minHeight: layout.hitTarget,
   },
   inputWrapSystem: {
-    // The pill keeps its 44pt frame whatever the field's line count; the text
-    // box inside stays exactly as tall as its content and is centred in it.
-    alignSelf: 'stretch',
-    minHeight: 44,
+    borderRadius: radius.input,
+    ...continuousCorners,
   },
   bar: {
     flexDirection: 'row',
-    // Buttons stay on the last line while the field grows upward.
-    alignItems: 'flex-end',
-    gap: 8,
-    minHeight: 48,
-    paddingHorizontal: 10,
-    paddingVertical: 10,
+    alignItems: 'center',
+    minHeight: layout.hitTarget,
   },
-  trailingSlot: {
-    // On the system composer the field is a filled 44pt pill with a 28pt glyph
-    // in front of it; aligned to the row's bottom edge the glyph sits 8pt below
-    // the pill's centre. The inset is half that difference, and it keeps the
-    // glyph on the last line as the field grows.
-    alignSelf: 'stretch',
-    justifyContent: 'flex-end',
-    paddingBottom: SYSTEM_CHROME ? 8 : 0,
-  },
-  trailingPair: {
-    flexDirection: 'row',
-    // Two 28pt glyphs, each padded to 44pt: the gap keeps the targets apart.
-    gap: layout.hitTarget - GLYPH_FRAME,
-  },
+  optionsSlot: { flex: 1, flexDirection: 'row', minWidth: 0, alignSelf: 'stretch' },
+  trailingPair: { flexDirection: 'row', alignItems: 'center' },
   chips: {
     flexGrow: 0,
   },

@@ -1,4 +1,5 @@
 import {
+  editReplacesDraft,
   MAX_DRAFTS,
   MAX_DRAFT_CHARS,
   MAX_PERSISTED_CHARS,
@@ -175,5 +176,20 @@ describe('draft store', () => {
     await store.attach(first.persistence);
     await store.attach(second.persistence);
     expect(store.get('a')).toBe('');
+  });
+});
+
+describe('editReplacesDraft', () => {
+  it('lets an empty or blank composer be filled without asking', () => {
+    expect(editReplacesDraft('', 'hello')).toBe(false);
+    expect(editReplacesDraft('  \n', 'hello')).toBe(false);
+  });
+
+  it('does not ask when the draft already is that message', () => {
+    expect(editReplacesDraft('hello ', 'hello')).toBe(false);
+  });
+
+  it('asks before replacing a different unsent draft', () => {
+    expect(editReplacesDraft('half-written thought', 'hello')).toBe(true);
   });
 });

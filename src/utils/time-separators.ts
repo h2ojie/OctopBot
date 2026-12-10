@@ -49,6 +49,20 @@ export function timeSeparatorLabel(at: number, now: number, copy: TimeLabelCopy)
   return copy.fullDate(date.getFullYear(), month, date.getDate(), time);
 }
 
+/** A compact age for the session picker; older rows keep the local date caption. */
+export function sessionTimeLabel(
+  at: number | null,
+  now: number,
+  copy: TimeLabelCopy,
+): string | null {
+  if (at === null) return null;
+  const minutes = Math.floor((now - at) / 60_000);
+  if (minutes < 1) return copy.justNow;
+  if (minutes < 60) return copy.minutesAgo(minutes);
+  if (minutes < 1440) return copy.hoursAgo(Math.floor(minutes / 60));
+  return timeSeparatorLabel(at, now, copy);
+}
+
 /**
  * The caption above each message, aligned with `times` (null for none).
  * A message without a time gets no caption and does not end a gap: the next

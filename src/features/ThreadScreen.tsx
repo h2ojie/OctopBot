@@ -8,7 +8,6 @@ import {
   useState,
   useSyncExternalStore,
   type ComponentRef,
-  type ReactNode,
 } from 'react';
 import {
   AccessibilityInfo,
@@ -18,7 +17,6 @@ import {
   FlatList,
   NativeScrollEvent,
   NativeSyntheticEvent,
-  Pressable,
   StyleSheet,
   Text,
   TextInput,
@@ -43,9 +41,10 @@ import {
   Square,
   Volume2,
 } from 'lucide-react-native';
-import Markdown, { MarkdownIt } from 'react-native-markdown-display';
+import { ReplyMarkdown } from '@/components/ReplyMarkdown';
 
-import { ScreenHeader, TOP_EDGES } from '@/platform/screen-header';
+import { ChatScreenHeader } from '@/features/ChatScreenHeader';
+import { TOP_EDGES } from '@/platform/screen-header';
 import { useContentBottomInset } from '@/platform/content-inset';
 import { ChatInput, type ChatInputHandle } from '@/components/ChatInput';
 import { AgentRuntimeBanner } from '@/components/AgentRuntimeBanner';
@@ -56,9 +55,6 @@ import {
   SpeakerLabel,
   type BubbleImage,
 } from '@/components/ChatPieces';
-import { SelectTextSheet } from '@/components/SelectTextSheet';
-import { CodeFence, InlineCode } from '@/components/MarkdownCode';
-import { MarkdownTable } from '@/components/MarkdownTable';
 import { IconButton } from '@/components/IconButton';
 import { PlanReadyCard } from '@/components/PlanReadyCard';
 import { PressableScale } from '@/components/PressableScale';
@@ -109,11 +105,10 @@ import {
   type HitlSessionPolicy,
 } from '@/core/chat/hitl-policy';
 import { emptyProcessCounts } from '@/core/chat/process-counts';
-import { markdownPlainText } from '@/core/chat/plain-text';
 import { createReplyHapticTracker, type ReplyHaptic } from '@/core/chat/reply-haptics';
 import { chatTextScale } from '@/core/chat-preferences';
 import { approvalForThread } from '@/core/device-approval-queue';
-import { draftKey } from '@/core/drafts';
+import { draftKey, editReplacesDraft } from '@/core/drafts';
 import {
   HISTORY_PAGE_SIZE,
   joinHistoryRows,
@@ -166,9 +161,8 @@ import { ActionSheet, type ActionSheetItem } from '@/platform/action-sheet';
 import { copyText } from '@/platform/clipboard';
 import { announce } from '@/platform/announce';
 import { haptics } from '@/platform/haptics';
-import { KeyboardInsetView, dismissKeyboard } from '@/platform/keyboard';
+import { KeyboardInsetView, transcriptKeyboardDismissMode } from '@/platform/keyboard';
 import { confirmOpenAppActionUrl, confirmOpenHttpUrl } from '@/platform/linking';
-import { PRESSABLE_PLATFORM_PROPS } from '@/platform/pressable-props';
 import { shareText, shareUrl } from '@/platform/share';
 import {
   EASE_OUT,
@@ -181,38 +175,8 @@ import {
   useReadableGutters,
   useTheme,
 } from '@/theme';
-import { editReplacesDraft, messageActions } from '@/utils/message-actions';
-import { replyPreview } from '@/utils/reply-preview';
 import { conversationShareActions } from '@/utils/share-actions';
-import { balanceStreamingMarkdown } from '@/utils/streaming-markdown';
 import { timeSeparators } from '@/utils/time-separators';
-
-/** Minimal node shape used by custom fence / inline-code rules. */
-interface MdNode {
-  key: string;
-  content?: string;
-  sourceInfo?: string;
-}
-
-type MdRule = (
-  node: MdNode,
-  children: ReactNode[],
-  parent: MdNode[],
-  styles: Record<string, object>,
-  inheritedStyles?: object,
-) => ReactNode;
-
-type MdRules = Record<string, MdRule>;
-
-/** The message a long press opened the menu for. */
-interface MessageMenuTarget {
-  kind: 'user' | 'assistant';
-  text: string;
-  /** The reply's turn id, which a branch is located from. */
-  turnId?: string;
-  /** Present only where the reply row offers Regenerate too. */
-  onRegenerate?: () => void;
-}
 
 /** Stop waits this long for a terminal frame before surfacing an error. */
 const STOP_TIMEOUT_MS = 45_000;
@@ -239,8 +203,6 @@ interface HitlAnswer {
 }
 
 const TOKEN_FLUSH_MS = 120;
-/** Bare URLs in replies must read as links (accent, tappable), not prose. */
-const mdParser = MarkdownIt({ typographer: true, linkify: true });
 
 /** Thrown when a reopened thread's history cannot be shown; the screen offers Retry. */
 class HistoryLoadError extends Error {}
@@ -499,14 +461,11 @@ export function ThreadScreen() {
   const composerInputRef = useRef<ComponentRef<typeof TextInput>>(null);
   const scrollRef = useRef<FlatList<ChatTurn>>(null);
   const composerRef = useRef<ChatInputHandle>(null);
-  const [messageMenu, setMessageMenu] = useState<MessageMenuTarget | null>(null);
-  // A menu choice that needs the menu gone first (focus, another sheet).
-  const afterMessageMenuRef = useRef<(() => void) | null>(null);
-  const [selectSheet, setSelectSheet] = useState({ open: false, text: '' });
   // Cleared for the screen's life once the server answers that it has no
   // fork route (an older release).
   const [forkSupported, setForkSupported] = useState(true);
   const forkingRef = useRef(false);
+  const afterShareMenuRef = useRef<(() => void) | null>(null);
   const [shareMenuOpen, setShareMenuOpen] = useState(false);
   // A short confirmation shown as the header subtitle ("Link copied").
   const [notice, setNotice] = useState<string | null>(null);
@@ -626,41 +585,6 @@ export function ThreadScreen() {
       },
     }),
     [tokens, textScale],
-  );
-
-  const mdRules = useMemo<MdRules>(
-    () => ({
-      fence: (node: MdNode) => {
-        const language =
-          typeof node.sourceInfo === 'string' && node.sourceInfo.length > 0
-            ? node.sourceInfo.trim()
-            : undefined;
-        return <CodeFence key={node.key} code={String(node.content ?? '')} language={language} />;
-      },
-      code_inline: (node, _children, _parent, _styles, inheritedStyles) => (
-        <InlineCode
-          key={node.key}
-          text={String(node.content ?? '')}
-          inheritedStyle={inheritedStyles}
-        />
-      ),
-      code_block: (node: MdNode) => <CodeFence key={node.key} code={String(node.content ?? '')} />,
-      // Prose keeps the library's plain Text: the long press belongs to the
-      // reply's menu, whose Select Text opens the reply in a sheet where any
-      // part can be selected.
-      table: (node, children, _parent, styles) => (
-        <MarkdownTable key={node.key} style={styles._VIEW_SAFE_table}>
-          {children}
-        </MarkdownTable>
-      ),
-      // Remote images contact third-party hosts — refuse by default.
-      image: (node: MdNode) => (
-        <Text key={node.key} style={{ color: tokens.textTertiary, ...typeScale.footnote }}>
-          {strings.chat.imageBlocked}
-        </Text>
-      ),
-    }),
-    [strings.chat.imageBlocked, tokens.textTertiary],
   );
 
   const onMarkdownLink = useCallback(
@@ -1699,16 +1623,10 @@ export function ThreadScreen() {
     haptics.selection();
     void loadOlder();
   };
-  const openMessageMenu = useCallback((target: MessageMenuTarget) => {
-    haptics.impact('medium');
-    setMessageMenu(target);
-  }, []);
-
   // Only the composer is refilled: the server keeps the thread as it is, and
   // the edited text goes out as a new turn. Attachments of the original
   // message are not put back — the text is what gets edited, and files are
-  // added again with "+". Runs once the menu is off screen, so the focus (and
-  // the keyboard) land on the composer rather than on the closing sheet.
+  // added again with "+".
   const editInComposer = useCallback(
     (text: string) => {
       const composer = composerRef.current;
@@ -1843,14 +1761,13 @@ export function ThreadScreen() {
   }, [flashNotice, revokeShare, strings]);
 
   // Holds a choice until the menu has left the screen; see `onDismissed`.
-  // The message menu and the More menu share it: one sheet is up at a time.
-  const afterMessageMenu = useCallback((run: () => void) => {
-    afterMessageMenuRef.current = run;
+  const afterShareMenu = useCallback((run: () => void) => {
+    afterShareMenuRef.current = run;
   }, []);
 
-  const onMessageMenuDismissed = useCallback(() => {
-    const next = afterMessageMenuRef.current;
-    afterMessageMenuRef.current = null;
+  const onShareMenuDismissed = useCallback(() => {
+    const next = afterShareMenuRef.current;
+    afterShareMenuRef.current = null;
     next?.();
   }, []);
 
@@ -1867,73 +1784,13 @@ export function ThreadScreen() {
     [forkFrom],
   );
 
-  const messageMenuItems = (target: MessageMenuTarget): ActionSheetItem[] => {
-    // A paused approval keeps the turn open on the server, so no branch then.
-    const fork =
-      forkSupported && target.turnId !== undefined && chat.threadId !== null && !chat.busy
-        ? forkRequest(chat.turns, target.turnId)
-        : null;
-    return messageActions(target.kind, target.text, {
-      busy: chat.streaming || chat.stopRequested,
-      canRegenerate: target.onRegenerate !== undefined,
-      canFork: fork !== null,
-    }).map(action => {
-      switch (action) {
-        case 'copy':
-          return {
-            label: strings.chat.copyMessage,
-            onPress: () => {
-              void copyText(target.text);
-            },
-          };
-        case 'select':
-          return {
-            label: strings.chat.selectText,
-            onPress: () => {
-              const text =
-                target.kind === 'assistant' ? markdownPlainText(target.text) : target.text;
-              afterMessageMenu(() => setSelectSheet({ open: true, text }));
-            },
-          };
-        case 'edit':
-          return {
-            label: strings.chat.editMessage,
-            onPress: () => {
-              afterMessageMenu(() => editInComposer(target.text));
-            },
-          };
-        case 'share':
-          return {
-            label: strings.chat.shareReply,
-            onPress: () => {
-              void shareText(target.text);
-            },
-          };
-        case 'regenerate':
-          return {
-            label: strings.chat.regenerate,
-            onPress: () => target.onRegenerate?.(),
-          };
-        case 'fork':
-          return {
-            label: strings.chat.forkReply,
-            onPress: () => {
-              if (fork) {
-                void forkFrom(fork);
-              }
-            },
-          };
-      }
-    });
-  };
-
   const shareMenuItems: ActionSheetItem[] = conversationShareActions(shareActive).map(action => {
     switch (action) {
       case 'share':
         return {
           label: strings.chat.shareLink,
           // The system share sheet needs the action sheet gone first.
-          onPress: () => afterMessageMenu(() => void shareConversation()),
+          onPress: () => afterShareMenu(() => void shareConversation()),
         };
       case 'copy':
         return {
@@ -1946,7 +1803,7 @@ export function ThreadScreen() {
         return {
           label: strings.chat.stopSharing,
           destructive: true,
-          onPress: () => afterMessageMenu(confirmStopSharing),
+          onPress: () => afterShareMenu(confirmStopSharing),
         };
     }
   });
@@ -2059,7 +1916,12 @@ export function ThreadScreen() {
       case 'user': {
         const pendingId = item.steerPending ? item.id.slice('steer:'.length) : null;
         return (
-          <View style={{ backgroundColor: tokens.bg }}>
+          <View
+            style={[
+              styles.stickyPrompt,
+              { backgroundColor: tokens.bg, borderBottomColor: tokens.borderSubtle },
+            ]}
+          >
             <UserTurnItem
               id={item.id}
               text={item.text}
@@ -2071,7 +1933,7 @@ export function ThreadScreen() {
               expanded={chat.expandedPrompt === item.id}
               toggle={togglePrompt}
               onImage={setViewerImage}
-              onMenu={openMessageMenu}
+              onEdit={editInComposer}
             />
             {pendingId ? (
               <PressableScale
@@ -2154,14 +2016,12 @@ export function ThreadScreen() {
               text={item.text}
               streaming={chat.streaming && isLast}
               mdStyles={mdStyles}
-              mdRules={mdRules}
               onLinkPress={onMarkdownLink}
               process={item.process}
               citations={item.citations}
               onOpenCitation={openCitation}
               labelTool={toolLabel}
               onRegenerate={prompt ? () => retrySend(prompt.text, prompt.attachments) : undefined}
-              onMenu={openMessageMenu}
               onFork={
                 forkSupported && chat.threadId && !chat.busy && !item.intermediate
                   ? forkReply
@@ -2270,7 +2130,16 @@ export function ThreadScreen() {
       <SafeAreaView edges={TOP_EDGES} style={styles.safe}>
         {/* The composer rests above the gesture inset and rides the keyboard. */}
         <KeyboardInsetView restingInset={bottomInset} gap={layout.keyboardGap} style={styles.fill}>
-          <ScreenHeader
+          <ChatScreenHeader
+            agentId={agentId}
+            threadId={presentedThreadId}
+            status={
+              notice
+                ? undefined
+                : connection === 'unauthorized' || connection === 'open' || connectionIssue
+                  ? connection
+                  : 'connecting'
+            }
             title={headerTitle}
             titleIcon={avatar}
             subtitle={notice ?? headerSubtitle}
@@ -2342,7 +2211,7 @@ export function ThreadScreen() {
               style={styles.scroll}
               contentContainerStyle={[styles.content, gutters]}
               // Drag the transcript to put the keyboard away, as in Messages.
-              keyboardDismissMode="interactive"
+              keyboardDismissMode={transcriptKeyboardDismissMode}
               keyboardShouldPersistTaps="handled"
               showsVerticalScrollIndicator={false}
               showsHorizontalScrollIndicator={false}
@@ -2492,16 +2361,6 @@ export function ThreadScreen() {
         </KeyboardInsetView>
       </SafeAreaView>
       <ActionSheet
-        visible={messageMenu !== null}
-        title={messageMenu ? replyPreview(messageMenu.text, 80) : ''}
-        items={messageMenu ? messageMenuItems(messageMenu) : []}
-        cancelLabel={strings.common.cancel}
-        dismissLabel={strings.a11y.closeSheet}
-        onClose={() => setMessageMenu(null)}
-        onDismissed={onMessageMenuDismissed}
-        testID="message-actions"
-      />
-      <ActionSheet
         visible={shareMenuOpen}
         title={strings.chat.shareConversation}
         message={shareActive ? strings.chat.shareHintActive : strings.chat.shareHintNew}
@@ -2509,18 +2368,12 @@ export function ThreadScreen() {
         cancelLabel={strings.common.cancel}
         dismissLabel={strings.a11y.closeSheet}
         onClose={() => setShareMenuOpen(false)}
-        onDismissed={onMessageMenuDismissed}
+        onDismissed={onShareMenuDismissed}
         testID="share-actions"
       />
       {viewerImage ? (
         <ImageViewer image={viewerImage} onClose={() => setViewerImage(null)} />
       ) : null}
-      <SelectTextSheet
-        visible={selectSheet.open}
-        text={selectSheet.text}
-        onClose={() => setSelectSheet(sheet => ({ ...sheet, open: false }))}
-        onDismissed={() => setSelectSheet({ open: false, text: '' })}
-      />
     </View>
   );
 }
@@ -2602,7 +2455,7 @@ const UserTurnItem = memo(function UserTurnItem({
   expanded,
   toggle,
   onImage,
-  onMenu,
+  onEdit,
 }: {
   text: string;
   attachments?: TurnAttachment[];
@@ -2614,7 +2467,7 @@ const UserTurnItem = memo(function UserTurnItem({
   id: string;
   toggle: (id: string) => void;
   onImage: (image: BubbleImage) => void;
-  onMenu: (target: MessageMenuTarget) => void;
+  onEdit: (text: string) => void;
 }) {
   const images: BubbleImage[] = [];
   const names: string[] = [];
@@ -2652,7 +2505,7 @@ const UserTurnItem = memo(function UserTurnItem({
       expanded={expanded}
       onToggle={() => toggle(id)}
       onImage={onImage}
-      onMenu={text.trim() ? () => onMenu({ kind: 'user', text }) : undefined}
+      onEdit={onEdit}
     />
   );
 });
@@ -2662,7 +2515,6 @@ const AssistantTurnItem = memo(function AssistantTurnItem({
   text,
   streaming,
   mdStyles,
-  mdRules,
   onLinkPress,
   process,
   citations,
@@ -2671,7 +2523,6 @@ const AssistantTurnItem = memo(function AssistantTurnItem({
   onRegenerate,
   onFork,
   speaker,
-  onMenu,
   readAloud,
   readAloudPhase,
 }: {
@@ -2679,7 +2530,6 @@ const AssistantTurnItem = memo(function AssistantTurnItem({
   text: string;
   streaming: boolean;
   mdStyles: Record<string, object>;
-  mdRules: MdRules;
   onLinkPress: (url: string) => boolean;
   /** How this answer was produced — shown above it, not after it. */
   process?: { tools: number; thinking: number; steps: ProcessStep[] };
@@ -2691,8 +2541,6 @@ const AssistantTurnItem = memo(function AssistantTurnItem({
   onRegenerate?: () => void;
   onFork?: (id: string) => void;
   speaker: string;
-  /** Long press on a finished reply: Copy, Share and, where allowed, Regenerate and Branch. */
-  onMenu: (target: MessageMenuTarget) => void;
   /** Starts or stops reading a reply aloud; absent when the server has no TTS. */
   readAloud?: (id: string, markdown: string) => void;
   /** This reply's read-aloud state; null when it is not the one being read. */
@@ -2747,27 +2595,12 @@ const AssistantTurnItem = memo(function AssistantTurnItem({
       {/* Not an accessibility element itself: links inside stay reachable, and
           the row below carries the same actions for screen readers. */}
       {text || streaming ? (
-        <Pressable
-          {...PRESSABLE_PLATFORM_PROPS}
-          accessible={false}
-          disabled={!showActions}
-          // A tap still puts the keyboard away, as on the rest of the transcript.
-          onPress={dismissKeyboard}
-          onLongPress={() =>
-            onMenu({ kind: 'assistant', text: visibleText, turnId: id, onRegenerate })
-          }
-          delayLongPress={350}
-          testID="chat-reply-body"
-        >
-          <Markdown
-            style={mdStyles}
-            rules={mdRules}
-            onLinkPress={onLinkPress}
-            markdownit={mdParser}
-          >
-            {streaming ? `${balanceStreamingMarkdown(visibleText)} ▍` : visibleText}
-          </Markdown>
-        </Pressable>
+        <ReplyMarkdown
+          streaming={streaming}
+          text={visibleText}
+          mdStyles={mdStyles}
+          onLinkPress={onLinkPress}
+        />
       ) : null}
       {citations && citations.length > 0 ? (
         <CitationChips citations={citations} onOpen={onOpenCitation} />
@@ -3309,6 +3142,7 @@ const styles = StyleSheet.create({
   olderLabel: { ...typeScale.footnote, fontWeight: '600' },
   footer: { gap: 20, marginTop: 20 },
   aiCaption: { ...typeScale.caption1, textAlign: 'center', paddingTop: 4 },
+  stickyPrompt: { paddingTop: 4, paddingBottom: 8, borderBottomWidth: StyleSheet.hairlineWidth },
   assistantBlock: {
     alignSelf: 'stretch',
   },

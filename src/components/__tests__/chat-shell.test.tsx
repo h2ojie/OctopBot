@@ -1,6 +1,10 @@
 import { act, useState, type ReactElement } from 'react';
 import { createRoot, type TestInstance } from 'test-renderer';
 
+import { ComposerOptionChip, ComposerOptionsRow } from '@/components/ComposerOptions';
+import { ReplyMarkdown } from '@/components/ReplyMarkdown';
+import { ChatScreenHeader } from '@/features/ChatScreenHeader';
+import type { SessionGroup } from '@/core/chat/recent-sessions';
 import { AppDrawer } from '@/components/AppDrawer';
 import { copyText } from '@/platform/clipboard';
 import { haptics } from '@/platform/haptics';
@@ -44,20 +48,36 @@ jest.mock('@/components/BottomSheet', () => ({ BottomSheet: 'Sheet' }));
 jest.mock('@/components/List', () => ({ ListRow: 'Row', ListGroup: 'Group' }));
 jest.mock('@/components/SearchField', () => ({ SearchField: 'Search' }));
 jest.mock('@/components/SegmentedControl', () => ({ SegmentedControl: 'Segments' }));
-jest.mock('@/platform/attach-button', () => ({ AttachButton: 'Button' }));
+jest.mock('@/platform/attach-button', () => ({ AttachButton: 'AttachButton' }));
+jest.mock('@/platform/selectable-text', () => jest.requireActual('@/platform/selectable-text.tsx'));
+jest.mock('@/platform/screen-header', () => jest.requireActual('@/platform/screen-header.tsx'));
+jest.mock('@/platform/keyboard', () => ({ dismissKeyboard: jest.fn() }));
+jest.mock('@/components/OverflowMenu', () => ({ OverflowMenu: 'Menu' }));
+const mockReload = jest.fn();
+const mockOpenConversation = jest.fn();
+let mockGroups: SessionGroup[] = [];
+jest.mock('@/features/app-shell', () => ({
+  useAppShell: () => ({
+    reload: mockReload,
+    openConversation: mockOpenConversation,
+    drawerGroups: mockGroups,
+  }),
+}));
 jest.mock('@/components/icons', () => ({
+  IconHamburger: 'Icon',
   IconMic: 'Icon',
   LogoHeader: 'Logo',
   MenuTokens: 'Icon',
 }));
 jest.mock('expo-router', () => ({ usePathname: () => '/' }));
-jest.mock('react-native-worklets', () => ({ scheduleOnRN: jest.fn() }));
+jest.mock('react-native-worklets', () => ({ scheduleOnRN: (fn: () => void) => fn() }));
 jest.mock('react-native-safe-area-context', () => ({
   useSafeAreaInsets: () => ({ top: 0, bottom: 0, left: 0, right: 0 }),
 }));
 jest.mock('react-native-gesture-handler', () => ({
   GestureDetector: 'GestureDetector',
-  usePanGesture: jest.fn(),
+  usePanGesture: (config: object) => config,
+  GestureHandlerRootView: 'GestureRoot',
 }));
 jest.mock('@/features/notifications-context', () => ({
   useNotifications: () => ({ liveUnread: false }),
@@ -71,6 +91,7 @@ jest.mock('@/components/PressableHighlight', () => ({ PressableHighlight: 'Press
 jest.mock('@/platform/text-prompt', () => ({ TextPrompt: 'Prompt' }));
 jest.mock('@/platform/clipboard', () => ({ copyText: jest.fn() }));
 jest.mock('@/components/IconButton', () => ({ IconButton: 'Button' }));
+jest.mock('react-native-fit-image', () => 'Image');
 jest.mock('react-native-svg', () => ({ Svg: 'Svg', Path: 'Path', Rect: 'Rect' }));
 jest.mock('react-native-reanimated', () => ({
   __esModule: true,
@@ -85,16 +106,26 @@ jest.mock('@/platform/remote-image', () => ({ RemoteImage: 'Image' }));
 jest.mock('@/components/PressableScale', () => ({ PressableScale: 'Pressable' }));
 jest.mock('react-native', () => ({
   BackHandler: { addEventListener: () => ({ remove: jest.fn() }) },
+  Platform: { select: (values: { android?: object }) => values.android },
+  Modal: 'Modal',
   TextInput: 'TextInput',
   ActivityIndicator: 'ActivityIndicator',
   View: 'View',
   Text: 'Text',
   ScrollView: 'ScrollView',
   Pressable: 'Pressable',
-  StyleSheet: { create: (styles: object) => styles, hairlineWidth: 1 },
+  StyleSheet: {
+    create: (styles: object) => styles,
+    flatten: (styles: object) =>
+      Array.isArray(styles) ? (Object.assign({}, ...styles) as object) : styles,
+    hairlineWidth: 1,
+  },
   useWindowDimensions: () => ({ height: 700, width: 360, fontScale: 1 }),
 }));
 jest.mock('lucide-react-native', () => ({
+  ListPlus: 'Icon',
+  Pin: 'Icon',
+  MessageSquarePlus: 'Icon',
   Paperclip: 'Icon',
   Check: 'Icon',
   Copy: 'Icon',
@@ -116,6 +147,7 @@ async function render(element: ReactElement) {
   const root = createRoot();
   await act(() => root.render(element));
   return {
+    container: root.container,
     nodes: (id: string) => root.container.queryAll(node => node.props.testID === id),
     update: (next: ReactElement) => act(() => root.render(next)),
     close: () => act(() => root.unmount()),
@@ -156,6 +188,7 @@ it('expands the prompt to reveal a tappable thumbnail, then folds again', async 
         textScale={1}
         expanded={expanded}
         onToggle={() => setExpanded(!expanded)}
+        onEdit={jest.fn()}
         onImage={open}
       />
     );
@@ -217,7 +250,7 @@ it('highlights chat at the root and rejects drawer swipes while keeping taps and
 
 it('keeps the attachment count beside the folded text and copies only the expanded prompt body', async () => {
   const text = 'A long prompt with enough words to truncate. '.repeat(16) + '\nFinal paragraph.';
-  const menu = jest.fn();
+  const edit = jest.fn();
   const toggle = jest.fn();
   const prompt = (expanded: boolean, body = text) => (
     <UserPromptCard
@@ -227,7 +260,7 @@ it('keeps the attachment count beside the folded text and copies only the expand
       attachmentNames={['notes.pdf']}
       expanded={expanded}
       onToggle={toggle}
-      onMenu={menu}
+      onEdit={edit}
       onImage={jest.fn()}
     />
   );
@@ -251,8 +284,13 @@ it('keeps the attachment count beside the folded text and copies only the expand
   expect(feedback).toHaveBeenCalledTimes(1);
   expect(ui.nodes('chat-prompt-copy')[0].props.label).toBe('Copied');
   expect(toggle).not.toHaveBeenCalled();
-  expect(menu).not.toHaveBeenCalled();
-  expect(ui.nodes('chat-user-bubble')[0].props.onLongPress).toBe(menu);
+  expect(ui.nodes('chat-user-bubble')[0].props.onLongPress).toBeUndefined();
+  expect(
+    ui.nodes('chat-prompt-expanded')[0].queryAll(node => node.props.selectable === true),
+  ).toHaveLength(1);
+  await press(ui.nodes('chat-prompt-edit')[0]);
+  expect(edit).toHaveBeenCalledWith(text);
+  expect(toggle).not.toHaveBeenCalled();
   await ui.update(prompt(true, '   '));
   expect(ui.nodes('chat-prompt-copy')).toHaveLength(0);
   await ui.close();
@@ -401,5 +439,176 @@ it('highlights the selected model and effort and searches across provider groups
   await press(ui.nodes('model-option-Second/b')[0]);
   expect(state.selectModel).toHaveBeenCalledWith('Second/b');
   expect(close).toHaveBeenCalledTimes(1);
+  await ui.close();
+});
+
+it('keeps fixed actions outside the horizontal chip strip and the field above them', async () => {
+  const name = 'Long model name '.repeat(12) + '· high';
+  const ui = await render(
+    <ChatInput
+      initialText="next"
+      streaming
+      onPickImages={jest.fn()}
+      options={
+        <ComposerOptionsRow>
+          {[name, 'Plan', 'Knowledge'].map(label => (
+            <ComposerOptionChip
+              key={label}
+              icon={null}
+              label={label}
+              accessibilityLabel={label}
+              onPress={jest.fn()}
+            />
+          ))}
+        </ComposerOptionsRow>
+      }
+    />,
+  );
+  const bar = ui.nodes('composer-toolbar')[0];
+  expect(bar.queryAll(node => node.type === 'TextInput')).toHaveLength(0);
+  expect(
+    bar
+      .queryAll(
+        node =>
+          node.type === 'AttachButton' ||
+          ['composer-options', 'composer-stop', 'composer-send'].includes(
+            String(node.props.testID),
+          ),
+      )
+      .map(node => node.props.testID ?? node.type),
+  ).toEqual(['AttachButton', 'composer-options', 'composer-stop', 'composer-send']);
+  const strip = ui.nodes('composer-options')[0];
+  expect(strip.props).toMatchObject({ horizontal: true, keyboardShouldPersistTaps: 'handled' });
+  expect(strip.queryAll(node => node.type === 'Text').map(node => node.children[0])).toEqual([
+    name,
+    'Plan',
+    'Knowledge',
+  ]);
+  expect(ui.nodes('composer-send')[0].props.label).toBe('Add to send queue');
+  await ui.close();
+});
+
+it('enables native selection for finished prose and table cells and keeps inline links actionable', async () => {
+  const link = jest.fn(() => false);
+  const reply = (streaming: boolean) => (
+    <ReplyMarkdown
+      mdStyles={{}}
+      streaming={streaming}
+      text={'A [link](https://example.org).\n\n| Header |\n| --- |\n| Cell |'}
+      onLinkPress={link}
+    />
+  );
+  const ui = await render(reply(true));
+  const body = () => ui.nodes('chat-reply-body')[0];
+  expect(body().props.onLongPress).toBeUndefined();
+  expect(body().queryAll(node => node.props.selectable === false).length).toBeGreaterThanOrEqual(3);
+  await ui.update(reply(false));
+  expect(body().queryAll(node => node.props.selectable === true).length).toBeGreaterThanOrEqual(3);
+  expect(body().queryAll(node => node.props.onLongPress !== undefined)).toHaveLength(0);
+  await press(
+    body().queryAll(node => node.type === 'Text' && typeof node.props.onPress === 'function')[0],
+  );
+  expect(link).toHaveBeenCalledWith('https://example.org');
+  await ui.close();
+});
+
+it('uses a read-only iOS text view for range selection and keeps linked spans tappable', async () => {
+  const { SelectableText: IOSSelectableText } = jest.requireActual<
+    typeof import('@/platform/selectable-text.ios')
+  >('@/platform/selectable-text.ios');
+  const ui = await render(<IOSSelectableText testID="body" text="Prompt" />);
+  expect(ui.nodes('body')[0].props).toMatchObject({
+    editable: false,
+    multiline: true,
+    scrollEnabled: false,
+  });
+  await ui.update(<IOSSelectableText testID="body" containsLink text="Link" />);
+  expect(ui.nodes('body')[0].type).toBe('Text');
+  expect(ui.nodes('body')[0].props.selectable).toBe(true);
+  await ui.update(<IOSSelectableText testID="body" selectable={false} text="Streaming" />);
+  expect(ui.nodes('body')[0].props.selectable).toBe(false);
+  await ui.close();
+});
+
+it('opens cached sessions from the title, stays in the current thread and switches across experts', async () => {
+  mockReload.mockClear();
+  mockOpenConversation.mockClear();
+  const row = {
+    threadId: 'one',
+    title: '',
+    pinned: true,
+    lastActive: null,
+    unreadCount: 2,
+    activity: 'needsAnswer' as const,
+  };
+  mockGroups = [
+    { agentId: 'a', name: 'First', items: [row] },
+    {
+      agentId: 'b',
+      name: 'Second',
+      items: [{ ...row, title: 'Second thread', activity: 'replying' }],
+    },
+  ];
+  const ui = await render(
+    <ChatScreenHeader title="First" subtitle="Online" status="open" agentId="a" threadId="one" />,
+  );
+  const title = () => ui.nodes('header-recent-sessions')[0];
+  await press(title());
+  expect(mockReload).toHaveBeenCalledTimes(1);
+  const current = ui.nodes('recent-session-a-one')[0];
+  expect(current.props.accessibilityState).toEqual({ selected: true });
+  expect(current.props.accessibilityLabel).toMatch(
+    /New chat.*First.*Pinned.*Needs your answer.*2 unread/,
+  );
+  expect(ui.nodes('recent-session-b-one')[0].props.accessibilityState).toEqual({ selected: false });
+  await press(current);
+  expect(ui.nodes('recent-sessions-sheet')).toHaveLength(0);
+  expect(mockOpenConversation).not.toHaveBeenCalled();
+  await press(title());
+  await press(ui.nodes('recent-session-b-one')[0]);
+  expect(mockOpenConversation).toHaveBeenCalledWith('b', 'one', 'Second thread');
+  expect(ui.nodes('recent-sessions-sheet')).toHaveLength(0);
+  await ui.close();
+});
+
+it('recognizes a downward title pull and dismisses an empty panel by scrim, close, upward flick or back', async () => {
+  mockGroups = [];
+  const ui = await render(<ChatScreenHeader title="Expert" />);
+  const gestureNodes = () => ui.container.queryAll(node => node.type === 'GestureDetector');
+  const titleGesture = gestureNodes()[0].props.gesture as {
+    activeOffsetY: number;
+    failOffsetX: [number, number];
+    onActivate: () => void;
+  };
+  expect(titleGesture.activeOffsetY).toBe(24);
+  expect(titleGesture.failOffsetX).toEqual([-20, 20]);
+  expect(ui.nodes('recent-sessions-sheet')).toHaveLength(0);
+  for (const action of ['recent-scrim', 'recent-close', 'swipe', 'back']) {
+    await act(() => titleGesture.onActivate());
+    const panel = ui.nodes('recent-sessions-sheet')[0];
+    expect(
+      panel.queryAll(node =>
+        node.children.includes('Start a conversation and it will appear here.'),
+      ),
+    ).toHaveLength(1);
+    if (action === 'back') {
+      const back: unknown = ui.container.queryAll(node => node.type === 'Modal')[0].props
+        .onRequestClose;
+      if (typeof back !== 'function') throw new Error('Missing back handler');
+      await act(() => {
+        back();
+      });
+    } else if (action === 'swipe') {
+      const drag = gestureNodes()[1].props.gesture as {
+        onDeactivate: (event: {
+          translationY: number;
+          velocityY: number;
+          canceled: boolean;
+        }) => void;
+      };
+      await act(() => drag.onDeactivate({ translationY: -20, velocityY: -800, canceled: false }));
+    } else await press(ui.nodes(action)[0]);
+    expect(ui.nodes('recent-sessions-sheet')).toHaveLength(0);
+  }
   await ui.close();
 });

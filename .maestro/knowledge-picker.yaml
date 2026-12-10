@@ -11,8 +11,18 @@ appId: com.tencent.octopbot
     timeout: 180000
 - extendedWaitUntil:
     visible:
-      id: 'composer-option-knowledge'
+      id: 'composer-options'
     timeout: 30000
+- repeat:
+    times: 16
+    while:
+      notVisible:
+        id: 'composer-option-knowledge'
+    commands:
+      - swipe:
+          from:
+            id: 'composer-options'
+          direction: LEFT
 - tapOn:
     id: 'composer-option-knowledge'
 - extendedWaitUntil:
@@ -38,9 +48,21 @@ appId: com.tencent.octopbot
     id: 'composer-send'
 - extendedWaitUntil:
     visible:
-      id: 'composer-option-knowledge'
+      id: 'composer-options'
     timeout: 60000
 - extendedWaitUntil:
     visible:
       id: 'composer-voice'
     timeout: 120000
+- repeat:
+    times: 16
+    while:
+      notVisible:
+        id: 'composer-option-knowledge'
+    commands:
+      - swipe:
+          from:
+            id: 'composer-options'
+          direction: LEFT
+- assertVisible:
+    id: 'composer-option-knowledge'

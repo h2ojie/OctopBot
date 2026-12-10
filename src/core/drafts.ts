@@ -241,3 +241,13 @@ export function createDraftStore(now: () => number = Date.now): DraftStore {
     flush: write,
   };
 }
+
+/**
+ * Whether putting `incoming` into the composer would throw away an unsent
+ * draft: the field holds text of its own, not just whitespace or the same
+ * message again.
+ */
+export function editReplacesDraft(draft: string, incoming: string): boolean {
+  const current = draft.trim();
+  return current.length > 0 && current !== incoming.trim();
+}

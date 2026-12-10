@@ -10,7 +10,7 @@ const CHIP_HEIGHT = 30;
 const CHIP_SLOP = (layout.hitTarget - CHIP_HEIGHT) / 2;
 
 /**
- * The composer's settings strip: one row of compact chips above the field,
+ * The composer's settings strip: one row of compact chips below the field,
  * each showing its current value and opening a sheet. Scrolls sideways on
  * narrow screens instead of wrapping into a second row.
  */
@@ -82,19 +82,20 @@ export function ComposerOptionChip({
 
 const styles = StyleSheet.create({
   row: {
-    flexGrow: 0,
+    flex: 1,
   },
   rowContent: {
     gap: 8,
-    paddingHorizontal: 10,
-    paddingTop: 10,
+    alignItems: 'center',
+    paddingHorizontal: 2,
+    paddingVertical: CHIP_SLOP,
   },
   chip: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 4,
     minHeight: CHIP_HEIGHT,
-    maxWidth: 220,
+    flexShrink: 0,
     paddingHorizontal: 10,
     borderRadius: CHIP_HEIGHT / 2,
     ...continuousCorners,
@@ -106,6 +107,5 @@ const styles = StyleSheet.create({
   label: {
     ...typeScale.footnote,
     fontWeight: '500',
-    flexShrink: 1,
   },
 });

@@ -1,0 +1,41 @@
+# The header switcher opens without leaving the transcript. Selecting the
+# highlighted session closes it in place; the Android back key also closes it.
+appId: com.tencent.octopbot
+---
+- launchApp
+- extendedWaitUntil:
+    visible:
+      id: 'composer-input'
+    timeout: 180000
+- tapOn:
+    id: 'composer-input'
+- inputText: 'Recent conversations check'
+- tapOn:
+    id: 'composer-send'
+- extendedWaitUntil:
+    visible:
+      id: 'reply-copy'
+    timeout: 120000
+- tapOn:
+    id: 'header-recent-sessions'
+- extendedWaitUntil:
+    visible:
+      id: 'recent-session-.*'
+      selected: true
+    timeout: 30000
+- tapOn:
+    id: 'recent-session-.*'
+    selected: true
+- assertNotVisible:
+    id: 'recent-sessions-sheet'
+- assertVisible:
+    id: 'reply-copy'
+- swipe:
+    from:
+      id: 'header-recent-sessions'
+    direction: DOWN
+- assertVisible:
+    id: 'recent-sessions-sheet'
+- pressKey: back
+- assertNotVisible:
+    id: 'recent-sessions-sheet'

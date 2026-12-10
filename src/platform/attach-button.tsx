@@ -16,9 +16,6 @@ import { useTokens } from '@/theme';
  * control is a system menu instead (see `attach-button.ios.tsx`).
  */
 
-/** Visual frame of the "+" glyph; `hitSlop` makes the target 44pt. */
-const GLYPH_FRAME = 28;
-
 export function AttachButton({ onPick, disabled }: AttachButtonProps) {
   const t = useTokens();
   const { t: strings } = useI18n();
@@ -29,7 +26,6 @@ export function AttachButton({ onPick, disabled }: AttachButtonProps) {
       <IconButton
         label={strings.a11y.attach}
         testID="composer-attach"
-        size={GLYPH_FRAME}
         disabled={disabled}
         onPress={() => {
           haptics.impact('light');

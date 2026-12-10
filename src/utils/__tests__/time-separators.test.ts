@@ -1,6 +1,11 @@
 import { dictFor } from '@/i18n/strings';
 
-import { SEPARATOR_GAP_MS, timeSeparatorLabel, timeSeparators } from '../time-separators';
+import {
+  SEPARATOR_GAP_MS,
+  sessionTimeLabel,
+  timeSeparatorLabel,
+  timeSeparators,
+} from '../time-separators';
 
 const en = dictFor('en').time;
 const zh = dictFor('zh').time;
@@ -97,4 +102,12 @@ describe('timeSeparators', () => {
   it('returns nothing for an empty transcript', () => {
     expect(timeSeparators([], NOW, en)).toEqual([]);
   });
+});
+
+it('formats session ages in the active language and omits an unknown time', () => {
+  expect(sessionTimeLabel(null, NOW, zh)).toBeNull();
+  expect(sessionTimeLabel(NOW + 1000, NOW, zh)).toBe('刚刚');
+  expect(sessionTimeLabel(NOW - 60_000, NOW, zh)).toBe('1 分钟前');
+  expect(sessionTimeLabel(NOW - 3_600_000, NOW, en)).toBe('1 hr ago');
+  expect(sessionTimeLabel(NOW - 86_400_000, NOW, en)).toBe('Yesterday 15:00');
 });

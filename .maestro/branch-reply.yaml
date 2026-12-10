@@ -1,11 +1,4 @@
-# Branch from a reply: long-press the newest answer, choose Branch from Here,
-# and the conversation through that answer opens as a new thread; Back
-# returns to the source thread, which is unchanged.
-# Android baseline (com.tencent.octopbot); the drawn action sheet carries the
-# ids — iOS presents the system sheet. Seed a session first when needed:
-# octopbot://dev-session?url=…&token=…
-# Locale-agnostic: actions are matched by id. On the newest reply the menu
-# reads Copy, Select Text, Share, Regenerate, Branch — Branch is index 4.
+# Branch from the reply toolbar and return to the source thread.
 appId: com.tencent.octopbot
 ---
 - launchApp
@@ -26,16 +19,8 @@ appId: com.tencent.octopbot
     visible:
       id: 'reply-copy'
     timeout: 30000
-- longPressOn:
-    id: 'chat-reply-body'
-- extendedWaitUntil:
-    visible:
-      id: 'message-actions'
-    timeout: 8000
 - tapOn:
-    id: 'message-actions-4'
-- assertNotVisible:
-    id: 'message-actions'
+    id: 'reply-fork'
 # The branch opens with the copied history: the user's message and the reply.
 - extendedWaitUntil:
     visible:

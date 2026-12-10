@@ -1,6 +1,8 @@
-import { ChevronDown, ChevronUp, Paperclip } from 'lucide-react-native';
+import { ChevronDown, ChevronUp, Paperclip, Pencil } from 'lucide-react-native';
 import { Pressable, ScrollView, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
 
+import { IconButton } from '@/components/IconButton';
+import { SelectableText } from '@/platform/selectable-text';
 import { CopyButton } from '@/components/CopyButton';
 import type { BubbleImage } from '@/components/ChatPieces';
 import { useI18n } from '@/i18n/I18nProvider';
@@ -14,7 +16,7 @@ interface PromptProps {
   textScale: number;
   expanded: boolean;
   onToggle: () => void;
-  onMenu?: () => void;
+  onEdit: (text: string) => void;
   onImage: (image: BubbleImage) => void;
 }
 
@@ -25,7 +27,7 @@ export function UserPromptCard({
   textScale,
   expanded,
   onToggle,
-  onMenu,
+  onEdit,
   onImage,
 }: PromptProps) {
   const t = useTokens();
@@ -49,16 +51,8 @@ export function UserPromptCard({
           accessibilityLabel={[strings.chat.speakerYou, preview, countLabel]
             .filter(Boolean)
             .join(', ')}
-          accessibilityHint={strings.a11y.messageActions}
           testID="chat-user-bubble"
           onPress={onToggle}
-          onLongPress={onMenu}
-          accessibilityActions={
-            onMenu ? [{ name: 'longpress', label: strings.a11y.messageMenu }] : undefined
-          }
-          onAccessibilityAction={event => {
-            if (event.nativeEvent.actionName === 'longpress') onMenu?.();
-          }}
           style={styles.summary}
         >
           <Text
@@ -84,13 +78,22 @@ export function UserPromptCard({
           <Chevron size={16} color={t.textSecondary} />
         </Pressable>
         {expanded && text.trim().length > 0 ? (
-          <CopyButton
-            text={text}
-            label={strings.chat.copyMessage}
-            copiedLabel={strings.chat.copied}
-            testID="chat-prompt-copy"
-            size={layout.hitTarget}
-          />
+          <>
+            <IconButton
+              testID="chat-prompt-edit"
+              label={strings.chat.editMessage}
+              onPress={() => onEdit(text)}
+            >
+              <Pencil size={16} color={t.textSecondary} />
+            </IconButton>
+            <CopyButton
+              text={text}
+              label={strings.chat.copyMessage}
+              copiedLabel={strings.chat.copied}
+              testID="chat-prompt-copy"
+              size={layout.hitTarget}
+            />
+          </>
         ) : null}
       </View>
       {expanded ? (
@@ -107,12 +110,10 @@ export function UserPromptCard({
           contentContainerStyle={styles.body}
         >
           {text ? (
-            <Text
-              selectable
+            <SelectableText
+              text={text}
               style={[scaleType(typeScale.reading, textScale), { color: t.textBody }]}
-            >
-              {text}
-            </Text>
+            />
           ) : null}
           {images.length ? (
             <View style={styles.images} testID="chat-bubble-images">

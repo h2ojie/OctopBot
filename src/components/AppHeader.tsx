@@ -4,18 +4,15 @@ import { ChevronLeft, MessageSquarePlus } from 'lucide-react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import type { ReactNode } from 'react';
 
+import { HeaderTitle, type HeaderTitleProps } from '@/components/HeaderTitle';
 import { IconButton } from '@/components/IconButton';
-import { IconHamburger, IconKebab, LogoHeader } from '@/components/icons';
+import { IconHamburger, IconKebab } from '@/components/icons';
 import { OverflowMenu, type OverflowMenuItem } from '@/components/OverflowMenu';
 import { useI18n } from '@/i18n/I18nProvider';
 import { haptics } from '@/platform/haptics';
 import { layout, typeScale, useReadableGutters, useTokens } from '@/theme';
 
-interface AppHeaderProps {
-  /** Center content: app logo (default) or title + optional subtitle. */
-  title?: string;
-  titleIcon?: ReactNode;
-  subtitle?: string;
+interface AppHeaderProps extends HeaderTitleProps {
   onMenu?: () => void;
   /** Pushed screens pass this: a back chevron replaces the menu button. */
   onBack?: () => void;
@@ -46,6 +43,8 @@ export function AppHeader({
   title,
   titleIcon,
   subtitle,
+  statusColor,
+  onTitlePress,
   onMenu,
   onBack,
   onMore,
@@ -95,34 +94,13 @@ export function AppHeader({
         {pairTrailing ? <View style={styles.trailingSpacer} /> : null}
       </View>
 
-      {title ? (
-        <View style={styles.titleRow}>
-          {titleIcon}
-          <View style={styles.titleStack}>
-            <Text
-              accessibilityRole="header"
-              style={[styles.title, { color: t.textPrimary }]}
-              numberOfLines={1}
-              maxFontSizeMultiplier={1.4}
-            >
-              {title}
-            </Text>
-            {subtitle ? (
-              <Text
-                style={[styles.subtitle, { color: t.textTertiary }]}
-                numberOfLines={1}
-                maxFontSizeMultiplier={1.4}
-              >
-                {subtitle}
-              </Text>
-            ) : null}
-          </View>
-        </View>
-      ) : (
-        <View accessible accessibilityRole="header" accessibilityLabel={strings.appName}>
-          <LogoHeader width={60} height={20} color={t.textBody} />
-        </View>
-      )}
+      <HeaderTitle
+        title={title}
+        titleIcon={titleIcon}
+        subtitle={subtitle}
+        statusColor={statusColor}
+        onTitlePress={onTitlePress}
+      />
 
       {onCompose || showMore ? (
         <View style={styles.side}>
@@ -215,17 +193,6 @@ const styles = StyleSheet.create({
     paddingVertical: 4,
     gap: 8,
   },
-  titleRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    flexShrink: 1,
-    gap: 8,
-  },
-  titleStack: {
-    flexShrink: 1,
-    alignItems: 'center',
-  },
   side: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -233,12 +200,6 @@ const styles = StyleSheet.create({
   trailingSpacer: {
     width: layout.hitTarget,
     height: layout.hitTarget,
-  },
-  title: {
-    ...typeScale.headline,
-  },
-  subtitle: {
-    ...typeScale.footnote,
   },
   largeTitleRow: {
     flexDirection: 'row',

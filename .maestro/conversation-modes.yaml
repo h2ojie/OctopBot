@@ -11,8 +11,18 @@ appId: com.tencent.octopbot
     timeout: 180000
 - extendedWaitUntil:
     visible:
-      id: 'composer-option-mode'
+      id: 'composer-options'
     timeout: 30000
+- repeat:
+    times: 16
+    while:
+      notVisible:
+        id: 'composer-option-mode'
+    commands:
+      - swipe:
+          from:
+            id: 'composer-options'
+          direction: LEFT
 - tapOn:
     id: 'composer-option-mode'
 - extendedWaitUntil:
@@ -46,6 +56,16 @@ appId: com.tencent.octopbot
           id: 'plan-execute'
       - tapOn:
           id: 'plan-keep-editing'
+- repeat:
+    times: 16
+    while:
+      notVisible:
+        id: 'composer-option-mode'
+    commands:
+      - swipe:
+          from:
+            id: 'composer-options'
+          direction: LEFT
 - tapOn:
     id: 'composer-option-mode'
 - extendedWaitUntil:

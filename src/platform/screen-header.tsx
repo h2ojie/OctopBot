@@ -2,6 +2,7 @@ import type { ReactNode } from 'react';
 import type { Edge } from 'react-native-safe-area-context';
 import { CalendarPlus, MessageSquarePlus, type LucideIcon } from 'lucide-react-native';
 
+import type { HeaderTitleProps } from '@/components/HeaderTitle';
 import { AppHeader, LargeTitle } from '@/components/AppHeader';
 import { useTokens } from '@/theme';
 
@@ -22,12 +23,7 @@ const COMPOSE_ICONS: Record<ComposeSymbol, LucideIcon> = {
   newRoutine: CalendarPlus,
 };
 
-export interface ScreenHeaderProps {
-  /** Compact title, e.g. a conversation name. */
-  title?: string;
-  titleIcon?: ReactNode;
-  /** Second line under the compact title, e.g. connection state. */
-  subtitle?: string;
+export interface ScreenHeaderProps extends HeaderTitleProps {
   /** Large, left-aligned title for a top-level screen. */
   largeTitle?: string;
   /** Second line under the large title, e.g. a row count. */
@@ -58,6 +54,8 @@ export function ScreenHeader({
   title,
   titleIcon,
   subtitle,
+  onTitlePress,
+  statusColor,
   largeTitle,
   largeSubtitle,
   onMenu,
@@ -79,6 +77,8 @@ export function ScreenHeader({
         title={title}
         titleIcon={titleIcon}
         subtitle={subtitle}
+        onTitlePress={onTitlePress}
+        statusColor={statusColor}
         onMenu={onMenu}
         onBack={onBack}
         onCompose={onCompose}

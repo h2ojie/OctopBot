@@ -36,6 +36,7 @@ import { scheduleOnRN } from 'react-native-worklets';
 import { IconChevronDown, LogoHeader, MenuTokens } from '@/components/icons';
 import { AgentAvatar } from '@/components/AgentAvatar';
 import { Collapsible } from '@/components/Collapsible';
+import type { SessionGroup, SessionThread } from '@/core/chat/recent-sessions';
 import { drawerWidth } from '@/core/adaptive-layout';
 import { DrawerThreadRow } from '@/components/DrawerThreadRow';
 import { EmptyState } from '@/components/ListStates';
@@ -76,33 +77,11 @@ function Chevron({ expanded, color }: { expanded: boolean; color: string }) {
   );
 }
 
-export interface DrawerThread {
-  threadId: string;
-  /** Server title; empty when the conversation has none yet. */
-  title: string;
-  pinned: boolean;
-  /** Server-reported unread messages; 0 = read. */
-  unreadCount: number;
-  /** Epoch ms of the last activity (falls back to creation); null when unknown. */
-  lastActive: number | null;
-  /** Reply in progress / waiting on the person / nothing to show. */
-  activity: ThreadActivity;
-}
+export type DrawerThread = SessionThread;
 
-export interface DrawerTaskGroup {
-  name: string;
-  agentId: string;
-  items: DrawerThread[];
+export interface DrawerTaskGroup extends SessionGroup {
   expanded: boolean;
-  /** True once this group's threads have been fetched. */
   threadsLoaded?: boolean;
-  /** Server-side expert identity (lucide icon name + brand color). */
-  iconName?: string | null;
-  iconUrl?: string | null;
-  color?: string | null;
-  /** Expert on a peer Octop reached through a bridge link. */
-  bridge?: boolean;
-  bridgeConnectionName?: string;
 }
 
 /** The Today surface is removed until the server grows the APIs it needs

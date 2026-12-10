@@ -131,4 +131,7 @@ export function dismissKeyboard(): void {
   void KeyboardController.dismiss();
 }
 
+/** Android's ScrollView only implements drag dismissal for the on-drag mode. */
+export const transcriptKeyboardDismissMode = Platform.OS === 'ios' ? 'interactive' : 'on-drag';
+
 export { KeyboardAwareScrollView, useKeyboardState };

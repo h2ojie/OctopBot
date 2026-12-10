@@ -1,13 +1,13 @@
 import { useEffect, useLayoutEffect, useRef } from 'react';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { Pressable, StyleSheet, View } from 'react-native';
 import type { Edge } from 'react-native-safe-area-context';
 import { useNavigation } from 'expo-router';
 import { SymbolView, type SFSymbol } from 'expo-symbols';
 import { ChevronLeft } from 'lucide-react-native';
 
-import { LogoHeader } from '@/components/icons';
+import { HeaderTitle } from '@/components/HeaderTitle';
 import { useI18n } from '@/i18n/I18nProvider';
-import { typeScale, useTokens } from '@/theme';
+import { useTokens } from '@/theme';
 
 import type { ComposeSymbol, ScreenHeaderProps } from './screen-header';
 
@@ -42,6 +42,8 @@ export function ScreenHeader({
   title,
   titleIcon,
   subtitle,
+  statusColor,
+  onTitlePress,
   largeTitle,
   brand,
   onMenu,
@@ -78,25 +80,16 @@ export function ScreenHeader({
       headerBackButtonDisplayMode: 'minimal',
       headerLargeTitleEnabled: Boolean(largeTitle),
       title: largeTitle ?? title ?? '',
-      headerTitle: brand
-        ? () => (
-            <View accessible accessibilityLabel={strings.appName}>
-              <LogoHeader width={60} height={20} color={t.textBody} />
-            </View>
-          )
-        : subtitle
+      headerTitle:
+        brand || subtitle || onTitlePress
           ? () => (
-              <View style={styles.titleRow}>
-                {titleIcon}
-                <View style={styles.titleStack}>
-                  <Text style={[styles.title, { color: t.textPrimary }]} numberOfLines={1}>
-                    {title}
-                  </Text>
-                  <Text style={[styles.subtitle, { color: t.textSecondary }]} numberOfLines={1}>
-                    {subtitle}
-                  </Text>
-                </View>
-              </View>
+              <HeaderTitle
+                title={brand ? undefined : title}
+                titleIcon={titleIcon}
+                subtitle={subtitle}
+                statusColor={statusColor}
+                onTitlePress={onTitlePress}
+              />
             )
           : undefined,
       headerLeft: hasMenu
@@ -183,6 +176,8 @@ export function ScreenHeader({
     titleIcon,
     title,
     subtitle,
+    statusColor,
+    onTitlePress,
     largeTitle,
     hasMenu,
     hasMore,
@@ -190,14 +185,11 @@ export function ScreenHeader({
     hasCompose,
     composeLabel,
     composeSymbol,
-    strings.appName,
     strings.a11y.compose,
     strings.a11y.back,
     strings.a11y.menu,
     strings.a11y.more,
     t.textBody,
-    t.textPrimary,
-    t.textSecondary,
   ]);
 
   return null;
@@ -213,22 +205,5 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 24,
-  },
-  titleRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    flexShrink: 1,
-    gap: 8,
-  },
-  titleStack: {
-    alignItems: 'center',
-    gap: 1,
-  },
-  title: {
-    ...typeScale.headline,
-  },
-  subtitle: {
-    ...typeScale.caption2,
   },
 });
