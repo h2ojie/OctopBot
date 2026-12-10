@@ -1,10 +1,11 @@
-import { prependHistoryTurns } from './history-paging';
+import { joinHistoryRows, prependHistoryTurns, replayTurnsFromHistory } from './history-paging';
+import { settledHistory, shouldReadSettledHistory } from './settled-history';
 /**
  * Pure chat-turn fold: history, live frames, send/stop/HITL busy state.
  * The screen owns timers, sockets, and HTTP; this module owns transcript truth.
  */
 
-import type { HitlRequest, ServerFrame, TurnAttachment } from '../api/types';
+import type { HistoryMessage, HitlRequest, ServerFrame, TurnAttachment } from '../api/types';
 import { mergeChatFiles, type ChatFile } from './chat-files';
 import { hitlCallViews, isMachineHitlDescription, type HitlCallView } from './hitl-view';
 import {
@@ -65,6 +66,9 @@ export type ChatTurn =
       id: string;
       text: string;
       attachments?: TurnAttachment[];
+      messageId?: string;
+      /** Local display of an approval decision; older histories omit this user row. */
+      decision?: boolean;
       /** Committed into the running turn; withdrawable until the server drains it. */
       steerPending?: boolean;
       /** Unix ms when the turn was recorded (time separators). */
@@ -129,6 +133,8 @@ export interface ChatTurnState {
   expandedPrompt: string | null;
   threadId: string | null;
   turns: ChatTurn[];
+  historyRows: HistoryMessage[];
+  needsSettledHistory: boolean;
   /** True while tokens are flowing or a turn is active. */
   streaming: boolean;
   /** A reply is running, a stop is unconfirmed, or an approval is open. */
@@ -160,8 +166,18 @@ export type ChatTurnAction =
   | { type: 'togglePrompt'; id: string }
   | { type: 'collapsePrompt' }
   | { type: 'threadReady'; threadId: string }
+  | { type: 'reconciledIdle'; agentId: string; threadId: string; messages: HistoryMessage[] }
+  | {
+      type: 'settledHistoryLoaded';
+      threadId: string;
+      previous: ChatTurnState;
+      rows: HistoryMessage[];
+      turns: ChatTurn[];
+      expandedPrompt: string | null;
+    }
   | {
       type: 'historyLoaded';
+      rows?: HistoryMessage[];
       threadId: string;
       turns: ChatTurn[];
       /** The open pause the history reported; its card is appended to the transcript. */
@@ -175,10 +191,10 @@ export type ChatTurnAction =
       reconciled?: boolean;
     }
   | {
-      /** The transcript rebuilt from every history row read, after an older page. */
       type: 'olderHistoryLoaded';
+      agentId: string;
       threadId: string;
-      turns: ChatTurn[];
+      older: HistoryMessage[];
     }
   | {
       type: 'userSend';
@@ -243,6 +259,8 @@ export function initialChatTurnState(): ChatTurnState {
     threadId: null,
     expandedPrompt: null,
     turns: [],
+    historyRows: [],
+    needsSettledHistory: false,
     streaming: false,
     busy: false,
     hitl: null,
@@ -417,6 +435,40 @@ function clearBusy(state: ChatTurnState): ChatTurnState {
     stopRequested: false,
     optimisticUserId: null,
   };
+}
+
+/** A subscribe baseline can discover a running turn after an idle history
+ * read or a reconnect. Keep subsequent deltas off the preceding answer. */
+function joinedReply(state: ChatTurnState): ChatTurnState {
+  const { id, idSeq } = nextId(state, 'a');
+  return {
+    ...state,
+    idSeq,
+    turns: [...state.turns, { kind: 'assistant', id, text: '' }],
+    resumed: { turnId: id, ended: false },
+    process: emptyProcessCounts(),
+    trace: [],
+    citations: [],
+  };
+}
+
+/** A broadcast can beat the subscribe status. Never append new output to a
+ * stored answer just because it happens to be the last row on screen. */
+function ensureLiveReply(state: ChatTurnState): ChatTurnState {
+  const last = state.turns.at(-1);
+  return !last || last.id.startsWith('hist:') ? joinedReply(state) : state;
+}
+
+function subscribeToRunningReply(state: ChatTurnState): ChatTurnState {
+  const last = state.turns.at(-1);
+  // done precedes release. An active baseline in between still describes
+  // the live answer that has just stopped streaming.
+  if (
+    state.busy ||
+    (state.needsSettledHistory && last?.kind === 'assistant' && !last.id.startsWith('hist:'))
+  )
+    return state;
+  return joinedReply(state);
 }
 
 /** The resumed reply finished: its rows are in history now. */
@@ -695,15 +747,52 @@ export function reduceChatTurn(state: ChatTurnState, action: ChatTurnAction): Ch
       }
       return { ...state, threadId: action.threadId };
 
+    case 'reconciledIdle': {
+      // A broken HITL stream may leave the busy latch set. Resolve its status
+      // without first merging a partial answer as an extra history row.
+      if (state.threadId !== action.threadId) return state;
+      const idle = clearBusy({
+        ...endResumed(state),
+        hitl: null,
+        turns: state.turns.filter(t => t.kind !== 'hitl'),
+        needsSettledHistory: true,
+      });
+      const stored = settledHistory(action.agentId, action.messages, idle);
+      return stored
+        ? {
+            ...idle,
+            turns: stored.turns,
+            historyRows: stored.rows,
+            expandedPrompt: stored.expandedPrompt,
+            needsSettledHistory: false,
+            resumed: null,
+          }
+        : idle;
+    }
+    case 'settledHistoryLoaded':
+      if (action.threadId !== state.threadId || state.busy || state !== action.previous)
+        return state;
+      return {
+        ...state,
+        historyRows: action.rows,
+        needsSettledHistory: false,
+        turns: action.turns,
+        expandedPrompt: action.expandedPrompt,
+        resumed: null,
+      };
+
     case 'olderHistoryLoaded': {
       // The screen rebuilds the transcript from every history row read; keep
       // live-only turns that are not already represented in that rebuild.
       if (state.threadId !== action.threadId) {
         return state;
       }
+      if (!action.older.length) return state;
+      const rows = joinHistoryRows(action.older, state.historyRows);
       return {
         ...state,
-        turns: prependHistoryTurns(state.turns, action.turns),
+        turns: prependHistoryTurns(state.turns, replayTurnsFromHistory(action.agentId, rows)),
+        historyRows: rows,
       };
     }
     case 'historyLoaded': {
@@ -756,16 +845,18 @@ export function reduceChatTurn(state: ChatTurnState, action: ChatTurnAction): Ch
       // frame; the subscribe reply (`turn_status`) confirms or clears it.
       const remoteStreaming = action.turnActive === true && hitl === null;
       let resumed = keepResumed ? state.resumed : null;
-      if (remoteStreaming && !liveBusy && !keepResumed) {
+      const liveTail = state.turns.at(-1);
+      const continuingLive =
+        action.reconciled &&
+        remoteStreaming &&
+        state.busy &&
+        (liveTail?.kind === 'user' || liveTail?.kind === 'assistant') &&
+        !liveTail.id.startsWith('hist:');
+      if (remoteStreaming && !liveBusy && !keepResumed && !continuingLive) {
         // History ends at the previous answer; without a boundary the running
         // reply's tokens would be appended to it. Its own trace starts empty.
-        const next = nextId({ idSeq } as ChatTurnState, 'a');
-        idSeq = next.idSeq;
-        turns = [...turns, { kind: 'assistant', id: next.id, text: '' }];
-        resumed = { turnId: next.id, ended: false };
-        process = emptyProcessCounts();
-        trace = [];
-      } else if (keepResumed) {
+        ({ idSeq, turns, resumed, process, trace } = joinedReply({ ...state, idSeq, turns }));
+      } else if (keepResumed || continuingLive) {
         process = state.process;
         trace = state.trace;
       }
@@ -773,6 +864,7 @@ export function reduceChatTurn(state: ChatTurnState, action: ChatTurnAction): Ch
         ...state,
         idSeq,
         threadId: action.threadId,
+        historyRows: action.rows ?? state.historyRows,
         turns,
         hitl,
         process,
@@ -914,6 +1006,7 @@ export function reduceChatTurn(state: ChatTurnState, action: ChatTurnAction): Ch
       const { id, idSeq } = nextId(state, 'e');
       return clearBusy({
         ...state,
+        needsSettledHistory: true,
         idSeq,
         turns: [...state.turns, { kind: 'error', id, text: action.message }],
       });
@@ -923,6 +1016,7 @@ export function reduceChatTurn(state: ChatTurnState, action: ChatTurnAction): Ch
       if (!action.delta) {
         return state;
       }
+      state = ensureLiveReply(state);
       const appended = appendAssistant(
         state.turns,
         state.idSeq,
@@ -944,6 +1038,7 @@ export function reduceChatTurn(state: ChatTurnState, action: ChatTurnAction): Ch
       if (action.threadId && state.threadId && action.threadId !== state.threadId) {
         return state;
       }
+      state = ensureLiveReply(state);
       const last = state.turns[state.turns.length - 1];
       if (last?.kind === 'assistant') {
         const files = mergeChatFiles(last.files ?? [], [action.file]);
@@ -1012,7 +1107,7 @@ export function reduceChatTurn(state: ChatTurnState, action: ChatTurnAction): Ch
         const next = nextId({ idSeq } as ChatTurnState, 'u');
         turns = [
           ...turnsWithoutHitl,
-          { kind: 'user', id: next.id, text: action.userMessage, at: action.at },
+          { kind: 'user', id: next.id, text: action.userMessage, at: action.at, decision: true },
         ];
         idSeq = next.idSeq;
         optimisticUserId = next.id;
@@ -1076,7 +1171,17 @@ export function reduceChatTurn(state: ChatTurnState, action: ChatTurnAction): Ch
         return state;
       }
 
-      let next = state;
+      let next = shouldReadSettledHistory(action.frame)
+        ? { ...state, needsSettledHistory: true }
+        : state;
+      if (
+        action.frame.type === 'token' ||
+        action.frame.type === 'reasoning' ||
+        action.frame.type === 'tool_call_chunk' ||
+        action.frame.type === 'tool_result'
+      ) {
+        next = ensureLiveReply(next);
+      }
       const countable = isCountable(action.frame);
       if (countable) {
         const process = applyProcessFrame(next.process, countable);
@@ -1175,6 +1280,7 @@ export function reduceChatTurn(state: ChatTurnState, action: ChatTurnAction): Ch
           if ((action.frame as { phase?: unknown }).phase === 'hitl_paused') {
             return { ...next, streaming: false, busy: next.hitl !== null, stopRequested: false };
           }
+          next = subscribeToRunningReply(next);
         // falls through
         case 'turn.started':
           return {
@@ -1190,6 +1296,7 @@ export function reduceChatTurn(state: ChatTurnState, action: ChatTurnAction): Ch
         case 'turn_status': {
           const active = action.frame.active;
           if (typeof active !== 'boolean') return next;
+          if (active) next = subscribeToRunningReply(next);
           if (!active) {
             // Finished between the history read and the subscribe.
             next = endResumed(next);
@@ -1295,14 +1402,35 @@ export function reduceChatTurn(state: ChatTurnState, action: ChatTurnAction): Ch
             return next;
           }
           const last = next.turns[next.turns.length - 1];
+          const messageId =
+            typeof action.frame.message_id === 'string' ? action.frame.message_id : undefined;
+          if (
+            last?.kind === 'assistant' &&
+            last.id === next.resumed?.turnId &&
+            !next.resumed.ended
+          ) {
+            const { id, idSeq } = nextId(next, 'u');
+            return {
+              ...next,
+              idSeq,
+              turns: [
+                ...next.turns.slice(0, -1),
+                { kind: 'user', id, text: content, messageId, at: action.at },
+                last,
+              ],
+              resumed: null,
+            };
+          }
           if (last?.kind === 'user' && last.text === content) {
-            return next;
+            return messageId && !last.messageId
+              ? { ...next, turns: [...next.turns.slice(0, -1), { ...last, messageId }] }
+              : next;
           }
           const { id, idSeq } = nextId(next, 'u');
           return {
             ...next,
             idSeq,
-            turns: [...next.turns, { kind: 'user', id, text: content, at: action.at }],
+            turns: [...next.turns, { kind: 'user', id, text: content, at: action.at, messageId }],
           };
         }
         default:

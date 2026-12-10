@@ -506,6 +506,19 @@ function visibleText(node: TestNode): string {
   return typeof node === 'string' ? node : node.children.map(visibleText).join('');
 }
 
+it('renders the first and last paragraphs when history replaces a partial streamed answer', async () => {
+  const renderReply = (text: string, streaming: boolean) => (
+    <ReplyMarkdown mdStyles={{}} streaming={streaming} text={text} onLinkPress={() => false} />
+  );
+  const middle = '正文段落。\n\n**2. 第二节**\n\n下文。';
+  const full = '开头一。\n\n开头二。\n\n**1. 第一节**\n\n' + middle + '\n\n结尾一。\n\n结尾二。';
+  const ui = await render(renderReply(middle, true));
+  await ui.update(renderReply(middle, false));
+  await ui.update(renderReply(full, false));
+  expect(visibleText(ui.nodes('chat-reply-body')[0])).toBe(full.replaceAll('**', ''));
+  await ui.close();
+});
+
 it('keeps headings, formatted paragraphs, mixed nested lists and quotes in one Android text host', async () => {
   const link = jest.fn(() => false);
   const styles = {

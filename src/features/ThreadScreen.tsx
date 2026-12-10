@@ -77,6 +77,7 @@ import {
   type ChatConnectionStatus,
 } from '@/core/chat/chat-socket';
 import { ThreadOutbox } from '@/core/chat/thread-outbox';
+import { readSettledPage, settledHistory } from '@/core/chat/settled-history';
 import { QueuedDrafts } from '@/components/QueuedDrafts';
 import { streamingFetch } from '@/platform/streaming-fetch';
 import { chatFileFromFrame } from '@/core/chat/chat-files';
@@ -390,13 +391,13 @@ export function ThreadScreen() {
   // Older history: the rows read so far (oldest-first) and where the next
   // older page starts (null when there is none). The header shows "Show
   // earlier" or a spinner; scrolling to the top loads the page as well.
-  const historyRowsRef = useRef<HistoryMessage[]>([]);
   const olderOffsetRef = useRef<number | null>(null);
   const loadingOlderRef = useRef(false);
   // A failed page is retried by tapping, never by the empty-list auto-load.
   const olderFailedRef = useRef(false);
   const userDraggedRef = useRef(false);
   const mountedRef = useRef(true);
+  const [historyRetry, retrySettledRead] = useReducer((n: number) => n + 1, 0);
   const [olderState, setOlderState] = useState<'none' | 'more' | 'loading'>('none');
   useEffect(() => {
     mountedRef.current = true;
@@ -470,7 +471,7 @@ export function ThreadScreen() {
   // A short confirmation shown as the header subtitle ("Link copied").
   const [notice, setNotice] = useState<string | null>(null);
   const ensureThreadRef = useRef<(() => Promise<string | null>) | null>(null);
-  const reloadHistoryRef = useRef<((reconcile?: boolean) => Promise<boolean>) | null>(null);
+  const reloadHistoryRef = useRef<(() => Promise<boolean>) | null>(null);
   const nearBottomRef = useRef(true);
   const contentHeightRef = useRef(0);
   const scrollEndTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -694,15 +695,6 @@ export function ThreadScreen() {
     }
   }, [chat.stopRequested]);
 
-  // The reply that was running when the thread opened finished; history now
-  // holds its prompt and answer in place of the streamed placeholder.
-  const resumedEnded = chat.resumed?.ended === true;
-  useEffect(() => {
-    if (resumedEnded) {
-      void reloadHistoryRef.current?.();
-    }
-  }, [resumedEnded]);
-
   // An expired / rejected token ends the session instead of looping.
   useEffect(() => {
     if (connection === 'unauthorized') {
@@ -794,7 +786,7 @@ export function ThreadScreen() {
         !acceptedPause.current
       ) {
         setReconciling(true);
-        void reloadHistoryRef.current?.(true);
+        void reloadHistoryRef.current?.();
       }
       if (frame.type === 'attachment') {
         const file = chatFileFromFrame(frame, agentId);
@@ -915,11 +907,11 @@ export function ThreadScreen() {
       reconciled = false,
     ) => {
       outbox.setPaused(page.hitlPending !== null);
-      historyRowsRef.current = rows;
       const replay = replayTurnsFromHistory(agentId, rows);
       const counts = processCountsFromHistory(page.messages);
       dispatch({
         type: 'historyLoaded',
+        rows,
         threadId,
         turns: replay,
         // A paused turn comes back as an answerable card (same resume path
@@ -935,11 +927,10 @@ export function ThreadScreen() {
       });
     };
 
-    // A reply that was running when the thread opened has finished: its
-    // prompt and stored answer are in history now, so read the newest page.
+    // Recover the server's pause / activity state after a HITL interruption.
     let reloadVersion = 0;
     let reconcileTimer: ReturnType<typeof setTimeout> | undefined;
-    const reloadHistory = async (reconcile = false, attempt = 0): Promise<boolean> => {
+    const reloadHistory = async (attempt = 0): Promise<boolean> => {
       clearTimeout(reconcileTimer);
       const request = ++reloadVersion;
       const lifecycle = lifecycleVersion.current;
@@ -952,26 +943,28 @@ export function ThreadScreen() {
         const raw = await new ThreadsApi(httpClientRef.current).history(agentId, threadId, {
           limit: HISTORY_PAGE_SIZE,
         });
-        const needsReconciliation = accepted !== null || reconcile;
-        const page = needsReconciliation
-          ? reconciledHistoryPage(raw, accepted, outbox.confirmedActivity())
-          : normalizeHistoryPage(raw);
+        const page = reconciledHistoryPage(raw, accepted, outbox.confirmedActivity());
         if (disposed || request !== reloadVersion || accepted !== acceptedPause.current)
           return false;
         const newerFrame = lifecycle !== lifecycleVersion.current;
-        if (needsReconciliation && (page.loading || newerFrame)) {
+        if (page.loading || newerFrame) {
           const delay = historyRetryDelay({ ...page, loading: true }, attempt);
           if (delay !== null)
             reconcileTimer = setTimeout(() => {
-              void reloadHistory(reconcile, attempt + 1);
+              void reloadHistory(attempt + 1);
             }, delay);
-        } else if (!newerFrame && !page.loading) {
-          applyHistory(
-            threadId,
-            page,
-            joinHistoryRows(historyRowsRef.current, page.messages),
-            needsReconciliation,
-          );
+        } else {
+          if (!page.turnActive && !page.hitlPending) {
+            outbox.setPaused(false);
+            dispatch({ type: 'reconciledIdle', agentId, threadId, messages: page.messages });
+          } else {
+            applyHistory(
+              threadId,
+              page,
+              joinHistoryRows(chatRef.current.historyRows, page.messages),
+              true,
+            );
+          }
           if (accepted) {
             acceptedPause.current = null;
             // An explicit status in an authoritative snapshot can also
@@ -1194,6 +1187,53 @@ export function ThreadScreen() {
     setActiveChat,
   ]);
 
+  // Re-read after terminal frames and inactive subscription baselines. The
+  // effect cancels an obsolete read when the next turn or an older page lands.
+  useEffect(() => {
+    const threadId = chat.threadId;
+    if (!threadId || chat.busy || reconciling || !chat.needsSettledHistory) return;
+    const controller = new AbortController();
+    const api = new ThreadsApi(httpClientRef.current);
+    let timer: ReturnType<typeof setTimeout>;
+    const read = async (attempt: number) => {
+      let page = normalizeHistoryPage({});
+      try {
+        const raw = await readSettledPage(
+          offset =>
+            api.history(agentId, threadId, {
+              offset,
+              limit: HISTORY_PAGE_SIZE,
+              signal: controller.signal,
+            }),
+          chat.historyRows,
+          controller.signal,
+        );
+        if (!raw || controller.signal.aborted) return;
+        page = normalizeHistoryPage(raw);
+        if (!page.loading && !page.turnActive && !page.hitlPending) {
+          const stored = settledHistory(agentId, page.messages, chat);
+          if (stored) {
+            setHistoryStatus('idle');
+            dispatch({ type: 'settledHistoryLoaded', threadId, previous: chat, ...stored });
+            return;
+          }
+        }
+      } catch {
+        // The stream stays visible while HTTP or the projection catches up.
+      }
+      const delay = historyRetryDelay({ ...page, loading: true }, attempt);
+      if (controller.signal.aborted) return;
+      if (delay === null) setHistoryStatus('failed');
+      else timer = setTimeout(() => void read(attempt + 1), delay);
+    };
+    // Coalesce done, turn.ended and the confirming idle frame.
+    timer = setTimeout(() => void read(0), TOKEN_FLUSH_MS);
+    return () => {
+      controller.abort();
+      clearTimeout(timer);
+    };
+  }, [agentId, chat, reconciling, historyRetry]);
+
   // The read-ack for a thread that is on screen: consume the live signal,
   // clear the local drawer badge, tell the server. Shared by the focus
   // effect and app-resume — focus alone misses pushes that arrived while
@@ -1241,7 +1281,9 @@ export function ThreadScreen() {
       if (state !== 'active') {
         return;
       }
-      socketRef.current?.resume();
+      const socket = socketRef.current;
+      socket?.resume();
+      if (socket?.status === 'open' && threadRef.current) socket.subscribe(threadRef.current);
       setNow(Date.now());
       if (navigation.isFocused()) {
         ackThreadRead();
@@ -1551,9 +1593,13 @@ export function ThreadScreen() {
   };
 
   const retryHistory = () => {
-    haptics.selection();
     setHistoryStatus('loading');
-    reconnect();
+    if (chat.needsSettledHistory && threadRef.current) {
+      haptics.selection();
+      retrySettledRead();
+    } else {
+      reconnect();
+    }
   };
 
   // One older page onto the rows already read; the transcript is rebuilt
@@ -1589,7 +1635,7 @@ export function ThreadScreen() {
         if (page.loading) {
           throw new HistoryLoadError();
         }
-        older = olderHistoryRows(page.messages, historyRowsRef.current);
+        older = olderHistoryRows(page.messages, chatRef.current.historyRows);
         next = nextHistoryOffset(next, page.limit ?? HISTORY_PAGE_SIZE, page.hasMore);
         if (older.length > 0) {
           break;
@@ -1605,14 +1651,8 @@ export function ThreadScreen() {
       return;
     }
     olderFailedRef.current = false;
-    const rows = older.length > 0 ? [...older, ...historyRowsRef.current] : historyRowsRef.current;
-    historyRowsRef.current = rows;
     olderOffsetRef.current = next;
-    dispatch({
-      type: 'olderHistoryLoaded',
-      threadId,
-      turns: replayTurnsFromHistory(agentId, rows),
-    });
+    dispatch({ type: 'olderHistoryLoaded', agentId, threadId, older });
     loadingOlderRef.current = false;
     setOlderState(next === null ? 'none' : 'more');
   };
@@ -2304,7 +2344,7 @@ export function ThreadScreen() {
                 style={styles.olderButton}
                 onPress={() => {
                   if (reconciling) {
-                    void reloadHistoryRef.current?.(true);
+                    void reloadHistoryRef.current?.();
                     return;
                   }
                   if (queue.held && queue.link === 'open') outbox.retry();

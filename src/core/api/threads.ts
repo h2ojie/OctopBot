@@ -16,6 +16,7 @@ import type {
 export interface HistoryQuery {
   limit?: number;
   offset?: number;
+  signal?: AbortSignal;
 }
 
 export interface ThreadUpdate {
@@ -157,6 +158,7 @@ export class ThreadsApi {
     const qs = params.toString();
     return this.http.get(
       `${agentPath(agentId)}/threads/${encodeURIComponent(threadId)}/history${qs ? `?${qs}` : ''}`,
+      { signal: query.signal },
     );
   }
 

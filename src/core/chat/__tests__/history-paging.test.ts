@@ -253,16 +253,23 @@ describe('olderHistoryLoaded', () => {
     state = reduceChatTurn(state, {
       type: 'historyLoaded',
       threadId: 't',
+      rows: [user('m-3', 'c')],
       turns: replayTurnsFromHistory('main', [user('m-3', 'c')]),
     });
-    const rebuilt = replayTurnsFromHistory('main', [user('m-1', 'a'), user('m-3', 'c')]);
+    const older = [user('m-1', 'a')];
     const other = reduceChatTurn(state, {
       type: 'olderHistoryLoaded',
       threadId: 'x',
-      turns: rebuilt,
+      agentId: 'main',
+      older,
     });
     expect(other).toBe(state);
-    state = reduceChatTurn(state, { type: 'olderHistoryLoaded', threadId: 't', turns: rebuilt });
+    state = reduceChatTurn(state, {
+      type: 'olderHistoryLoaded',
+      threadId: 't',
+      agentId: 'main',
+      older,
+    });
     expect(state.turns.map(t => t.id)).toEqual(['hist:m-1', 'hist:m-3']);
   });
 });
@@ -273,7 +280,8 @@ it('keeps a later live prompt even when the older page contains the same words',
   const updated = reduceChatTurn(state, {
     type: 'olderHistoryLoaded',
     threadId: 't',
-    turns: replayTurnsFromHistory('a', [user('old', 'again')]),
+    agentId: 'a',
+    older: [user('old', 'again')],
   });
   expect(updated.turns.map(row => row.id)).toEqual(['hist:old', 'u-1']);
 });

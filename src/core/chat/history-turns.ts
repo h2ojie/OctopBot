@@ -20,6 +20,10 @@ export function historyTime(row: HistoryMessage): number | undefined {
   return Number.isFinite(value) ? value : undefined;
 }
 
+export function historyTurnId(row: HistoryMessage, fromEnd: number): string {
+  return `hist:${row.id || `@${fromEnd}`}`;
+}
+
 export function turnsFromHistory(agentId: string, messages: HistoryMessage[]): ChatTurn[] {
   const exchangeProcesses = exchangeProcessesFromHistory(messages);
   const exchangeCitations = exchangeCitationsFromHistory(messages);
@@ -29,7 +33,7 @@ export function turnsFromHistory(agentId: string, messages: HistoryMessage[]): C
   let answerIndex = -1;
 
   let deliveryRow = 0;
-  const rowId = (index: number) => `hist:${messages[index].id || `@${messages.length - index}`}`;
+  const rowId = (index: number) => historyTurnId(messages[index], messages.length - index);
   const flush = () => {
     if (pending.length === 0) {
       return;
@@ -79,7 +83,7 @@ export function turnsFromHistory(agentId: string, messages: HistoryMessage[]): C
     if (m.status === 'error') {
       turns.push({ kind: 'error', id, text: text || (attachments?.[0]?.filename ?? '') });
     } else if (m.role === 'user') {
-      turns.push({ kind: 'user', id, at, text, attachments });
+      turns.push({ kind: 'user', id, at, text, attachments, messageId: m.id });
     } else {
       turns.push({
         kind: 'assistant',
