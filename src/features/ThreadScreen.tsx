@@ -779,11 +779,14 @@ export function ThreadScreen() {
         setNotice(message);
         if (focusedRef.current) announce(message);
       }
+      const orphanHitlPause =
+        frame.type === 'turn.resumed' &&
+        (frame as { phase?: unknown }).phase === 'hitl_paused' &&
+        chatRef.current.hitl === null;
       if (
-        frame.type === 'turn_status' &&
-        frame.active === false &&
-        outbox.isPaused() &&
-        !acceptedPause.current
+        !acceptedPause.current &&
+        ((frame.type === 'turn_status' && frame.active === false && outbox.isPaused()) ||
+          orphanHitlPause)
       ) {
         setReconciling(true);
         void reloadHistoryRef.current?.();
@@ -956,6 +959,8 @@ export function ThreadScreen() {
         } else {
           if (!page.turnActive && !page.hitlPending) {
             outbox.setPaused(false);
+            if (typeof raw.turn_active === 'boolean')
+              outbox.frame({ type: 'turn_status', thread_id: threadId, active: raw.turn_active });
             dispatch({ type: 'reconciledIdle', agentId, threadId, messages: page.messages });
           } else {
             applyHistory(
@@ -964,13 +969,11 @@ export function ThreadScreen() {
               joinHistoryRows(chatRef.current.historyRows, page.messages),
               true,
             );
+            if (!page.hitlPending && typeof raw.turn_active === 'boolean')
+              outbox.frame({ type: 'turn_status', thread_id: threadId, active: raw.turn_active });
           }
           if (accepted) {
             acceptedPause.current = null;
-            // An explicit status in an authoritative snapshot can also
-            // release a lost subscription, including when the WS is down.
-            if (typeof raw.turn_active === 'boolean')
-              outbox.frame({ type: 'turn_status', thread_id: threadId, active: raw.turn_active });
           }
           setPolicyState({ threadId, policy: parseHitlSessionPolicy(page.hitl_policy) });
           setReconciling(false);
@@ -1936,6 +1939,16 @@ export function ThreadScreen() {
   // Honest labeling of the answer that is currently the last row — not of
   // an error notice that happens to follow an earlier answer.
   const showAiCaption = lastTurn?.kind === 'assistant' && !chat.streaming;
+  const liveStep = chat.trace.at(-1);
+  const runningTool = [...chat.trace]
+    .reverse()
+    .find(step => step.kind === 'tool' && step.status === 'running');
+  const streamStatus =
+    runningTool?.kind === 'tool'
+      ? strings.chat.streamRunningTool(toolLabel(runningTool.name))
+      : liveStep?.kind === 'thinking'
+        ? strings.chat.streamThinking
+        : undefined;
   const footer =
     processInFooter || chat.streaming || showAiCaption ? (
       <View style={styles.footer}>
@@ -1949,7 +1962,7 @@ export function ThreadScreen() {
           />
         ) : null}
         {showTyping ? <TypingDots label={strings.chat.replying} /> : null}
-        {chat.streaming ? <StreamWait lastActivity={lastActivity} /> : null}
+        {chat.streaming ? <StreamWait lastActivity={lastActivity} status={streamStatus} /> : null}
         {showAiCaption ? (
           <Text style={[styles.aiCaption, { color: tokens.textTertiary }]}>
             {strings.chat.aiGenerated}
@@ -2163,8 +2176,9 @@ export function ThreadScreen() {
     connection === 'reconnecting' ||
     connection === 'idle';
 
+  const settleFailed = historyStatus === 'failed' && chat.needsSettledHistory;
   const historyBanner =
-    historyStatus === 'failed' ? (
+    historyStatus === 'failed' && (!settleFailed || chat.turns.length === 0) ? (
       <EmptyState
         inline
         title={strings.chat.historyFailed}
@@ -2337,7 +2351,7 @@ export function ThreadScreen() {
                 />
               </View>
             ) : null}
-            {reconciling || queue.held || (queue.link === 'closed' && hasQueued) ? (
+            {reconciling || settleFailed || queue.held || (queue.link === 'closed' && hasQueued) ? (
               <PressableScale
                 accessibilityRole="button"
                 testID="chat-reconcile"
@@ -2347,12 +2361,18 @@ export function ThreadScreen() {
                     void reloadHistoryRef.current?.();
                     return;
                   }
+                  if (settleFailed) {
+                    retryHistory();
+                    return;
+                  }
                   if (queue.held && queue.link === 'open') outbox.retry();
                   else reconnect();
                 }}
               >
                 <Text style={{ color: tokens.accent }}>
-                  {reconciling ? strings.chat.hitlInterrupted : strings.chat.retrySend}
+                  {reconciling || settleFailed
+                    ? strings.chat.hitlInterrupted
+                    : strings.chat.retrySend}
                 </Text>
               </PressableScale>
             ) : null}

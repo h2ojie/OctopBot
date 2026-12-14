@@ -155,3 +155,19 @@ it('ignores a terminal frame replayed by SSE and WebSocket after the following t
   box.drain(false, send);
   expect(send).toHaveBeenCalledTimes(2);
 });
+
+it('unlocks a queued draft after an orphan hitl_paused baseline is reconciled idle', () => {
+  const { box, send } = setup();
+  box.frame(idle);
+  box.frame({ type: 'turn.resumed', thread_id: 'a', turn_id: 'one', phase: 'hitl_paused' });
+  box.enqueue('done yet?');
+  box.drain(false, send);
+  expect(send).not.toHaveBeenCalled();
+  expect(box.isPaused()).toBe(true);
+  expect(box.canSteer()).toBe(false);
+  box.setPaused(false);
+  box.frame(idle);
+  box.drain(false, send);
+  expect(send).toHaveBeenCalledTimes(1);
+  expect(send).toHaveBeenLastCalledWith(expect.objectContaining({ text: 'done yet?' }));
+});

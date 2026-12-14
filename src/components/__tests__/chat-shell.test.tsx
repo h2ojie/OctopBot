@@ -381,6 +381,11 @@ it('shows the waiting hint after a quiet interval and clears it on the next toke
       jest.advanceTimersByTime(STREAM_STALL_MS / 3);
     });
     expect(ui.nodes('chat-stream-wait')).toHaveLength(0);
+    await ui.update(<StreamWait lastActivity={lastActivity} status="Running execute…" />);
+    await act(() => {
+      jest.advanceTimersByTime(STREAM_STALL_MS);
+    });
+    expect(ui.nodes('chat-stream-wait')[0].props.children).toBe('Running execute…');
     await ui.close();
   } finally {
     jest.useRealTimers();

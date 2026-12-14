@@ -958,6 +958,31 @@ it('uses the authoritative history after an accepted resume instead of restoring
   expect(updated.busy).toBe(false);
 });
 
+it('marks streaming and busy when tool_call_chunk or tool_result arrives after an idle snapshot', () => {
+  const defaults = { hitlTitle: 'Approval', sendFailed: 'Failed' };
+  const idle = reduceChatTurn(initialChatTurnState(), {
+    type: 'historyLoaded',
+    threadId: 'a',
+    turns: [{ kind: 'user', id: 'hist:1', text: 'run' }],
+    turnActive: false,
+  });
+  expect(idle.streaming).toBe(false);
+  const calling = reduceChatTurn(idle, {
+    type: 'frame',
+    frame: { type: 'tool_call_chunk', name: 'execute', index: 0, args: '{}', thread_id: 'a' },
+    defaults,
+  });
+  expect(calling.streaming).toBe(true);
+  expect(calling.busy).toBe(true);
+  const finishedTool = reduceChatTurn(idle, {
+    type: 'frame',
+    frame: { type: 'tool_result', name: 'execute', id: 'c1', output: 'ok', thread_id: 'a' },
+    defaults,
+  });
+  expect(finishedTool.streaming).toBe(true);
+  expect(finishedTool.busy).toBe(true);
+});
+
 it('keeps previously released user rows when a later steer is settled', () => {
   let state = reduceChatTurn(initialChatTurnState(), {
     type: 'steerInserted',

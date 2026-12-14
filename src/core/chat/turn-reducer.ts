@@ -1235,8 +1235,11 @@ export function reduceChatTurn(state: ChatTurnState, action: ChatTurnAction): Ch
             args: frame.args,
             at: action.receivedAt,
           });
+          const streaming = next.hitl === null;
           if (trace === next.trace) {
-            return next;
+            return next.streaming === streaming && next.busy
+              ? next
+              : { ...next, streaming, busy: true };
           }
           const turns = attachProcessToLastAssistant(
             next.turns,
@@ -1246,6 +1249,8 @@ export function reduceChatTurn(state: ChatTurnState, action: ChatTurnAction): Ch
             ...next,
             trace,
             turns,
+            streaming,
+            busy: true,
           };
         }
         case 'tool_result': {
@@ -1265,13 +1270,18 @@ export function reduceChatTurn(state: ChatTurnState, action: ChatTurnAction): Ch
           }
           const incoming = citationsFromToolResultFrame(action.frame);
           const citations = mergeCitations(next.citations, incoming);
+          const streaming = next.hitl === null;
           if (citations === next.citations) {
-            return next;
+            return next.streaming === streaming && next.busy
+              ? next
+              : { ...next, streaming, busy: true };
           }
           return {
             ...next,
             citations,
             turns: attachCitationsToLastAssistant(next.turns, incoming),
+            streaming,
+            busy: true,
           };
         }
         case 'turn.resumed':

@@ -6,7 +6,13 @@ import { useI18n } from '@/i18n/I18nProvider';
 import { typeScale, useTokens } from '@/theme';
 
 /** Presentation only. Timers stay in this leaf, away from the transcript. */
-export function StreamWait({ lastActivity }: { lastActivity: RefObject<number> }) {
+export function StreamWait({
+  lastActivity,
+  status,
+}: {
+  lastActivity: RefObject<number>;
+  status?: string;
+}) {
   const { t: strings } = useI18n();
   const t = useTokens();
   const [waiting, setWaiting] = useState(false);
@@ -20,7 +26,7 @@ export function StreamWait({ lastActivity }: { lastActivity: RefObject<number> }
   }, [lastActivity]);
   return waiting ? (
     <Text testID="chat-stream-wait" style={[typeScale.footnote, { color: t.textSecondary }]}>
-      {strings.chat.streamWaiting}
+      {status ?? strings.chat.streamWaiting}
     </Text>
   ) : null;
 }
