@@ -9,7 +9,7 @@ import {
   type PendingAttachment,
 } from '@/core/api/attachments';
 import { OctopApiError } from '@/core/api/errors';
-import type { HttpClient } from '@/core/api/http';
+import { scheduleUpload } from '@/core/api/upload-queue';
 import type { TurnAttachment } from '@/core/api/types';
 import { SettingsApi } from '@/core/api/settings';
 import { useAuth } from '@/features/auth';
@@ -17,26 +17,13 @@ import { useI18n } from '@/i18n/I18nProvider';
 import { pickDocuments } from '@/platform/document-picker';
 import { openAppSettings } from '@/platform/linking';
 import { MediaPickerError, pickImages, type PickedImage } from '@/platform/media-picker';
-import { localFilePart } from '@/platform/multipart';
+import { localFilePart, streamFilePart } from '@/platform/multipart';
 
 interface PendingState {
   /** Chips belong to one expert + login generation; a switch hides them. */
   agentId: string;
   generation: number;
   items: PendingAttachment[];
-}
-
-// Per-session cap cache: one fetch per client + login generation.
-const limitCache = new WeakMap<HttpClient, { generation: number; mb: Promise<number> }>();
-
-function maxUploadMb(client: HttpClient, generation: number): Promise<number> {
-  const hit = limitCache.get(client);
-  if (hit && hit.generation === generation) {
-    return hit.mb;
-  }
-  const mb = new SettingsApi(client).getMaxUploadMb();
-  limitCache.set(client, { generation, mb });
-  return mb;
 }
 
 let nextId = 0;
@@ -70,6 +57,15 @@ export function useImageAttachments(agentId: string) {
   const sourcesRef = useRef(
     new Map<string, { file: PickedImage; agentId: string; generation: number }>(),
   );
+
+  const transfers = useRef(new Map<string, AbortController>());
+  useEffect(() => {
+    const active = transfers.current;
+    return () => {
+      active.forEach(controller => controller.abort());
+      active.clear();
+    };
+  }, [agentId, sessionGeneration]);
 
   const patch = useCallback(
     (targetAgent: string, generation: number, id: string, next: Partial<PendingAttachment>) => {
@@ -114,16 +110,21 @@ export function useImageAttachments(agentId: string) {
       const stale = () =>
         scopeRef.current.agentId !== scope.agentId ||
         scopeRef.current.sessionGeneration !== scope.sessionGeneration;
+      if (transfers.current.has(id)) return null;
+      const controller = new AbortController();
+      transfers.current.set(id, controller);
+      const { signal } = controller;
       try {
-        const result = await new AgentsApi(httpClient).upload(
-          scope.agentId,
-          localFilePart({
-            uri: file.uri,
-            name: file.filename,
-            type: file.mimeType,
-          }),
-        );
-        if (!stale()) {
+        const result = await scheduleUpload(file.byteSize, async large => {
+          if (signal.aborted || stale() || !sourcesRef.current.has(id)) return null;
+          const part = { uri: file.uri, name: file.filename, type: file.mimeType };
+          return new AgentsApi(httpClient).upload(
+            scope.agentId,
+            large ? streamFilePart(part) : localFilePart(part),
+            { signal },
+          );
+        });
+        if (result && !signal.aborted && !stale()) {
           patch(scope.agentId, scope.sessionGeneration, id, {
             status: 'ready',
             attachment: toTurnAttachment(result, { localUri: file.uri }),
@@ -132,13 +133,15 @@ export function useImageAttachments(agentId: string) {
         return null;
       } catch (cause) {
         // A chip removed while it uploaded gets no alert.
-        if (stale() || !sourcesRef.current.has(id)) {
+        if (signal.aborted || stale() || !sourcesRef.current.has(id)) {
           return null;
         }
         patch(scope.agentId, scope.sessionGeneration, id, { status: 'failed' });
         return cause instanceof OctopApiError && cause.message
           ? `${file.filename}: ${cause.message}`
           : file.filename;
+      } finally {
+        if (transfers.current.get(id) === controller) transfers.current.delete(id);
       }
     },
     [httpClient, patch],
@@ -166,7 +169,7 @@ export function useImageAttachments(agentId: string) {
         return;
       }
 
-      const limitMb = await maxUploadMb(httpClient, startScope.sessionGeneration);
+      const limitMb = await new SettingsApi(httpClient).getMaxUploadMb();
       if (stale()) {
         return;
       }
@@ -256,11 +259,13 @@ export function useImageAttachments(agentId: string) {
   );
 
   const remove = useCallback((id: string) => {
+    transfers.current.get(id)?.abort();
     sourcesRef.current.delete(id);
     setState(prev => ({ ...prev, items: prev.items.filter(item => item.id !== id) }));
   }, []);
 
   const clear = useCallback(() => {
+    transfers.current.forEach(controller => controller.abort());
     sourcesRef.current.clear();
     setState(prev => ({ ...prev, items: [] }));
   }, []);
@@ -270,6 +275,7 @@ export function useImageAttachments(agentId: string) {
   const seed = useCallback(
     (attachments: TurnAttachment[]) => {
       // Seeded chips replace every chip, and are already uploaded.
+      transfers.current.forEach(controller => controller.abort());
       sourcesRef.current.clear();
       setState({
         agentId,

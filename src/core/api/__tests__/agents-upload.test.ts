@@ -32,7 +32,7 @@ describe('AgentsApi.upload', () => {
     expect(result).toEqual(uploaded);
     expect(postForm).toHaveBeenCalledWith('/api/agents/main/upload', expect.any(FormData), {
       signal: undefined,
-      timeoutMs: 180_000,
+      timeoutMs: 600_000,
     });
     const form = postForm.mock.calls[0][1] as FormData;
     expect(form).toBeInstanceOf(FormData);

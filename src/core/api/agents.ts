@@ -1,5 +1,5 @@
 import type { ExpertCreateBody } from '../expert-create';
-import type { HttpClient } from './http';
+import type { HttpClient, MultipartUpload } from './http';
 import { agentPath } from './paths';
 import type { AgentStatus, AgentSummary, AgentWelcome, UploadResult } from './types';
 
@@ -39,19 +39,24 @@ export class AgentsApi {
 
   /**
    * Uploads a file into the agent workspace `inbound/` (multipart field `file`).
-   * Pass a Blob from `localFilePart` — Expo fetch rejects RN `{ uri, name, type }`.
+   * Pass a native stream or a Blob from `localFilePart` — Expo fetch rejects RN `{ uri, name, type }`.
    */
   upload(
     agentId: string,
-    file: Blob,
+    file: Blob | MultipartUpload,
     options: { signal?: AbortSignal; timeoutMs?: number } = {},
   ): Promise<UploadResult> {
-    const form = new FormData();
-    form.append('file', file);
+    let form: FormData | MultipartUpload;
+    if (typeof file === 'function') {
+      form = file;
+    } else {
+      form = new FormData();
+      form.append('file', file);
+    }
     return this.http.postForm(`${agentPath(agentId)}/upload`, form, {
       signal: options.signal,
-      // Large images on slow uplinks need more than the 60s default.
-      timeoutMs: options.timeoutMs ?? 180_000,
+      // Allow ten minutes for large videos on slow uplinks.
+      timeoutMs: options.timeoutMs ?? 600_000,
     });
   }
 

@@ -8,6 +8,8 @@
  * are constructed for uploads (AGENTS.md wrapper hygiene).
  */
 
+import type { MultipartUpload } from '@/core/api/http';
+
 export interface LocalFilePart {
   uri: string;
   name: string;
@@ -21,12 +23,12 @@ export interface PartBytesSource {
 
 type FileModule = typeof import('expo-file-system');
 
-function loadFileClass(): FileModule['File'] | null {
+function loadFileSystem(): FileModule | null {
   try {
     // Lazy: avoid hard-failing Jest / web when the native module is absent.
     // eslint-disable-next-line @typescript-eslint/no-require-imports
     const mod = require('expo-file-system') as FileModule;
-    return mod.File;
+    return mod;
   } catch {
     return null;
   }
@@ -57,9 +59,28 @@ export function namedFilePart(source: PartBytesSource, part: LocalFilePart): Blo
  * still exercise the upload API without the filesystem module.
  */
 export function localFilePart(part: LocalFilePart): Blob {
-  const FileClass = loadFileClass();
+  const FileClass = loadFileSystem()?.File;
   if (FileClass) {
     return namedFilePart(new FileClass(part.uri), part);
   }
   return new Blob([], { type: part.type });
+}
+
+/** Native upload avoids materializing the entire file in Expo fetch's JS FormData encoder. */
+export function streamFilePart(part: LocalFilePart): MultipartUpload | Blob {
+  const fs = loadFileSystem();
+  if (!fs?.File || typeof fs.File.prototype.upload !== 'function') {
+    return localFilePart(part);
+  }
+  return async (url, headers, signal) => {
+    const result = await new fs.File(part.uri).upload(url, {
+      uploadType: fs.UploadType.MULTIPART,
+      fieldName: 'file',
+      mimeType: part.type,
+      parameters: { filename: part.name },
+      headers,
+      signal,
+    });
+    return new Response(result.body || null, { status: result.status, headers: result.headers });
+  };
 }

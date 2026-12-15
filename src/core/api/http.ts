@@ -27,6 +27,13 @@ export type FetchLike = (
   },
 ) => Promise<Response>;
 
+/** A native multipart request that streams a local file directly from disk. */
+export type MultipartUpload = (
+  url: string,
+  headers: Record<string, string>,
+  signal: AbortSignal,
+) => Promise<Response>;
+
 interface RequestOptions {
   method?: 'GET' | 'POST' | 'PATCH' | 'PUT' | 'DELETE';
   body?: unknown;
@@ -130,7 +137,7 @@ export class HttpClient {
    */
   postForm<T>(
     path: string,
-    body: FormData,
+    body: FormData | MultipartUpload,
     options: { anonymous?: boolean; signal?: AbortSignal; timeoutMs?: number } = {},
   ): Promise<T> {
     return this.requestForm<T>(path, {
@@ -226,7 +233,7 @@ export class HttpClient {
     path: string,
     options: {
       method: 'POST';
-      body: FormData;
+      body: FormData | MultipartUpload;
       anonymous?: boolean;
       signal?: AbortSignal;
       timeoutMs?: number;
@@ -245,7 +252,7 @@ export class HttpClient {
     path: string,
     options: {
       method: string;
-      body?: string | FormData;
+      body?: string | FormData | MultipartUpload;
       contentType?: string;
       anonymous: boolean;
       suppressUnauthorized?: boolean;
@@ -273,16 +280,16 @@ export class HttpClient {
       timeoutMs ?? this.options.timeoutMs,
     );
     const onExternalAbort = () => timeoutController.abort();
+    if (signal?.aborted) timeoutController.abort();
     signal?.addEventListener('abort', onExternalAbort);
 
     let response: Response;
     try {
-      response = await fetch(`${this.options.baseUrl}${path}`, {
-        method,
-        headers,
-        body,
-        signal: timeoutController.signal,
-      });
+      const url = `${this.options.baseUrl}${path}`;
+      response =
+        typeof body === 'function'
+          ? await body(url, headers, timeoutController.signal)
+          : await fetch(url, { method, headers, body, signal: timeoutController.signal });
     } catch (cause) {
       if (signal?.aborted) {
         throw new OctopApiError(0, 'ABORTED', 'request aborted');

@@ -232,3 +232,44 @@ describe('HttpClient', () => {
     await expect(pending).resolves.toEqual({ ok: true });
   });
 });
+
+it('passes credentials and abort signal to native multipart and accepts renewal', async () => {
+  const { client, onTokenRenewed } = makeClient();
+  const upload = jest.fn().mockResolvedValue(
+    jsonResponse(
+      200,
+      { ok: true },
+      {
+        'X-Octop-Access-Token': 'renewed',
+      },
+    ),
+  );
+  await expect(client.postForm('/upload', upload)).resolves.toEqual({ ok: true });
+  expect(upload).toHaveBeenCalledWith(
+    'https://octop.example.com/upload',
+    { Authorization: 'Bearer token-1', Accept: 'application/json' },
+    expect.any(AbortSignal),
+  );
+  expect(globalThis.fetch).not.toHaveBeenCalled();
+  expect(onTokenRenewed).toHaveBeenCalledWith('renewed');
+});
+
+it('cancels native transfers and handles HTTP errors through the same client', async () => {
+  const { client } = makeClient();
+  const controller = new AbortController();
+  const upload = jest.fn().mockResolvedValue(jsonResponse(413, {}));
+  await expect(
+    client.postForm('/upload', upload, { signal: controller.signal }),
+  ).rejects.toMatchObject({ status: 413 });
+  controller.abort();
+  await expect(
+    client.postForm(
+      '/upload',
+      async (_url, _headers, signal) => {
+        expect(signal.aborted).toBe(true);
+        throw new Error('aborted');
+      },
+      { signal: controller.signal },
+    ),
+  ).rejects.toMatchObject({ code: 'ABORTED' });
+});
