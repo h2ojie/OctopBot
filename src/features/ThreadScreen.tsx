@@ -23,6 +23,8 @@ import {
   View,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import { GestureDetector, usePanGesture } from 'react-native-gesture-handler';
+import { scheduleOnRN } from 'react-native-worklets';
 import { useFocusEffect, useLocalSearchParams, useNavigation, useRouter } from 'expo-router';
 import Animated, {
   FadeIn,
@@ -82,6 +84,7 @@ import { QueuedDrafts } from '@/components/QueuedDrafts';
 import { streamingFetch } from '@/platform/streaming-fetch';
 import { chatFileFromFrame } from '@/core/chat/chat-files';
 import { UserPromptCard } from '@/components/UserPromptCard';
+import { ThreadOutlineDrawer } from '@/components/ThreadOutlineDrawer';
 import { ImageViewer } from '@/components/ImageViewer';
 import { AgentAvatar } from '@/components/AgentAvatar';
 import { AssistantFiles } from '@/components/ChatFiles';
@@ -95,6 +98,11 @@ import {
   type HistorySnapshot,
 } from '@/core/chat/history-load';
 import { canExportReply } from '@/core/chat/export-content';
+import {
+  activeOutlineTurnId,
+  buildOutlineEntries,
+  type OutlineEntry,
+} from '@/core/chat/outline-turns';
 import { stripCitationMarkers, type KnowledgeCitation } from '@/core/chat/knowledge-citations';
 import {
   isBypassPolicy,
@@ -163,7 +171,11 @@ import { ActionSheet, type ActionSheetItem } from '@/platform/action-sheet';
 import { copyText } from '@/platform/clipboard';
 import { announce } from '@/platform/announce';
 import { haptics } from '@/platform/haptics';
-import { KeyboardInsetView, transcriptKeyboardDismissMode } from '@/platform/keyboard';
+import {
+  KeyboardInsetView,
+  dismissKeyboard,
+  transcriptKeyboardDismissMode,
+} from '@/platform/keyboard';
 import { confirmOpenAppActionUrl, confirmOpenHttpUrl } from '@/platform/linking';
 import { shareUrl } from '@/platform/share';
 import {
@@ -213,6 +225,7 @@ const JUMP_ENTER = FadeInDown.duration(motion.state).easing(EASE_OUT);
 const JUMP_EXIT = FadeOutDown.duration(motion.press).easing(EASE_OUT);
 const JUMP_ENTER_REDUCED = FadeIn.duration(motion.press).easing(EASE_OUT);
 const JUMP_EXIT_REDUCED = FadeOut.duration(motion.press).easing(EASE_OUT);
+const TRANSCRIPT_VIEWABILITY = { itemVisiblePercentThreshold: 10 } as const;
 
 /**
  * 主聊天 — a real chat turn over the WebSocket contract: create thread,
@@ -231,6 +244,7 @@ export function ThreadScreen() {
     clearActiveChatIf,
     markThreadRead,
     openDrawer,
+    drawerOpen,
     drawerGroups,
     reportThreadActivity,
   } = useAppShell();
@@ -239,6 +253,13 @@ export function ThreadScreen() {
   const readAloud = useReadAloud();
   const [viewerImage, setViewerImage] = useState<BubbleImage | null>(null);
   const [voiceMode, setVoiceMode] = useState(false);
+  const [outlineOpen, setOutlineOpen] = useState(false);
+  const [outlinePresented, setOutlinePresented] = useState(false);
+  // Top visible turn index when the outline opened; null means highlight latest.
+  const [outlineAnchorIndex, setOutlineAnchorIndex] = useState<number | null>(null);
+  const topVisibleIndexRef = useRef<number | null>(null);
+  const pendingJumpRef = useRef<{ index: number; attempts: number } | null>(null);
+  const jumpRetryTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const router = useRouter();
   const { baseUrl, token, httpClient, user, dropSession, sessionGeneration } = useAuth();
   // Route params: `threadId` is a path segment (`new` / `open` / forged deep
@@ -404,6 +425,11 @@ export function ThreadScreen() {
     mountedRef.current = true;
     return () => {
       mountedRef.current = false;
+      pendingJumpRef.current = null;
+      if (jumpRetryTimerRef.current !== null) {
+        clearTimeout(jumpRetryTimerRef.current);
+        jumpRetryTimerRef.current = null;
+      }
     };
   }, []);
   // Drives the jump-to-latest control; `nearBottomRef` carries the same
@@ -1316,6 +1342,11 @@ export function ThreadScreen() {
 
   const scrollToBottom = useCallback(
     (animated = true, knownHeight?: number) => {
+      pendingJumpRef.current = null;
+      if (jumpRetryTimerRef.current !== null) {
+        clearTimeout(jumpRetryTimerRef.current);
+        jumpRetryTimerRef.current = null;
+      }
       nearBottomRef.current = true;
       setAtBottom(true);
       if (scrollEndTimerRef.current !== null) {
@@ -1589,11 +1620,118 @@ export function ThreadScreen() {
     // Reaching the top only pages history once the user scrolls: the list
     // starts at the top for a frame before it lands on the newest message.
     userDraggedRef.current = true;
+    pendingJumpRef.current = null;
+    if (jumpRetryTimerRef.current !== null) {
+      clearTimeout(jumpRetryTimerRef.current);
+      jumpRetryTimerRef.current = null;
+    }
     if (scrollEndTimerRef.current !== null) {
       clearTimeout(scrollEndTimerRef.current);
       scrollEndTimerRef.current = null;
     }
   };
+
+  const onViewableItemsChanged = useCallback(
+    ({ viewableItems }: { viewableItems: { index?: number | null }[] }) => {
+      let minIndex: number | null = null;
+      for (const entry of viewableItems) {
+        if (typeof entry.index === 'number' && (minIndex === null || entry.index < minIndex)) {
+          minIndex = entry.index;
+        }
+      }
+      topVisibleIndexRef.current = minIndex;
+    },
+    [],
+  );
+
+  const onScrollToIndexFailed = useCallback(
+    (info: { index: number; highestMeasuredFrameIndex: number; averageItemLength: number }) => {
+      const pending = pendingJumpRef.current;
+      if (!pending || pending.index !== info.index || pending.attempts >= 6) {
+        pendingJumpRef.current = null;
+        return;
+      }
+      pending.attempts += 1;
+      const estimatedOffset = Math.max(0, info.averageItemLength * info.index);
+      scrollRef.current?.scrollToOffset({ offset: estimatedOffset, animated: false });
+      if (jumpRetryTimerRef.current !== null) {
+        clearTimeout(jumpRetryTimerRef.current);
+      }
+      jumpRetryTimerRef.current = setTimeout(() => {
+        jumpRetryTimerRef.current = null;
+        const current = pendingJumpRef.current;
+        if (!current || current.index !== info.index) {
+          return;
+        }
+        scrollRef.current?.scrollToIndex({
+          index: info.index,
+          animated: !reduceMotion,
+          viewPosition: 0,
+          viewOffset: 12,
+        });
+      }, 80);
+    },
+    [reduceMotion],
+  );
+
+  const openOutline = useCallback(() => {
+    haptics.selection();
+    dismissKeyboard();
+    setOutlineAnchorIndex(nearBottomRef.current ? null : topVisibleIndexRef.current);
+    setOutlinePresented(true);
+    setOutlineOpen(true);
+  }, []);
+
+  const closeOutline = useCallback(() => {
+    setOutlineOpen(false);
+  }, []);
+
+  const finishOutlineClose = useCallback(() => {
+    setOutlinePresented(false);
+  }, []);
+
+  const jumpToOutlineEntry = useCallback(
+    (entry: OutlineEntry) => {
+      setOutlineOpen(false);
+      if (scrollEndTimerRef.current !== null) {
+        clearTimeout(scrollEndTimerRef.current);
+        scrollEndTimerRef.current = null;
+      }
+      if (jumpRetryTimerRef.current !== null) {
+        clearTimeout(jumpRetryTimerRef.current);
+        jumpRetryTimerRef.current = null;
+      }
+      nearBottomRef.current = false;
+      setAtBottom(false);
+      topVisibleIndexRef.current = entry.turnIndex;
+      setOutlineAnchorIndex(entry.turnIndex);
+      pendingJumpRef.current = { index: entry.turnIndex, attempts: 0 };
+      scrollRef.current?.scrollToIndex({
+        index: entry.turnIndex,
+        animated: !reduceMotion,
+        viewPosition: 0,
+        viewOffset: 12,
+      });
+    },
+    [reduceMotion],
+  );
+
+  const jumpToLatestFromOutline = useCallback(() => {
+    setOutlineOpen(false);
+    setOutlineAnchorIndex(null);
+    scrollToBottom(true);
+  }, [scrollToBottom]);
+
+  // Right-to-left horizontal swipe across the conversation opens the outline.
+  const openOutlineGesture = usePanGesture({
+    activeOffsetX: -32,
+    failOffsetY: [-14, 14],
+    enabled: !outlineOpen && !drawerOpen && !voiceMode && viewerImage === null,
+    onActivate: () => {
+      'worklet';
+      scheduleOnRN(openOutline);
+    },
+  });
 
   const retryHistory = () => {
     setHistoryStatus('loading');
@@ -2127,6 +2265,18 @@ export function ThreadScreen() {
     () => timeSeparators(chat.turns.map(turnTime), now, strings.time),
     [chat.turns, now, strings.time],
   );
+  const outlineEntries = useMemo(
+    () =>
+      buildOutlineEntries(chat.turns, {
+        image: strings.chat.image,
+        file: strings.chat.fileGeneric,
+      }),
+    [chat.turns, strings.chat.image, strings.chat.fileGeneric],
+  );
+  const activeOutlineId = useMemo(
+    () => activeOutlineTurnId(outlineEntries, outlineAnchorIndex, outlineAnchorIndex === null),
+    [outlineEntries, outlineAnchorIndex],
+  );
 
   const renderTurn = ({ item, index }: { item: ChatTurn; index: number }) => {
     const separator = separators[index];
@@ -2234,88 +2384,93 @@ export function ThreadScreen() {
               router.dismissTo('/chat');
             }}
           />
-          <View style={styles.listWrap}>
-            <FlatList
-              contentInsetAdjustmentBehavior="automatic"
-              ref={scrollRef}
-              testID="chat-transcript"
-              removeClippedSubviews={false}
-              data={chat.turns}
-              keyExtractor={turnKey}
-              renderItem={renderTurn}
-              ItemSeparatorComponent={TurnSeparator}
-              // Always present (renders nothing without older rows) so the
-              // header offset maintainVisibleContentPosition applies is stable.
-              ListHeaderComponent={
-                <>
-                  {historyBanner}
-                  <OlderHistoryHeader
-                    state={olderState}
-                    label={strings.chat.showEarlier}
-                    loadingLabel={strings.chat.loadingEarlier}
-                    onPress={showEarlier}
-                  />
-                </>
-              }
-              ListFooterComponent={footer ?? undefined}
-              ListEmptyComponent={
-                historyStatus === 'loading' ? (
-                  <ChatSkeleton testID="chat-history-loading" />
-                ) : undefined
-              }
-              onStartReached={() => {
-                if (userDraggedRef.current) {
-                  void loadOlder();
+          <GestureDetector gesture={openOutlineGesture}>
+            <View style={styles.listWrap}>
+              <FlatList
+                contentInsetAdjustmentBehavior="automatic"
+                ref={scrollRef}
+                testID="chat-transcript"
+                removeClippedSubviews={false}
+                data={chat.turns}
+                keyExtractor={turnKey}
+                renderItem={renderTurn}
+                ItemSeparatorComponent={TurnSeparator}
+                // Always present (renders nothing without older rows) so the
+                // header offset maintainVisibleContentPosition applies is stable.
+                ListHeaderComponent={
+                  <>
+                    {historyBanner}
+                    <OlderHistoryHeader
+                      state={olderState}
+                      label={strings.chat.showEarlier}
+                      loadingLabel={strings.chat.loadingEarlier}
+                      onPress={showEarlier}
+                    />
+                  </>
                 }
-              }}
-              onStartReachedThreshold={0.5}
-              maintainVisibleContentPosition={{ minIndexForVisible: 0 }}
-              onScroll={onScroll}
-              onScrollBeginDrag={onScrollBeginDrag}
-              scrollEventThrottle={16}
-              onContentSizeChange={(_width, height) => {
-                contentHeightRef.current = height;
-                if (nearBottomRef.current) {
-                  scrollToBottom(!instantScrollRef.current, height);
-                  instantScrollRef.current = false;
+                ListFooterComponent={footer ?? undefined}
+                ListEmptyComponent={
+                  historyStatus === 'loading' ? (
+                    <ChatSkeleton testID="chat-history-loading" />
+                  ) : undefined
                 }
-              }}
-              style={styles.scroll}
-              contentContainerStyle={[styles.content, gutters]}
-              // Drag the transcript to put the keyboard away, as in Messages.
-              keyboardDismissMode={transcriptKeyboardDismissMode}
-              keyboardShouldPersistTaps="handled"
-              showsVerticalScrollIndicator={false}
-              showsHorizontalScrollIndicator={false}
-            />
-            {!atBottom && chat.turns.length > 0 ? (
-              <Animated.View
-                entering={reduceMotion ? JUMP_ENTER_REDUCED : JUMP_ENTER}
-                exiting={reduceMotion ? JUMP_EXIT_REDUCED : JUMP_EXIT}
-                style={[styles.jumpWrap, { right: gutters.paddingRight }]}
-              >
-                <PressableScale
-                  accessibilityRole="button"
-                  accessibilityLabel={strings.chat.jumpToLatest}
-                  testID="chat-jump-latest"
-                  scaleTo={0.92}
-                  // 36pt disc + 4pt slop on each side = the 44pt target.
-                  hitSlop={4}
-                  onPress={jumpToLatest}
-                  style={[
-                    styles.jump,
-                    {
-                      backgroundColor: tokens.surface,
-                      borderColor: tokens.borderSubtle,
-                      shadowColor: tokens.shadow,
-                    },
-                  ]}
+                onStartReached={() => {
+                  if (userDraggedRef.current) {
+                    void loadOlder();
+                  }
+                }}
+                onStartReachedThreshold={0.5}
+                maintainVisibleContentPosition={{ minIndexForVisible: 0 }}
+                onScroll={onScroll}
+                onScrollBeginDrag={onScrollBeginDrag}
+                onViewableItemsChanged={onViewableItemsChanged}
+                viewabilityConfig={TRANSCRIPT_VIEWABILITY}
+                onScrollToIndexFailed={onScrollToIndexFailed}
+                scrollEventThrottle={16}
+                onContentSizeChange={(_width, height) => {
+                  contentHeightRef.current = height;
+                  if (nearBottomRef.current) {
+                    scrollToBottom(!instantScrollRef.current, height);
+                    instantScrollRef.current = false;
+                  }
+                }}
+                style={styles.scroll}
+                contentContainerStyle={[styles.content, gutters]}
+                // Drag the transcript to put the keyboard away, as in Messages.
+                keyboardDismissMode={transcriptKeyboardDismissMode}
+                keyboardShouldPersistTaps="handled"
+                showsVerticalScrollIndicator={false}
+                showsHorizontalScrollIndicator={false}
+              />
+              {!atBottom && chat.turns.length > 0 ? (
+                <Animated.View
+                  entering={reduceMotion ? JUMP_ENTER_REDUCED : JUMP_ENTER}
+                  exiting={reduceMotion ? JUMP_EXIT_REDUCED : JUMP_EXIT}
+                  style={[styles.jumpWrap, { right: gutters.paddingRight }]}
                 >
-                  <ChevronDown size={20} color={tokens.textSecondary} />
-                </PressableScale>
-              </Animated.View>
-            ) : null}
-          </View>
+                  <PressableScale
+                    accessibilityRole="button"
+                    accessibilityLabel={strings.chat.jumpToLatest}
+                    testID="chat-jump-latest"
+                    scaleTo={0.92}
+                    // 36pt disc + 4pt slop on each side = the 44pt target.
+                    hitSlop={4}
+                    onPress={jumpToLatest}
+                    style={[
+                      styles.jump,
+                      {
+                        backgroundColor: tokens.surface,
+                        borderColor: tokens.borderSubtle,
+                        shadowColor: tokens.shadow,
+                      },
+                    ]}
+                  >
+                    <ChevronDown size={20} color={tokens.textSecondary} />
+                  </PressableScale>
+                </Animated.View>
+              ) : null}
+            </View>
+          </GestureDetector>
           {voiceMode ? (
             <VoiceModeScreen
               title={params.title ?? strings.chat.agentName}
@@ -2438,6 +2593,19 @@ export function ThreadScreen() {
           </View>
         </KeyboardInsetView>
       </SafeAreaView>
+      {outlinePresented ? (
+        <ThreadOutlineDrawer
+          visible={outlineOpen}
+          onClose={closeOutline}
+          onDismissed={finishOutlineClose}
+          entries={outlineEntries}
+          activeId={activeOutlineId}
+          olderState={olderState}
+          onLoadOlder={showEarlier}
+          onSelect={jumpToOutlineEntry}
+          onJumpToLatest={jumpToLatestFromOutline}
+        />
+      ) : null}
       <ActionSheet
         visible={shareMenuOpen}
         title={strings.chat.shareConversation}

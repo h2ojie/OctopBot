@@ -19,6 +19,7 @@ import { ChatInput } from '@/components/ChatInput';
 import { composerDrafts } from '@/features/composer-drafts';
 import { DrawerModules } from '@/components/DrawerModules';
 import { UserPromptCard } from '@/components/UserPromptCard';
+import { ThreadOutlineDrawer } from '@/components/ThreadOutlineDrawer';
 import { QueuedDrafts } from '@/components/QueuedDrafts';
 import { StreamWait } from '@/features/StreamWait';
 import { STREAM_STALL_MS } from '@/core/chat/stream-stall';
@@ -119,7 +120,15 @@ jest.mock('react-native-reanimated', () => ({
   default: { View: 'View' },
   useReducedMotion: () => true,
   useAnimatedStyle: () => ({}),
-  useSharedValue: () => ({ set: jest.fn() }),
+  useSharedValue: (initial: number) => {
+    let current = initial;
+    return {
+      get: () => current,
+      set: jest.fn((next: number) => {
+        current = next;
+      }),
+    };
+  },
   withTiming: (v: number) => v,
   FadeIn: { duration: () => ({ easing: () => undefined }) },
 }));
@@ -164,6 +173,9 @@ jest.mock('lucide-react-native', () => ({
   UserRound: 'Icon',
   CornerDownLeft: 'Icon',
   Pencil: 'Icon',
+  ListTree: 'Icon',
+  ArrowDown: 'Icon',
+  ArrowUp: 'Icon',
   X: 'Icon',
 }));
 
@@ -940,5 +952,85 @@ it('supports long-press pin, rename and delete from the recent sessions sheet', 
     destructive?.onPress?.();
   });
   expect(mockDeleteThread).toHaveBeenCalledWith(group, thread);
+  await ui.close();
+});
+
+it('renders the session outline timeline, jumps to selected prompts, and dismisses on scrim or rightward swipe', async () => {
+  const onClose = jest.fn();
+  const onDismissed = jest.fn();
+  const onSelect = jest.fn();
+  const onJumpToLatest = jest.fn();
+  const onLoadOlder = jest.fn();
+  const entries = [
+    {
+      id: 'u1',
+      turnIndex: 0,
+      order: 1,
+      orderLabel: '01',
+      preview: 'First user prompt',
+      at: new Date(2026, 4, 14, 11, 25).getTime(),
+    },
+    {
+      id: 'u2',
+      turnIndex: 2,
+      order: 2,
+      orderLabel: '02',
+      preview: 'Second user prompt',
+      at: new Date(2026, 4, 14, 11, 27).getTime(),
+    },
+  ];
+  const ui = await render(
+    <ThreadOutlineDrawer
+      visible
+      onClose={onClose}
+      onDismissed={onDismissed}
+      entries={entries}
+      activeId="u2"
+      olderState="more"
+      onLoadOlder={onLoadOlder}
+      onSelect={onSelect}
+      onJumpToLatest={onJumpToLatest}
+    />,
+  );
+  expect(visibleText(ui.nodes('outline-count')[0])).toBe('2 turns');
+  expect(ui.nodes('outline-item-u1')[0].props.accessibilityState).toEqual({ selected: false });
+  expect(ui.nodes('outline-item-u2')[0].props.accessibilityState).toEqual({ selected: true });
+  expect(visibleText(ui.nodes('outline-item-u1')[0])).toContain('01 · 11:25');
+  expect(visibleText(ui.nodes('outline-item-u2')[0])).toContain('02 · 11:27');
+
+  await press(ui.nodes('outline-item-u1')[0]);
+  expect(onSelect).toHaveBeenCalledWith(entries[0]);
+
+  await press(ui.nodes('outline-jump-latest')[0]);
+  expect(onJumpToLatest).toHaveBeenCalledTimes(1);
+
+  await press(ui.nodes('outline-load-older')[0]);
+  expect(onLoadOlder).toHaveBeenCalledTimes(1);
+
+  await press(ui.nodes('outline-scrim')[0]);
+  expect(onClose).toHaveBeenCalledTimes(1);
+
+  const gesture = ui.container.queryAll(node => node.type === 'GestureDetector')[0].props
+    .gesture as {
+    onDeactivate: (event: { translationX: number; velocityX: number }) => void;
+  };
+  await act(() => {
+    gesture.onDeactivate({ translationX: 120, velocityX: 900 });
+  });
+  expect(onClose).toHaveBeenCalledTimes(2);
+
+  await ui.update(
+    <ThreadOutlineDrawer
+      visible
+      onClose={onClose}
+      onDismissed={onDismissed}
+      entries={[]}
+      activeId={null}
+      onSelect={onSelect}
+      onJumpToLatest={onJumpToLatest}
+    />,
+  );
+  expect(ui.nodes('outline-empty')).toHaveLength(1);
+  expect(ui.nodes('outline-jump-latest')).toHaveLength(0);
   await ui.close();
 });
