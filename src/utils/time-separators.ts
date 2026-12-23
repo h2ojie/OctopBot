@@ -22,13 +22,22 @@ function dayNumber(date: Date): number {
   return Date.UTC(date.getFullYear(), date.getMonth(), date.getDate()) / DAY_MS;
 }
 
-/** Compact local wall-clock time ("11:27") for an individual message footer. */
-export function messageTimeLabel(at?: number): string | null {
+/**
+ * Compact local date + time for an individual message or outline entry:
+ * "12-20 13:00" within the current year, "2025-12-20 13:00" for other years.
+ */
+export function messageTimeLabel(at?: number, now = Date.now()): string | null {
   if (at === undefined || !Number.isFinite(at)) {
     return null;
   }
   const date = new Date(at);
-  return `${pad(date.getHours())}:${pad(date.getMinutes())}`;
+  const ref = new Date(now);
+  const monthDay = `${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
+  const time = `${pad(date.getHours())}:${pad(date.getMinutes())}`;
+  if (date.getFullYear() === ref.getFullYear()) {
+    return `${monthDay} ${time}`;
+  }
+  return `${date.getFullYear()}-${monthDay} ${time}`;
 }
 
 /**

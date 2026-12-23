@@ -277,15 +277,17 @@ it('highlights chat at the root and rejects drawer swipes while keeping taps and
   await ui.close();
 });
 
-it('shows attachments, timestamp, copy and edit below the full selectable user bubble', async () => {
+it('shows attachments, date+time, copy and edit below the full selectable user bubble', async () => {
   const text = 'A long prompt with enough words to truncate. '.repeat(16) + '\nFinal paragraph.';
   const sentAt = new Date(2026, 4, 14, 11, 27).getTime();
+  const now = new Date(2026, 11, 23, 16, 55).getTime();
   const edit = jest.fn();
   const prompt = (body = text) => (
     <UserPromptCard
       text={body}
       textScale={1}
       at={sentAt}
+      now={now}
       images={[{ uri: 'file:photo.png', label: 'photo.png' }]}
       attachmentNames={['notes.pdf']}
       onEdit={edit}
@@ -294,7 +296,7 @@ it('shows attachments, timestamp, copy and edit below the full selectable user b
   );
   const ui = await render(prompt());
   expect(visibleText(ui.nodes('chat-bubble-attachments')[0])).toContain('notes.pdf');
-  expect(visibleText(ui.nodes('chat-user-time')[0])).toBe('11:27');
+  expect(visibleText(ui.nodes('chat-user-time')[0])).toBe('05-14 11:27');
   expect(
     ui.nodes('chat-user-bubble')[0].queryAll(node => node.props.selectable === true),
   ).toHaveLength(1);
@@ -314,7 +316,7 @@ it('shows attachments, timestamp, copy and edit below the full selectable user b
   await ui.update(prompt('   '));
   expect(ui.nodes('chat-prompt-copy')).toHaveLength(0);
   expect(ui.nodes('chat-prompt-edit')).toHaveLength(0);
-  expect(visibleText(ui.nodes('chat-user-time')[0])).toBe('11:27');
+  expect(visibleText(ui.nodes('chat-user-time')[0])).toBe('05-14 11:27');
   await ui.close();
 });
 
@@ -961,6 +963,7 @@ it('renders the session outline timeline, jumps to selected prompts, and dismiss
   const onSelect = jest.fn();
   const onJumpToLatest = jest.fn();
   const onLoadOlder = jest.fn();
+  const now = new Date(2026, 11, 23, 16, 55).getTime();
   const entries = [
     {
       id: 'u1',
@@ -968,7 +971,7 @@ it('renders the session outline timeline, jumps to selected prompts, and dismiss
       order: 1,
       orderLabel: '01',
       preview: 'First user prompt',
-      at: new Date(2026, 4, 14, 11, 25).getTime(),
+      at: new Date(2025, 11, 20, 11, 25).getTime(),
     },
     {
       id: 'u2',
@@ -976,7 +979,7 @@ it('renders the session outline timeline, jumps to selected prompts, and dismiss
       order: 2,
       orderLabel: '02',
       preview: 'Second user prompt',
-      at: new Date(2026, 4, 14, 11, 27).getTime(),
+      at: new Date(2026, 11, 20, 11, 27).getTime(),
     },
   ];
   const ui = await render(
@@ -986,6 +989,7 @@ it('renders the session outline timeline, jumps to selected prompts, and dismiss
       onDismissed={onDismissed}
       entries={entries}
       activeId="u2"
+      now={now}
       olderState="more"
       onLoadOlder={onLoadOlder}
       onSelect={onSelect}
@@ -995,8 +999,8 @@ it('renders the session outline timeline, jumps to selected prompts, and dismiss
   expect(visibleText(ui.nodes('outline-count')[0])).toBe('2 turns');
   expect(ui.nodes('outline-item-u1')[0].props.accessibilityState).toEqual({ selected: false });
   expect(ui.nodes('outline-item-u2')[0].props.accessibilityState).toEqual({ selected: true });
-  expect(visibleText(ui.nodes('outline-item-u1')[0])).toContain('01 · 11:25');
-  expect(visibleText(ui.nodes('outline-item-u2')[0])).toContain('02 · 11:27');
+  expect(visibleText(ui.nodes('outline-item-u1')[0])).toContain('01 · 2025-12-20 11:25');
+  expect(visibleText(ui.nodes('outline-item-u2')[0])).toContain('02 · 12-20 11:27');
 
   await press(ui.nodes('outline-item-u1')[0]);
   expect(onSelect).toHaveBeenCalledWith(entries[0]);

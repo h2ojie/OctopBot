@@ -44,6 +44,8 @@ export interface ThreadOutlineDrawerProps {
   entries: readonly OutlineEntry[];
   /** Currently active user turn ID, highlighted along the timeline. */
   activeId: string | null;
+  /** Reference epoch ms for deciding whether to include the year. */
+  now?: number;
   olderState?: 'none' | 'more' | 'loading';
   onLoadOlder?: () => void;
   onSelect: (entry: OutlineEntry) => void;
@@ -66,6 +68,7 @@ export function ThreadOutlineDrawer({
   onDismissed,
   entries,
   activeId,
+  now,
   olderState = 'none',
   onLoadOlder,
   onSelect,
@@ -266,7 +269,7 @@ export function ThreadOutlineDrawer({
             ) : (
               entries.map((entry, index) => {
                 const active = entry.id === activeId;
-                const time = messageTimeLabel(entry.at);
+                const time = messageTimeLabel(entry.at, now);
                 const meta = time ? `${entry.orderLabel} · ${time}` : entry.orderLabel;
                 const isFirst = index === 0;
                 const isLast = index === entries.length - 1;
@@ -337,7 +340,7 @@ export function ThreadOutlineDrawer({
                         </Text>
                         <Text
                           numberOfLines={1}
-                          style={[typeScale.caption1, { color: t.textTertiary }]}
+                          style={[typeScale.caption1, styles.meta, { color: t.textTertiary }]}
                         >
                           {meta}
                         </Text>
@@ -475,6 +478,9 @@ const styles = StyleSheet.create({
   },
   activePreview: {
     fontWeight: '600',
+  },
+  meta: {
+    fontVariant: ['tabular-nums'],
   },
   footer: {
     borderTopWidth: StyleSheet.hairlineWidth,

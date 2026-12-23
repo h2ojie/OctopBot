@@ -113,9 +113,10 @@ it('formats session ages in the active language and omits an unknown time', () =
   expect(sessionTimeLabel(NOW - 86_400_000, NOW, en)).toBe('Yesterday 15:00');
 });
 
-it('formats per-message wall-clock times and omits invalid timestamps', () => {
-  expect(messageTimeLabel(undefined)).toBeNull();
-  expect(messageTimeLabel(Number.NaN)).toBeNull();
-  expect(messageTimeLabel(at(2026, 5, 14, 9, 5))).toBe('09:05');
-  expect(messageTimeLabel(at(2026, 5, 14, 11, 27))).toBe('11:27');
+it('formats per-message date+time labels and omits invalid timestamps', () => {
+  expect(messageTimeLabel(undefined, NOW)).toBeNull();
+  expect(messageTimeLabel(Number.NaN, NOW)).toBeNull();
+  expect(messageTimeLabel(at(2026, 5, 14, 9, 5), NOW)).toBe('05-14 09:05');
+  expect(messageTimeLabel(at(2026, 12, 20, 13, 0), NOW)).toBe('12-20 13:00');
+  expect(messageTimeLabel(at(2025, 11, 20, 22, 10), NOW)).toBe('2025-11-20 22:10');
 });

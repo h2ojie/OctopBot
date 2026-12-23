@@ -2138,6 +2138,7 @@ export function ThreadScreen() {
               text={item.text}
               attachments={item.attachments}
               at={item.at}
+              now={now}
               agentId={agentId}
               baseUrl={baseUrl}
               token={token}
@@ -2279,7 +2280,9 @@ export function ThreadScreen() {
   );
 
   const renderTurn = ({ item, index }: { item: ChatTurn; index: number }) => {
-    const separator = separators[index];
+    // User bubbles show their own date+time footer directly below the bubble,
+    // so suppress the duplicate centred separator above user turns.
+    const separator = item.kind === 'user' ? null : separators[index];
     return (
       <>
         {separator ? <TimeSeparator label={separator} /> : null}
@@ -2600,6 +2603,7 @@ export function ThreadScreen() {
           onDismissed={finishOutlineClose}
           entries={outlineEntries}
           activeId={activeOutlineId}
+          now={now}
           olderState={olderState}
           onLoadOlder={showEarlier}
           onSelect={jumpToOutlineEntry}
@@ -2704,6 +2708,7 @@ const UserTurnItem = memo(function UserTurnItem({
   text,
   attachments,
   at,
+  now,
   agentId,
   baseUrl,
   token,
@@ -2714,6 +2719,7 @@ const UserTurnItem = memo(function UserTurnItem({
   text: string;
   attachments?: TurnAttachment[];
   at?: number;
+  now?: number;
   agentId: string;
   baseUrl: string | null;
   token: string | null;
@@ -2755,6 +2761,7 @@ const UserTurnItem = memo(function UserTurnItem({
       attachmentNames={names}
       textScale={textScale}
       at={at}
+      now={now}
       onImage={onImage}
       onEdit={onEdit}
     />

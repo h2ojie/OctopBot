@@ -16,6 +16,7 @@ interface PromptProps {
   attachmentNames: string[];
   textScale: number;
   at?: number;
+  now?: number;
   onEdit: (text: string) => void;
   onImage: (image: BubbleImage) => void;
 }
@@ -26,13 +27,14 @@ export function UserPromptCard({
   attachmentNames,
   textScale,
   at,
+  now,
   onEdit,
   onImage,
 }: PromptProps) {
   const t = useTokens();
   const { t: strings } = useI18n();
   const hasText = text.trim().length > 0;
-  const timeLabel = messageTimeLabel(at);
+  const timeLabel = messageTimeLabel(at, now);
   const showMeta = Boolean(timeLabel) || hasText;
 
   return (
@@ -101,6 +103,7 @@ export function UserPromptCard({
               testID="chat-user-time"
               style={[
                 typeScale.caption1,
+                styles.timestamp,
                 hasText ? styles.timestampWithActions : null,
                 { color: t.textTertiary },
               ]}
@@ -193,6 +196,9 @@ const styles = StyleSheet.create({
   metaRowTimeOnly: {
     marginRight: 4,
     marginTop: 4,
+  },
+  timestamp: {
+    fontVariant: ['tabular-nums'],
   },
   timestampWithActions: {
     marginRight: 4,
