@@ -10,6 +10,8 @@
 
 import { mediaPreviewPath } from '../api/attachments';
 import type { HistoryMessage, TurnAttachment } from '../api/types';
+import { sanitizeExportHeaderText } from './export-content';
+import { truncateFilenameUtf8 } from './export-filename';
 
 /** What a file card's glyph says about the file. */
 export type FileKind =
@@ -391,13 +393,15 @@ export function mergeChatFiles(
   return out;
 }
 
+const MAX_CACHE_FILENAME_BYTES = 160;
+const UNSAFE_CACHE_CHARS_RE =
+  /[/\\:*?"<>|\u0000-\u001f\u007f\u200e\u200f\u202a-\u202e\u2066-\u2069]/g;
+
 /** A name safe as one path component in the cache directory. */
 export function safeFileName(name: string, fallback: string): string {
-  const cleaned = name
-    .replace(/[/\\:*?"<>|\u0000-\u001f]/g, '_')
-    .replace(/^\.+/, '')
-    .trim();
-  return (cleaned || fallback).slice(0, 120);
+  const withoutCitations = sanitizeExportHeaderText(name);
+  const cleaned = withoutCitations.replace(UNSAFE_CACHE_CHARS_RE, '_').replace(/^\.+/, '').trim();
+  return truncateFilenameUtf8(cleaned || fallback, MAX_CACHE_FILENAME_BYTES);
 }
 
 const MIME_EXTENSIONS: Record<string, string> = {
@@ -422,7 +426,8 @@ export function cacheFileName(file: Pick<ChatFile, 'name' | 'mime' | 'kind'>): s
   const ext = MIME_EXTENSIONS[(file.mime ?? '').toLowerCase().split(';')[0].trim()];
   const fallback = file.kind === 'image' ? 'image' : 'file';
   const base = safeFileName(file.name, fallback);
-  return ext && !fileExtension(base) ? `${base}.${ext}` : base;
+  const withExt = ext && !fileExtension(base) ? `${base}.${ext}` : base;
+  return truncateFilenameUtf8(withExt, MAX_CACHE_FILENAME_BYTES);
 }
 
 /**

@@ -2,6 +2,7 @@ import { dictFor } from '@/i18n/strings';
 
 import {
   SEPARATOR_GAP_MS,
+  messageTimeLabel,
   sessionTimeLabel,
   timeSeparatorLabel,
   timeSeparators,
@@ -110,4 +111,11 @@ it('formats session ages in the active language and omits an unknown time', () =
   expect(sessionTimeLabel(NOW - 60_000, NOW, zh)).toBe('1 分钟前');
   expect(sessionTimeLabel(NOW - 3_600_000, NOW, en)).toBe('1 hr ago');
   expect(sessionTimeLabel(NOW - 86_400_000, NOW, en)).toBe('Yesterday 15:00');
+});
+
+it('formats per-message wall-clock times and omits invalid timestamps', () => {
+  expect(messageTimeLabel(undefined)).toBeNull();
+  expect(messageTimeLabel(Number.NaN)).toBeNull();
+  expect(messageTimeLabel(at(2026, 5, 14, 9, 5))).toBe('09:05');
+  expect(messageTimeLabel(at(2026, 5, 14, 11, 27))).toBe('11:27');
 });

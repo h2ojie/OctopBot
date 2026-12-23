@@ -1,8 +1,10 @@
-import { useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, Alert, StyleSheet, Text, View } from 'react-native';
+import { MoreHorizontal } from 'lucide-react-native';
 import Svg, { Path } from 'react-native-svg';
 
 import { ArtifactImage, type BubbleImage } from '@/components/ChatPieces';
+import { IconButton } from '@/components/IconButton';
 import { PressableScale } from '@/components/PressableScale';
 import {
   cacheFileName,
@@ -14,17 +16,28 @@ import {
   type ChatFile,
   type FileKind,
 } from '@/core/chat/chat-files';
+import { safeAttachmentExportName } from '@/core/chat/export-filename';
 import { useI18n } from '@/i18n/I18nProvider';
-import type { Dict } from '@/i18n/strings';
+import { ActionSheet, type ActionSheetItem } from '@/platform/action-sheet';
+import { announce } from '@/platform/announce';
+import {
+  canSaveFileToDirectory,
+  canShareFile,
+  saveLocalFileToDirectory,
+} from '@/platform/file-actions';
+import { fileErrorMessage } from '@/platform/file-error';
 import {
   FileOpenError,
   cachedFileSize,
-  fetchToCache,
-  openFile,
+  ensureCachedLocalFile,
+  openLocalFile,
+  shareCachedFile,
   type FileSource,
 } from '@/platform/file-opener';
 import { haptics } from '@/platform/haptics';
 import { continuousCorners, layout, radius, typeScale, useTokens, type ThemeTokens } from '@/theme';
+
+export { fileErrorMessage };
 
 /** How this session reaches its server's files. */
 export interface FileAccess {
@@ -39,11 +52,13 @@ export type ViewerImage = BubbleImage;
 
 /** Where the file's bytes come from and where its cached copy lives. */
 export function fileSourceFor(file: ChatFile, access: FileAccess): FileSource {
+  const exportName = file.name.trim() ? safeAttachmentExportName(file.name) : undefined;
   return {
     ...(file.url ? { url: serverUrl(access.baseUrl, file.url), headers: access.headers } : {}),
     ...(file.data ? { data: file.data } : {}),
     cacheKey: cacheKeyFor(access.scope, file),
     fileName: cacheFileName(file),
+    ...(exportName ? { exportName } : {}),
     ...(file.mime ? { mimeType: file.mime } : {}),
   };
 }
@@ -63,15 +78,6 @@ export function viewerImageFor(file: ChatFile, access: FileAccess, label: string
     label,
     source: fileSourceFor(file, access),
   };
-}
-
-/** Why a file could not be opened or shared, in the user's words. */
-export function fileErrorMessage(cause: unknown, strings: Dict): string {
-  const reason = cause instanceof FileOpenError ? cause.reason : 'download';
-  if (reason === 'unavailable') {
-    return strings.chat.fileUnavailable;
-  }
-  return reason === 'no-app' ? strings.chat.fileNoApp : strings.chat.fileDownloadFailed;
 }
 
 /** Files under an assistant reply: pictures as themselves, then file cards. */
@@ -115,7 +121,7 @@ export function AssistantFiles({
   );
 }
 
-/** A file card: type glyph, name with its extension kept, type and size. */
+/** A file card: type glyph, name with its extension kept, type, size, and action menu. */
 export function FileCard({
   file,
   access,
@@ -131,39 +137,238 @@ export function FileCard({
   const source = fileSourceFor(file, access);
   // A copy opened before is already on disk; its size costs no request.
   const [size, setSize] = useState(() => cachedFileSize(source));
-  const [busy, setBusy] = useState(false);
+  const [busyMode, setBusyMode] = useState<'open' | 'work' | null>(null);
+  const [savedNotice, setSavedNotice] = useState(false);
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [noAppOpen, setNoAppOpen] = useState(false);
+  const afterMenuRef = useRef<(() => void) | null>(null);
+  const afterNoAppRef = useRef<(() => void) | null>(null);
+  const mountedRef = useRef(true);
+  const scopeRef = useRef(access.scope);
+  const taskTokenRef = useRef(0);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      taskTokenRef.current += 1;
+      afterMenuRef.current = null;
+      afterNoAppRef.current = null;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (scopeRef.current !== access.scope) {
+      scopeRef.current = access.scope;
+      taskTokenRef.current += 1;
+      afterMenuRef.current = null;
+      afterNoAppRef.current = null;
+    }
+  }, [access.scope]);
+
+  const busy = busyMode !== null;
+  const shareSupported = canShareFile();
+  const saveSupported = canSaveFileToDirectory();
+  const hasSecondaryActions = shareSupported || saveSupported;
+
   const name = file.name || strings.chat.fileGeneric;
   const typeLabel = fileTypeLabel(file.name);
   const detail = [typeLabel ?? strings.chat.fileGeneric, size ? formatFileSize(size) : null]
     .filter(Boolean)
     .join(' · ');
 
-  const open = () => {
+  useEffect(() => {
+    if (!savedNotice) {
+      return undefined;
+    }
+    const timer = setTimeout(() => setSavedNotice(false), 2400);
+    return () => clearTimeout(timer);
+  }, [savedNotice]);
+
+  const scheduleAfterMenu = useCallback((run: () => void) => {
+    afterMenuRef.current = run;
+  }, []);
+
+  const onMenuDismissed = useCallback(() => {
+    const next = afterMenuRef.current;
+    afterMenuRef.current = null;
+    if (mountedRef.current) {
+      next?.();
+    }
+  }, []);
+
+  const scheduleAfterNoApp = useCallback((run: () => void) => {
+    afterNoAppRef.current = run;
+  }, []);
+
+  const onNoAppDismissed = useCallback(() => {
+    const next = afterNoAppRef.current;
+    afterNoAppRef.current = null;
+    if (mountedRef.current) {
+      next?.();
+    }
+  }, []);
+
+  const reportError = useCallback(
+    (cause: unknown, isAlive: () => boolean) => {
+      if (!isAlive()) return;
+      haptics.notify('error');
+      const message = fileErrorMessage(cause, strings, 'file');
+      announce(message);
+      Alert.alert(strings.chat.fileOpenFailed, message);
+    },
+    [strings],
+  );
+
+  const open = useCallback(() => {
     if (busy) {
       return;
     }
-    haptics.selection();
-    setBusy(true);
-    void fetchToCache(source)
-      .then(cached => {
-        setSize(cached.size);
-        return openFile(source);
+    const startScope = scopeRef.current;
+    const token = ++taskTokenRef.current;
+    const isAlive = () =>
+      mountedRef.current && scopeRef.current === startScope && taskTokenRef.current === token;
+
+    setBusyMode('open');
+    void ensureCachedLocalFile(source)
+      .then(local => {
+        if (!isAlive()) return;
+        if (local.size !== undefined) {
+          setSize(local.size);
+        }
+        return openLocalFile(local, { shouldContinue: isAlive });
       })
       .catch((cause: unknown) => {
-        haptics.notify('error');
-        Alert.alert(strings.chat.fileOpenFailed, fileErrorMessage(cause, strings));
+        if (!isAlive()) return;
+        if (cause instanceof FileOpenError && cause.reason === 'no-app' && hasSecondaryActions) {
+          haptics.notify('warning');
+          setNoAppOpen(true);
+          return;
+        }
+        reportError(cause, isAlive);
       })
-      .finally(() => setBusy(false));
-  };
+      .finally(() => {
+        if (mountedRef.current) {
+          setBusyMode(null);
+        }
+      });
+  }, [busy, hasSecondaryActions, reportError, source]);
+
+  const share = useCallback(() => {
+    if (busy) {
+      return;
+    }
+    const startScope = scopeRef.current;
+    const token = ++taskTokenRef.current;
+    const isAlive = () =>
+      mountedRef.current && scopeRef.current === startScope && taskTokenRef.current === token;
+
+    setBusyMode('work');
+    void ensureCachedLocalFile(source)
+      .then(local => {
+        if (!isAlive()) return;
+        if (local.size !== undefined) {
+          setSize(local.size);
+        }
+        return shareCachedFile(local, { shouldContinue: isAlive });
+      })
+      .catch((cause: unknown) => reportError(cause, isAlive))
+      .finally(() => {
+        if (mountedRef.current) {
+          setBusyMode(null);
+        }
+      });
+  }, [busy, reportError, source]);
+
+  const save = useCallback(() => {
+    if (busy) {
+      return;
+    }
+    const startScope = scopeRef.current;
+    const token = ++taskTokenRef.current;
+    const isAlive = () =>
+      mountedRef.current && scopeRef.current === startScope && taskTokenRef.current === token;
+
+    setBusyMode('work');
+    void ensureCachedLocalFile(source)
+      .then(async local => {
+        if (!isAlive()) return;
+        if (local.size !== undefined) {
+          setSize(local.size);
+        }
+        const outcome = await saveLocalFileToDirectory(local, { shouldContinue: isAlive });
+        if (outcome === 'saved' && isAlive()) {
+          haptics.notify('success');
+          setSavedNotice(true);
+          announce(strings.chat.fileSaved);
+        }
+      })
+      .catch((cause: unknown) => reportError(cause, isAlive))
+      .finally(() => {
+        if (mountedRef.current) {
+          setBusyMode(null);
+        }
+      });
+  }, [busy, reportError, source, strings.chat.fileSaved]);
+
+  const menuItems: ActionSheetItem[] = [
+    {
+      label: strings.chat.fileOpen,
+      testID: 'file-action-open',
+      onPress: () => scheduleAfterMenu(open),
+    },
+    ...(shareSupported
+      ? [
+          {
+            label: strings.chat.fileShare,
+            testID: 'file-action-share',
+            onPress: () => scheduleAfterMenu(share),
+          },
+        ]
+      : []),
+    ...(saveSupported
+      ? [
+          {
+            label: strings.chat.fileSaveToFolder,
+            testID: 'file-action-save',
+            onPress: () => scheduleAfterMenu(save),
+          },
+        ]
+      : []),
+  ];
+
+  const noAppItems: ActionSheetItem[] = [
+    ...(shareSupported
+      ? [
+          {
+            label: strings.chat.fileShare,
+            testID: 'file-action-share',
+            onPress: () => scheduleAfterNoApp(share),
+          },
+        ]
+      : []),
+    ...(saveSupported
+      ? [
+          {
+            label: strings.chat.fileSaveToFolder,
+            testID: 'file-action-save',
+            onPress: () => scheduleAfterNoApp(save),
+          },
+        ]
+      : []),
+  ];
+
+  const detailText =
+    busyMode === 'open'
+      ? strings.chat.fileOpening
+      : busyMode === 'work'
+        ? strings.chat.fileWorking
+        : savedNotice
+          ? strings.chat.fileSaved
+          : detail;
 
   return (
-    <PressableScale
-      accessibilityRole="button"
-      accessibilityLabel={`${name}, ${busy ? strings.chat.fileOpening : detail}`}
-      accessibilityHint={strings.chat.fileOpenHint}
-      accessibilityState={{ busy }}
-      testID="chat-file-card"
-      onPress={open}
+    <View
       style={[
         styles.card,
         align === 'end' ? styles.cardEnd : null,
@@ -171,17 +376,78 @@ export function FileCard({
         { backgroundColor: t.surface, borderColor: t.borderSubtle },
       ]}
     >
-      <FileGlyph kind={file.kind} label={typeLabel ?? ''} />
-      <View style={styles.cardText}>
-        <Text numberOfLines={1} style={[styles.cardName, { color: t.textPrimary }]}>
-          {middleTruncate(name)}
-        </Text>
-        <Text numberOfLines={1} style={[styles.cardDetail, { color: t.textSecondary }]}>
-          {busy ? strings.chat.fileOpening : detail}
-        </Text>
-      </View>
-      {busy ? <ActivityIndicator size="small" color={t.textSecondary} /> : null}
-    </PressableScale>
+      <PressableScale
+        accessibilityRole="button"
+        accessibilityLabel={`${name}, ${detailText}`}
+        accessibilityHint={strings.chat.fileOpenHint}
+        accessibilityState={{ busy }}
+        testID="chat-file-card"
+        onPress={() => {
+          if (busy) return;
+          haptics.selection();
+          open();
+        }}
+        onLongPress={() => {
+          if (busy || !hasSecondaryActions) {
+            return;
+          }
+          haptics.selection();
+          setMenuOpen(true);
+        }}
+        style={styles.cardMain}
+      >
+        <FileGlyph kind={file.kind} label={typeLabel ?? ''} />
+        <View style={styles.cardText}>
+          <Text numberOfLines={1} style={[styles.cardName, { color: t.textPrimary }]}>
+            {middleTruncate(name)}
+          </Text>
+          <Text numberOfLines={1} style={[styles.cardDetail, { color: t.textSecondary }]}>
+            {detailText}
+          </Text>
+        </View>
+      </PressableScale>
+
+      {busy ? (
+        <View style={styles.cardTrailing}>
+          <ActivityIndicator size="small" color={t.textSecondary} />
+        </View>
+      ) : hasSecondaryActions ? (
+        <IconButton
+          label={strings.chat.fileActionsLabel(name)}
+          testID="chat-file-actions"
+          size={layout.hitTarget}
+          onPress={() => {
+            haptics.selection();
+            setMenuOpen(true);
+          }}
+        >
+          <MoreHorizontal size={18} color={t.textSecondary} />
+        </IconButton>
+      ) : null}
+
+      <ActionSheet
+        visible={menuOpen}
+        title={strings.chat.fileActionsTitle}
+        message={middleTruncate(name, 36)}
+        items={menuItems}
+        cancelLabel={strings.common.cancel}
+        dismissLabel={strings.a11y.closeSheet}
+        onClose={() => setMenuOpen(false)}
+        onDismissed={onMenuDismissed}
+        testID="file-actions"
+      />
+      <ActionSheet
+        visible={noAppOpen}
+        title={strings.chat.fileNoAppTitle}
+        message={strings.chat.fileNoApp}
+        items={noAppItems}
+        cancelLabel={strings.common.cancel}
+        dismissLabel={strings.a11y.closeSheet}
+        onClose={() => setNoAppOpen(false)}
+        onDismissed={onNoAppDismissed}
+        testID="file-no-app-actions"
+      />
+    </View>
   );
 }
 
@@ -276,15 +542,28 @@ const styles = StyleSheet.create({
   card: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 12,
     alignSelf: 'flex-start',
     width: '100%',
     maxWidth: 320,
     minHeight: layout.hitTarget + 16,
-    paddingHorizontal: 12,
-    paddingVertical: 10,
+    paddingLeft: 12,
+    paddingRight: 4,
+    paddingVertical: 8,
     borderRadius: radius.actionCard,
     borderWidth: StyleSheet.hairlineWidth,
+  },
+  cardMain: {
+    flex: 1,
+    minHeight: layout.hitTarget,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+  },
+  cardTrailing: {
+    width: layout.hitTarget,
+    height: layout.hitTarget,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   cardEnd: {
     alignSelf: 'flex-end',

@@ -1,6 +1,6 @@
-import { act, useState, type ReactElement } from 'react';
+import { act, type ReactElement } from 'react';
 import { createRoot, type TestInstance, type TestNode } from 'test-renderer';
-import { StyleSheet, type TextStyle } from 'react-native';
+import { Alert, StyleSheet, type TextStyle } from 'react-native';
 import { CODE_FONT } from '@/theme/code-font';
 import { typeScale } from '@/theme/tokens';
 
@@ -46,7 +46,9 @@ jest.mock('@/features/useVoiceInput', () => ({
 }));
 jest.mock('@/platform/font-metrics', () => ({ INPUT_TEXT_METRICS: {} }));
 jest.mock('@/platform/system-chrome', () => ({ SYSTEM_CHROME: false }));
-jest.mock('@/platform/haptics', () => ({ haptics: { impact: jest.fn(), selection: jest.fn() } }));
+jest.mock('@/platform/haptics', () => ({
+  haptics: { impact: jest.fn(), selection: jest.fn(), notify: jest.fn() },
+}));
 jest.mock('@/components/BottomSheet', () => ({ BottomSheet: 'Sheet' }));
 jest.mock('@/components/List', () => ({ ListRow: 'Row', ListGroup: 'Group' }));
 jest.mock('@/components/SearchField', () => ({ SearchField: 'Search' }));
@@ -58,11 +60,17 @@ jest.mock('@/platform/keyboard', () => ({ dismissKeyboard: jest.fn() }));
 jest.mock('@/components/OverflowMenu', () => ({ OverflowMenu: 'Menu' }));
 const mockReload = jest.fn();
 const mockOpenConversation = jest.fn();
+const mockPinThread = jest.fn();
+const mockRenameThread = jest.fn();
+const mockDeleteThread = jest.fn();
 let mockGroups: SessionGroup[] = [];
 jest.mock('@/features/app-shell', () => ({
   useAppShell: () => ({
     reload: mockReload,
     openConversation: mockOpenConversation,
+    pinThread: mockPinThread,
+    renameThread: mockRenameThread,
+    deleteThread: mockDeleteThread,
     drawerGroups: mockGroups,
   }),
 }));
@@ -91,6 +99,7 @@ jest.mock('@/components/DrawerThreadRow', () => ({ DrawerThreadRow: 'Row' }));
 jest.mock('@/components/ListStates', () => ({ EmptyState: 'Empty' }));
 jest.mock('@/components/TypingDots', () => ({ TypingDots: 'Dots' }));
 jest.mock('@/components/PressableHighlight', () => ({ PressableHighlight: 'Pressable' }));
+jest.mock('@/platform/action-sheet', () => ({ ActionSheet: 'ActionSheet' }));
 jest.mock('@/platform/text-prompt', () => ({ TextPrompt: 'Prompt' }));
 jest.mock('@/platform/clipboard', () => ({ copyText: jest.fn() }));
 jest.mock('@/components/IconButton', () => ({ IconButton: 'Button' }));
@@ -117,6 +126,7 @@ jest.mock('react-native-reanimated', () => ({
 jest.mock('@/platform/remote-image', () => ({ RemoteImage: 'Image' }));
 jest.mock('@/components/PressableScale', () => ({ PressableScale: 'Pressable' }));
 jest.mock('react-native', () => ({
+  Alert: { alert: jest.fn() },
   BackHandler: { addEventListener: () => ({ remove: jest.fn() }) },
   Platform: { select: (values: { android?: object }) => values.android },
   Modal: 'Modal',
@@ -189,32 +199,25 @@ it('gives each drawer control its own destination, selection and unread label', 
   await ui.close();
 });
 
-it('expands the prompt to reveal a tappable thumbnail, then folds again', async () => {
+it('renders user prompt text and tappable thumbnails directly in a right-aligned bubble', async () => {
   const image = { uri: 'file:fixture.png', label: 'Attachment' };
   const open = jest.fn();
-  function Prompt() {
-    const [expanded, setExpanded] = useState(false);
-    return (
-      <UserPromptCard
-        text="Prompt"
-        images={[image]}
-        attachmentNames={[]}
-        textScale={1}
-        expanded={expanded}
-        onToggle={() => setExpanded(!expanded)}
-        onEdit={jest.fn()}
-        onImage={open}
-      />
-    );
-  }
-  const ui = await render(<Prompt />);
-  expect(ui.nodes('chat-bubble-image-0')).toHaveLength(0);
-  await press(ui.nodes('chat-user-bubble')[0]);
-  expect(ui.nodes('chat-user-bubble')[0].props.accessibilityState).toEqual({ expanded: true });
+  const ui = await render(
+    <UserPromptCard
+      text="Prompt"
+      images={[image]}
+      attachmentNames={[]}
+      textScale={1}
+      onEdit={jest.fn()}
+      onImage={open}
+    />,
+  );
+  const bubble = ui.nodes('chat-user-bubble')[0];
+  expect(StyleSheet.flatten(bubble.props.style)).toMatchObject({ alignSelf: 'flex-end' });
+  expect(visibleText(bubble)).toBe('Prompt');
+  expect(ui.nodes('chat-bubble-image-0')).toHaveLength(1);
   await press(ui.nodes('chat-bubble-image-0')[0]);
   expect(open).toHaveBeenCalledWith(image);
-  await press(ui.nodes('chat-user-bubble')[0]);
-  expect(ui.nodes('chat-bubble-image-0')).toHaveLength(0);
   await ui.close();
 });
 
@@ -262,30 +265,27 @@ it('highlights chat at the root and rejects drawer swipes while keeping taps and
   await ui.close();
 });
 
-it('keeps the attachment count beside the folded text and copies only the expanded prompt body', async () => {
+it('shows attachments, timestamp, copy and edit below the full selectable user bubble', async () => {
   const text = 'A long prompt with enough words to truncate. '.repeat(16) + '\nFinal paragraph.';
+  const sentAt = new Date(2026, 4, 14, 11, 27).getTime();
   const edit = jest.fn();
-  const toggle = jest.fn();
-  const prompt = (expanded: boolean, body = text) => (
+  const prompt = (body = text) => (
     <UserPromptCard
       text={body}
       textScale={1}
+      at={sentAt}
       images={[{ uri: 'file:photo.png', label: 'photo.png' }]}
       attachmentNames={['notes.pdf']}
-      expanded={expanded}
-      onToggle={toggle}
       onEdit={edit}
       onImage={jest.fn()}
     />
   );
-  const ui = await render(prompt(false));
-  expect(ui.nodes('chat-prompt-attachment-count')[0].props.accessibilityLabel).toBe(
-    '2 attachments',
-  );
-  expect(ui.nodes('chat-user-bubble')[0].props.accessibilityLabel).toContain('2 attachments');
-  expect(ui.nodes('chat-prompt-copy')).toHaveLength(0);
-  await ui.update(prompt(true));
-  expect(ui.nodes('chat-prompt-attachment-count')).toHaveLength(0);
+  const ui = await render(prompt());
+  expect(visibleText(ui.nodes('chat-bubble-attachments')[0])).toContain('notes.pdf');
+  expect(visibleText(ui.nodes('chat-user-time')[0])).toBe('11:27');
+  expect(
+    ui.nodes('chat-user-bubble')[0].queryAll(node => node.props.selectable === true),
+  ).toHaveLength(1);
   const copied = jest.mocked(copyText);
   const feedback = jest.mocked(haptics.selection);
   feedback.mockClear();
@@ -297,16 +297,12 @@ it('keeps the attachment count beside the folded text and copies only the expand
   expect(copied).toHaveBeenLastCalledWith(text);
   expect(feedback).toHaveBeenCalledTimes(1);
   expect(ui.nodes('chat-prompt-copy')[0].props.label).toBe('Copied');
-  expect(toggle).not.toHaveBeenCalled();
-  expect(ui.nodes('chat-user-bubble')[0].props.onLongPress).toBeUndefined();
-  expect(
-    ui.nodes('chat-prompt-expanded')[0].queryAll(node => node.props.selectable === true),
-  ).toHaveLength(1);
   await press(ui.nodes('chat-prompt-edit')[0]);
   expect(edit).toHaveBeenCalledWith(text);
-  expect(toggle).not.toHaveBeenCalled();
-  await ui.update(prompt(true, '   '));
+  await ui.update(prompt('   '));
   expect(ui.nodes('chat-prompt-copy')).toHaveLength(0);
+  expect(ui.nodes('chat-prompt-edit')).toHaveLength(0);
+  expect(visibleText(ui.nodes('chat-user-time')[0])).toBe('11:27');
   await ui.close();
 });
 
@@ -857,5 +853,92 @@ it('recognizes a downward title pull and dismisses an empty panel by scrim, clos
     } else await press(ui.nodes(action)[0]);
     expect(ui.nodes('recent-sessions-sheet')).toHaveLength(0);
   }
+  await ui.close();
+});
+
+it('supports long-press pin, rename and delete from the recent sessions sheet', async () => {
+  mockPinThread.mockClear();
+  mockRenameThread.mockClear();
+  mockDeleteThread.mockClear();
+  const alertMock = jest.mocked(Alert.alert);
+  alertMock.mockClear();
+  const thread = {
+    threadId: 'one',
+    title: 'Sync X Likes',
+    pinned: false,
+    lastActive: 1000,
+    unreadCount: 0,
+    activity: 'idle' as const,
+  };
+  const group = { agentId: 'a', name: 'Helper', items: [thread] };
+  mockGroups = [group];
+
+  const ui = await render(<ChatScreenHeader title="Helper" agentId="a" threadId="one" />);
+  await press(ui.nodes('header-recent-sessions')[0]);
+  const row = ui.nodes('recent-session-a-one')[0];
+  expect(row.props.delayLongPress).toBe(350);
+
+  const openActions = async () => {
+    const onLongPress: unknown = row.props.onLongPress;
+    if (typeof onLongPress !== 'function') throw new Error('Missing long press handler');
+    await act(() => {
+      onLongPress();
+    });
+    return ui.nodes('recent-actions')[0];
+  };
+
+  type SheetItem = { label: string; destructive?: boolean; testID?: string; onPress: () => void };
+
+  // Pin
+  let sheet = await openActions();
+  expect(sheet.props.visible).toBe(true);
+  expect(sheet.props.title).toBe('Sync X Likes');
+  let items = sheet.props.items as SheetItem[];
+  expect(items.map(i => i.testID)).toEqual([
+    'recent-action-pin',
+    'recent-action-rename',
+    'recent-action-delete',
+  ]);
+  expect(items[2].destructive).toBe(true);
+  await act(() => {
+    items[0].onPress();
+    (sheet.props.onClose as () => void)();
+    (sheet.props.onDismissed as () => void)();
+  });
+  expect(mockPinThread).toHaveBeenCalledWith(group, thread);
+
+  // Rename
+  sheet = await openActions();
+  items = sheet.props.items as SheetItem[];
+  await act(() => {
+    items[1].onPress();
+    (sheet.props.onClose as () => void)();
+    (sheet.props.onDismissed as () => void)();
+  });
+  const renamePrompt = ui.nodes('recent-rename')[0];
+  expect(renamePrompt.props.visible).toBe(true);
+  expect(renamePrompt.props.defaultValue).toBe('Sync X Likes');
+  await act(() => {
+    (renamePrompt.props.onSubmit as (next: string) => void)('Renamed Session');
+    (renamePrompt.props.onClose as () => void)();
+  });
+  expect(mockRenameThread).toHaveBeenCalledWith(group, thread, 'Renamed Session');
+
+  // Delete with confirmation
+  sheet = await openActions();
+  items = sheet.props.items as SheetItem[];
+  await act(() => {
+    items[2].onPress();
+    (sheet.props.onClose as () => void)();
+    (sheet.props.onDismissed as () => void)();
+  });
+  expect(alertMock).toHaveBeenCalledTimes(1);
+  const buttons = alertMock.mock.calls[0][2] as { style?: string; onPress?: () => void }[];
+  const destructive = buttons.find(b => b.style === 'destructive');
+  expect(destructive).toBeDefined();
+  await act(() => {
+    destructive?.onPress?.();
+  });
+  expect(mockDeleteThread).toHaveBeenCalledWith(group, thread);
   await ui.close();
 });

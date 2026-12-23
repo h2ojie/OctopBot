@@ -22,6 +22,15 @@ function dayNumber(date: Date): number {
   return Date.UTC(date.getFullYear(), date.getMonth(), date.getDate()) / DAY_MS;
 }
 
+/** Compact local wall-clock time ("11:27") for an individual message footer. */
+export function messageTimeLabel(at?: number): string | null {
+  if (at === undefined || !Number.isFinite(at)) {
+    return null;
+  }
+  const date = new Date(at);
+  return `${pad(date.getHours())}:${pad(date.getMinutes())}`;
+}
+
 /**
  * "14:05" today, "Yesterday 14:05", the weekday within the last week, then
  * the date ("Nov 20 14:05"), with the year once it is not this year's.

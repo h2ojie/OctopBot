@@ -1,0 +1,63 @@
+# Reply export & share sheet: verifies share menu options (text, share PDF,
+# save PDF), cancelling back to the thread, and sharing PDF without triggering
+# export error dialogs.
+# Android baseline (com.tencent.octopbot). Needs a rebuilt dev client with
+# expo-print and expo-sharing linked.
+appId: com.tencent.octopbot
+---
+- launchApp:
+    clearState: false
+    stopApp: false
+- extendedWaitUntil:
+    visible:
+      id: 'composer-input'
+    timeout: 180000
+- tapOn:
+    id: 'composer-input'
+- inputText: 'Write a short two-row markdown table titled Weekly Summary.'
+- tapOn:
+    id: 'composer-send'
+- extendedWaitUntil:
+    visible:
+      id: 'composer-voice'
+    timeout: 120000
+- extendedWaitUntil:
+    visible:
+      id: 'reply-share'
+    timeout: 30000
+- tapOn:
+    id: 'reply-share'
+- extendedWaitUntil:
+    visible:
+      id: 'reply-share-actions'
+    timeout: 10000
+- assertVisible:
+    id: 'reply-share-text'
+- assertVisible:
+    id: 'reply-share-pdf'
+- assertVisible:
+    id: 'reply-save-pdf'
+- tapOn:
+    id: 'reply-share-actions-cancel'
+- extendedWaitUntil:
+    notVisible:
+      id: 'reply-share-actions'
+    timeout: 10000
+- tapOn:
+    id: 'reply-share'
+- extendedWaitUntil:
+    visible:
+      id: 'reply-share-pdf'
+    timeout: 10000
+- tapOn:
+    id: 'reply-share-pdf'
+- extendedWaitUntil:
+    notVisible:
+      id: 'reply-share-actions'
+    timeout: 10000
+- assertNotVisible: 'PDF 导出失败|Could not export PDF'
+- back
+- extendedWaitUntil:
+    visible:
+      id: 'reply-share'
+    timeout: 15000

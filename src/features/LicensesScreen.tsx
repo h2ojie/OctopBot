@@ -55,6 +55,8 @@ const GROUPS: {
       'expo-speech-recognition',
       'expo-audio',
       'expo-notifications',
+      'expo-print',
+      'expo-sharing',
     ],
   },
   { key: 'language', names: ['typescript'] },

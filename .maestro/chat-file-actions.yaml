@@ -1,0 +1,52 @@
+# Assistant file card action menu: verifies card preview, secondary actions
+# sheet (open, share, save to folder), and Android file share chooser without
+# falling into download/open error dialogs.
+# Android baseline (com.tencent.octopbot). Needs a pre-seeded session and an
+# expert that can call `send_file`.
+appId: com.tencent.octopbot
+---
+- launchApp:
+    clearState: false
+    stopApp: false
+- extendedWaitUntil:
+    visible:
+      id: 'composer-input'
+    timeout: 180000
+- tapOn:
+    id: 'composer-input'
+- inputText: 'Write a text file named maestro-report.txt containing ok, then send it to me with send_file.'
+- tapOn:
+    id: 'composer-send'
+- extendedWaitUntil:
+    visible:
+      id: 'chat-file-card'
+    timeout: 180000
+- assertVisible: '.*maestro-report.*'
+- extendedWaitUntil:
+    visible:
+      id: 'chat-file-actions'
+    timeout: 30000
+- tapOn:
+    id: 'chat-file-actions'
+- extendedWaitUntil:
+    visible:
+      id: 'file-actions'
+    timeout: 10000
+- assertVisible:
+    id: 'file-action-open'
+- assertVisible:
+    id: 'file-action-share'
+- assertVisible:
+    id: 'file-action-save'
+- tapOn:
+    id: 'file-action-share'
+- extendedWaitUntil:
+    notVisible:
+      id: 'file-actions'
+    timeout: 10000
+- assertNotVisible: '无法打开文件|Could not open the file'
+- back
+- extendedWaitUntil:
+    visible:
+      id: 'chat-file-card'
+    timeout: 15000

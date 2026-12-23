@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { Alert, Modal, StyleSheet, View, useWindowDimensions } from 'react-native';
 import {
   GestureDetector,
@@ -70,6 +70,25 @@ export function ImageViewer({ image, onClose }: { image: ViewerImage; onClose: (
   const { width, height } = useWindowDimensions();
   const reduceMotion = useReducedMotion();
   const [sharing, setSharing] = useState(false);
+  const source = image.source;
+  const mountedRef = useRef(true);
+  const taskTokenRef = useRef(0);
+  const sourceKeyRef = useRef(source?.cacheKey);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      taskTokenRef.current += 1;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (sourceKeyRef.current !== source?.cacheKey) {
+      sourceKeyRef.current = source?.cacheKey;
+      taskTokenRef.current += 1;
+    }
+  }, [source?.cacheKey]);
 
   const scale = useSharedValue(1);
   const savedScale = useSharedValue(1);
@@ -101,6 +120,7 @@ export function ImageViewer({ image, onClose }: { image: ViewerImage; onClose: (
     if (closing.get() === 1) {
       return;
     }
+    taskTokenRef.current += 1;
     closing.set(1);
     if (reduceMotion) {
       onClose();
@@ -116,6 +136,7 @@ export function ImageViewer({ image, onClose }: { image: ViewerImage; onClose: (
   }, [closing, onClose, presence, reduceMotion]);
 
   const finishDismiss = useCallback(() => {
+    taskTokenRef.current += 1;
     onClose();
   }, [onClose]);
 
@@ -276,18 +297,29 @@ export function ImageViewer({ image, onClose }: { image: ViewerImage; onClose: (
     opacity: presence.get() * (1 - Math.min(Math.abs(dismissY.get()) / 60, 1)),
   }));
 
-  const source = image.source;
   const share = () => {
     if (!source || sharing) {
       return;
     }
+    const startKey = sourceKeyRef.current;
+    const token = ++taskTokenRef.current;
+    const isAlive = () =>
+      mountedRef.current && sourceKeyRef.current === startKey && taskTokenRef.current === token;
+
     haptics.selection();
     setSharing(true);
-    void shareFile(source)
+    void shareFile(source, { shouldContinue: isAlive })
       .catch((cause: unknown) => {
+        if (!isAlive()) {
+          return;
+        }
         Alert.alert(strings.chat.fileOpenFailed, fileErrorMessage(cause, strings));
       })
-      .finally(() => setSharing(false));
+      .finally(() => {
+        if (mountedRef.current) {
+          setSharing(false);
+        }
+      });
   };
 
   return (

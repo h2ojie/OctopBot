@@ -24,6 +24,7 @@ import { registerLastAgentStore } from '@/features/last-agent-store';
 import { registerDraftStorage } from '@/features/composer-drafts';
 import { I18nProvider, useI18n } from '@/i18n/I18nProvider';
 import { NATIVE_HEADERS } from '@/platform/screen-header';
+import { cleanupAllPdfExports, cleanupExpiredPdfExports } from '@/platform/pdf-export';
 import { expoSecureStorage } from '@/platform/secure-store';
 import { KeyboardProvider } from '@/platform/keyboard';
 import {
@@ -79,7 +80,7 @@ function RootNavigator() {
     renameThread,
     deleteThread,
   } = useAppShell();
-  const { ready, user } = useAuth();
+  const { ready, user, sessionGeneration } = useAuth();
   // Top-level swaps (splash → login, splash → app, login → app) share one
   // fade pair with the splash exit so the handover reads as one surface.
   const { entering: branchEntering, exiting: branchExiting } = useBranchFade();
@@ -120,6 +121,16 @@ function RootNavigator() {
   // so the first frames it uncovers are already in the right theme. No
   // minimum hold on top: the launch screen is not a branding moment (HIG).
   const launchReady = fontsReady && themeHydrated;
+
+  useEffect(() => {
+    cleanupExpiredPdfExports();
+  }, []);
+
+  useEffect(() => {
+    if (sessionGeneration > 0) {
+      cleanupAllPdfExports();
+    }
+  }, [sessionGeneration]);
 
   useEffect(() => {
     if (!launchReady) {

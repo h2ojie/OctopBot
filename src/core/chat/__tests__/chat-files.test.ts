@@ -318,6 +318,14 @@ describe('cache helpers', () => {
     expect(safeFileName('', 'file')).toBe('file');
   });
 
+  it('bounds long CJK cache filenames by UTF-8 bytes while preserving extension and stripping BiDi', () => {
+    const longChinese = `${'体检分析报告'.repeat(18)}\u202e.PDF`;
+    const cached = cacheFileName({ name: longChinese, kind: 'pdf', mime: 'application/pdf' });
+    expect(cached.endsWith('.PDF')).toBe(true);
+    expect(cached).not.toContain('\u202e');
+    expect(Buffer.byteLength(cached, 'utf8')).toBeLessThanOrEqual(160);
+  });
+
   it('borrows an extension from the MIME for the system viewer', () => {
     expect(cacheFileName({ name: '', kind: 'image', mime: 'image/jpeg' })).toBe('image.jpg');
     expect(cacheFileName({ name: 'report', kind: 'pdf', mime: 'application/pdf' })).toBe(

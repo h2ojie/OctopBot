@@ -23,6 +23,19 @@ export function ActionSheet({
   onDismissed,
 }: ActionSheetProps) {
   const presenting = useRef(false);
+  const mountedRef = useRef(true);
+  const settleTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      if (settleTimerRef.current !== null) {
+        clearTimeout(settleTimerRef.current);
+        settleTimerRef.current = null;
+      }
+    };
+  }, []);
 
   useEffect(() => {
     if (!visible || presenting.current) {
@@ -47,11 +60,23 @@ export function ActionSheet({
       },
       index => {
         presenting.current = false;
-        // The sheet is already gone at this point, so update the owner first
-        // and run the action on the state it leaves behind.
+        if (!mountedRef.current) {
+          return;
+        }
+        // UIAlertController does not emit a separate didDismiss event; give UIKit
+        // a brief settle window after `onClose()` before opening a follow-up modal.
         onClose();
-        ordered[index]?.onPress();
-        onDismissed?.();
+        if (settleTimerRef.current !== null) {
+          clearTimeout(settleTimerRef.current);
+        }
+        settleTimerRef.current = setTimeout(() => {
+          settleTimerRef.current = null;
+          if (!mountedRef.current) {
+            return;
+          }
+          ordered[index]?.onPress();
+          onDismissed?.();
+        }, 120);
       },
     );
   }, [cancelLabel, items, message, onClose, onDismissed, title, visible]);

@@ -1,6 +1,6 @@
 import { useCallback, useState } from 'react';
 import { RecentSessionsSheet } from '@/components/RecentSessionsSheet';
-import { sortedRecentSessions } from '@/core/chat/recent-sessions';
+import { sortedRecentSessions, type RecentSession } from '@/core/chat/recent-sessions';
 import type { ChatConnectionStatus } from '@/core/chat/chat-socket';
 import { useAppShell } from '@/features/app-shell';
 import { haptics } from '@/platform/haptics';
@@ -16,7 +16,8 @@ interface Props extends ScreenHeaderProps {
 }
 
 export function ChatScreenHeader({ status, agentId, threadId, onOpenRecent, ...header }: Props) {
-  const { drawerGroups, openConversation, reload } = useAppShell();
+  const { drawerGroups, openConversation, reload, pinThread, renameThread, deleteThread } =
+    useAppShell();
   const [open, setOpen] = useState(false);
   const openRecent = useCallback(() => {
     haptics.selection();
@@ -25,6 +26,14 @@ export function ChatScreenHeader({ status, agentId, threadId, onOpenRecent, ...h
     setOpen(true);
     reload();
   }, [reload, onOpenRecent]);
+  const resolveTarget = useCallback(
+    (item: RecentSession) => {
+      const group = drawerGroups.find(g => g.agentId === item.agentId);
+      const thread = group?.items.find(t => t.threadId === item.threadId);
+      return group && thread ? { group, thread } : null;
+    },
+    [drawerGroups],
+  );
   const t = useTokens();
   const statusColor =
     status === undefined
@@ -48,6 +57,18 @@ export function ChatScreenHeader({ status, agentId, threadId, onOpenRecent, ...h
           onSelect={item => {
             setOpen(false);
             openConversation(item.agentId, item.threadId, item.title);
+          }}
+          onPin={item => {
+            const target = resolveTarget(item);
+            if (target) pinThread(target.group, target.thread);
+          }}
+          onRename={(item, title) => {
+            const target = resolveTarget(item);
+            if (target) renameThread(target.group, target.thread, title);
+          }}
+          onDelete={item => {
+            const target = resolveTarget(item);
+            if (target) deleteThread(target.group, target.thread);
           }}
         />
       )}

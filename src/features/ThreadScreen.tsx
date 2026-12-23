@@ -81,7 +81,6 @@ import { readSettledPage, settledHistory } from '@/core/chat/settled-history';
 import { QueuedDrafts } from '@/components/QueuedDrafts';
 import { streamingFetch } from '@/platform/streaming-fetch';
 import { chatFileFromFrame } from '@/core/chat/chat-files';
-import { promptHeaderIndices } from '@/core/chat/prompt-headers';
 import { UserPromptCard } from '@/components/UserPromptCard';
 import { ImageViewer } from '@/components/ImageViewer';
 import { AgentAvatar } from '@/components/AgentAvatar';
@@ -95,6 +94,7 @@ import {
   reconciledHistoryPage,
   type HistorySnapshot,
 } from '@/core/chat/history-load';
+import { canExportReply } from '@/core/chat/export-content';
 import { stripCitationMarkers, type KnowledgeCitation } from '@/core/chat/knowledge-citations';
 import {
   isBypassPolicy,
@@ -148,6 +148,7 @@ import { markFreshChatRise } from '@/features/chat-entry';
 import { takeChatHandoff } from '@/features/chat-handoff';
 import { useImageAttachments } from '@/features/useImageAttachments';
 import { useThreadShare } from '@/features/useThreadShare';
+import { useReplyExport } from '@/features/useReplyExport';
 import { useToolLabel } from '@/features/tool-labels';
 import { stopReadAloud, useReadAloud, type ReadAloudPhase } from '@/features/read-aloud';
 import { VoiceModeScreen } from '@/features/VoiceModeScreen';
@@ -164,7 +165,7 @@ import { announce } from '@/platform/announce';
 import { haptics } from '@/platform/haptics';
 import { KeyboardInsetView, transcriptKeyboardDismissMode } from '@/platform/keyboard';
 import { confirmOpenAppActionUrl, confirmOpenHttpUrl } from '@/platform/linking';
-import { shareText, shareUrl } from '@/platform/share';
+import { shareUrl } from '@/platform/share';
 import {
   EASE_OUT,
   continuousCorners,
@@ -1588,7 +1589,6 @@ export function ThreadScreen() {
     // Reaching the top only pages history once the user scrolls: the list
     // starts at the top for a frame before it lands on the newest message.
     userDraggedRef.current = true;
-    dispatch({ type: 'collapsePrompt' });
     if (scrollEndTimerRef.current !== null) {
       clearTimeout(scrollEndTimerRef.current);
       scrollEndTimerRef.current = null;
@@ -1766,6 +1766,25 @@ export function ThreadScreen() {
     setNotice(text);
     AccessibilityInfo.announceForAccessibility(text);
   }, []);
+
+  const currentExpert = drawerGroups.find(group => group.agentId === agentId);
+  const currentSpeakerName =
+    currentExpert?.name ?? (agentId === 'main' ? strings.chat.agentName : agentId);
+  const realThreadTitle = chat.threadId
+    ? (currentExpert?.items.find(thread => thread.threadId === chat.threadId)?.title ??
+      (params.title &&
+      params.title !== currentSpeakerName &&
+      params.title !== currentExpert?.name &&
+      params.title !== agentId
+        ? params.title
+        : undefined))
+    : undefined;
+
+  const replyExport = useReplyExport({
+    threadTitle: realThreadTitle,
+    sessionGeneration,
+    flashNotice,
+  });
 
   // Share and Copy mint the link on first use; the More menu already told
   // what the page shows.
@@ -1971,32 +1990,20 @@ export function ThreadScreen() {
       </View>
     ) : null;
 
-  const togglePrompt = useCallback((id: string) => {
-    nearBottomRef.current = false;
-    dispatch({ type: 'togglePrompt', id });
-  }, []);
-
   const renderTurnBody = (item: ChatTurn, index: number) => {
     switch (item.kind) {
       case 'user': {
         const pendingId = item.steerPending ? item.id.slice('steer:'.length) : null;
         return (
-          <View
-            style={[
-              styles.stickyPrompt,
-              { backgroundColor: tokens.bg, borderBottomColor: tokens.borderSubtle },
-            ]}
-          >
+          <View style={styles.userBlock}>
             <UserTurnItem
-              id={item.id}
               text={item.text}
               attachments={item.attachments}
+              at={item.at}
               agentId={agentId}
               baseUrl={baseUrl}
               token={token}
               textScale={textScale}
-              expanded={chat.expandedPrompt === item.id}
-              toggle={togglePrompt}
               onImage={setViewerImage}
               onEdit={editInComposer}
             />
@@ -2092,6 +2099,8 @@ export function ThreadScreen() {
                   ? forkReply
                   : undefined
               }
+              onShare={replyExport.openShare}
+              exporting={replyExport.exportingId === item.id}
               readAloud={readAloud.available ? readAloud.toggle : undefined}
               readAloudPhase={readAloud.activeId === item.id ? readAloud.phase : null}
             />
@@ -2114,7 +2123,6 @@ export function ThreadScreen() {
 
   // Captions live inside the row above their message, so keys and the
   // virtualized layout stay one row per turn.
-  const stickyHeaders = useMemo(() => promptHeaderIndices(chat.turns), [chat.turns]);
   const separators = useMemo(
     () => timeSeparators(chat.turns.map(turnTime), now, strings.time),
     [chat.turns, now, strings.time],
@@ -2124,11 +2132,7 @@ export function ThreadScreen() {
     const separator = separators[index];
     return (
       <>
-        {separator ? (
-          <View style={{ backgroundColor: tokens.bg }}>
-            <TimeSeparator label={separator} />
-          </View>
-        ) : null}
+        {separator ? <TimeSeparator label={separator} /> : null}
         {renderTurnBody(item, index)}
       </>
     );
@@ -2165,7 +2169,10 @@ export function ThreadScreen() {
     ),
     [speakerName, expert?.iconName, expert?.iconUrl, expert?.color, tokens.textSecondary],
   );
-  const headerTitle = params.title || speakerName;
+  const currentThreadTitle = presentedThreadId
+    ? currentExpert?.items.find(item => item.threadId === presentedThreadId)?.title.trim()
+    : undefined;
+  const headerTitle = currentThreadTitle || params.title || speakerName;
   const headerSubtitle = [headerTitle !== speakerName ? speakerName : null, connectionLabel]
     .filter(Boolean)
     .join(' · ');
@@ -2232,7 +2239,6 @@ export function ThreadScreen() {
               contentInsetAdjustmentBehavior="automatic"
               ref={scrollRef}
               testID="chat-transcript"
-              stickyHeaderIndices={stickyHeaders}
               removeClippedSubviews={false}
               data={chat.turns}
               keyExtractor={turnKey}
@@ -2443,6 +2449,16 @@ export function ThreadScreen() {
         onDismissed={onShareMenuDismissed}
         testID="share-actions"
       />
+      <ActionSheet
+        visible={replyExport.menuVisible}
+        title={strings.chat.shareReplyTitle}
+        items={replyExport.menuItems}
+        cancelLabel={strings.common.cancel}
+        dismissLabel={strings.a11y.closeSheet}
+        onClose={replyExport.closeMenu}
+        onDismissed={replyExport.onMenuDismissed}
+        testID="reply-share-actions"
+      />
       {viewerImage ? (
         <ImageViewer image={viewerImage} onClose={() => setViewerImage(null)} />
       ) : null}
@@ -2517,27 +2533,23 @@ function promptBefore(
 // Completed turns keep their object identity across flushes, so these
 // memoized items skip re-rendering while the streaming tail updates.
 const UserTurnItem = memo(function UserTurnItem({
-  id,
   text,
   attachments,
+  at,
   agentId,
   baseUrl,
   token,
   textScale = 1,
-  expanded,
-  toggle,
   onImage,
   onEdit,
 }: {
   text: string;
   attachments?: TurnAttachment[];
+  at?: number;
   agentId: string;
   baseUrl: string | null;
   token: string | null;
   textScale?: number;
-  expanded: boolean;
-  id: string;
-  toggle: (id: string) => void;
   onImage: (image: BubbleImage) => void;
   onEdit: (text: string) => void;
 }) {
@@ -2574,8 +2586,7 @@ const UserTurnItem = memo(function UserTurnItem({
       images={images}
       attachmentNames={names}
       textScale={textScale}
-      expanded={expanded}
-      onToggle={() => toggle(id)}
+      at={at}
       onImage={onImage}
       onEdit={onEdit}
     />
@@ -2594,6 +2605,8 @@ const AssistantTurnItem = memo(function AssistantTurnItem({
   labelTool,
   onRegenerate,
   onFork,
+  onShare,
+  exporting = false,
   speaker,
   readAloud,
   readAloudPhase,
@@ -2612,6 +2625,8 @@ const AssistantTurnItem = memo(function AssistantTurnItem({
   /** Re-asks the same prompt; only the newest answer offers it. */
   onRegenerate?: () => void;
   onFork?: (id: string) => void;
+  onShare: (target: { id: string; text: string }) => void;
+  exporting?: boolean;
   speaker: string;
   /** Starts or stops reading a reply aloud; absent when the server has no TTS. */
   readAloud?: (id: string, markdown: string) => void;
@@ -2643,7 +2658,7 @@ const AssistantTurnItem = memo(function AssistantTurnItem({
     return () => clearTimeout(timer);
   }, [copied]);
 
-  const showActions = !streaming && visibleText.trim().length > 0;
+  const showActions = canExportReply(text, streaming);
   // A reply that is all code or links has nothing to say aloud.
   const speakable = readAloud !== undefined && showActions && speakableText(visibleText).length > 0;
   const readAloudLabel =
@@ -2695,12 +2710,15 @@ const AssistantTurnItem = memo(function AssistantTurnItem({
             label={strings.chat.shareReply}
             testID="reply-share"
             size={36}
-            onPress={() => {
-              haptics.selection();
-              void shareText(text);
-            }}
+            busy={exporting}
+            disabled={exporting}
+            onPress={() => onShare({ id, text })}
           >
-            <Share size={19} color={t.textTertiary} />
+            {exporting ? (
+              <ActivityIndicator size="small" color={t.textTertiary} />
+            ) : (
+              <Share size={19} color={t.textTertiary} />
+            )}
           </IconButton>
           {onFork ? (
             <IconButton
@@ -3214,7 +3232,7 @@ const styles = StyleSheet.create({
   olderLabel: { ...typeScale.footnote, fontWeight: '600' },
   footer: { gap: 20, marginTop: 20 },
   aiCaption: { ...typeScale.caption1, textAlign: 'center', paddingTop: 4 },
-  stickyPrompt: { paddingTop: 4, paddingBottom: 8, borderBottomWidth: StyleSheet.hairlineWidth },
+  userBlock: { alignSelf: 'stretch', alignItems: 'flex-end' },
   assistantBlock: {
     alignSelf: 'stretch',
   },

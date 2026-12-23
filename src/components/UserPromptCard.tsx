@@ -1,21 +1,21 @@
-import { ChevronDown, ChevronUp, Paperclip, Pencil } from 'lucide-react-native';
-import { Pressable, ScrollView, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
+import { Paperclip, Pencil } from 'lucide-react-native';
+import { Pressable, StyleSheet, Text, View } from 'react-native';
 
-import { IconButton } from '@/components/IconButton';
-import { SelectableText } from '@/platform/selectable-text';
+import { SpeakerLabel, type BubbleImage } from '@/components/ChatPieces';
 import { CopyButton } from '@/components/CopyButton';
-import type { BubbleImage } from '@/components/ChatPieces';
+import { IconButton } from '@/components/IconButton';
 import { useI18n } from '@/i18n/I18nProvider';
 import { RemoteImage } from '@/platform/remote-image';
-import { continuousCorners, layout, radius, scaleType, typeScale, useTokens } from '@/theme';
+import { SelectableText } from '@/platform/selectable-text';
+import { continuousCorners, radius, scaleType, typeScale, useTokens } from '@/theme';
+import { messageTimeLabel } from '@/utils/time-separators';
 
 interface PromptProps {
   text: string;
   images: BubbleImage[];
   attachmentNames: string[];
   textScale: number;
-  expanded: boolean;
-  onToggle: () => void;
+  at?: number;
   onEdit: (text: string) => void;
   onImage: (image: BubbleImage) => void;
 }
@@ -25,148 +25,176 @@ export function UserPromptCard({
   images,
   attachmentNames,
   textScale,
-  expanded,
-  onToggle,
+  at,
   onEdit,
   onImage,
 }: PromptProps) {
   const t = useTokens();
   const { t: strings } = useI18n();
-  const { height } = useWindowDimensions();
-  const names = [...images.map(image => image.label), ...attachmentNames];
-  const preview = [text, ...names].filter(Boolean).join(' · ');
-  const countLabel = names.length ? strings.attachments.count(names.length) : undefined;
-  const Chevron = expanded ? ChevronUp : ChevronDown;
+  const hasText = text.trim().length > 0;
+  const timeLabel = messageTimeLabel(at);
+  const showMeta = Boolean(timeLabel) || hasText;
+
   return (
-    <View
-      style={[
-        styles.card,
-        { backgroundColor: t.fill, borderColor: t.borderSubtle, maxHeight: height * 0.42 },
-      ]}
-    >
-      <View style={styles.header}>
-        <Pressable
-          accessibilityRole="button"
-          accessibilityState={{ expanded }}
-          accessibilityLabel={[strings.chat.speakerYou, preview, countLabel]
-            .filter(Boolean)
-            .join(', ')}
-          testID="chat-user-bubble"
-          onPress={onToggle}
-          style={styles.summary}
-        >
-          <Text
-            numberOfLines={expanded ? 1 : 2}
-            style={[
-              scaleType(typeScale.subheadline, textScale),
-              styles.preview,
-              { color: t.textPrimary },
-            ]}
-          >
-            {expanded ? strings.chat.speakerYou : preview}
-          </Text>
-          {!expanded && countLabel ? (
-            <View
-              style={styles.count}
-              accessibilityLabel={countLabel}
-              testID="chat-prompt-attachment-count"
-            >
-              <Paperclip size={14} color={t.textSecondary} />
-              <Text style={[typeScale.caption1, { color: t.textSecondary }]}>{names.length}</Text>
-            </View>
-          ) : null}
-          <Chevron size={16} color={t.textSecondary} />
-        </Pressable>
-        {expanded && text.trim().length > 0 ? (
-          <>
-            <IconButton
-              testID="chat-prompt-edit"
-              label={strings.chat.editMessage}
-              onPress={() => onEdit(text)}
-            >
-              <Pencil size={16} color={t.textSecondary} />
-            </IconButton>
-            <CopyButton
-              text={text}
-              label={strings.chat.copyMessage}
-              copiedLabel={strings.chat.copied}
-              testID="chat-prompt-copy"
-              size={layout.hitTarget}
-            />
-          </>
+    <View style={styles.container}>
+      <SpeakerLabel label={strings.chat.speakerYou} header />
+      <View
+        testID="chat-user-bubble"
+        style={[styles.bubble, { backgroundColor: t.fill, borderColor: t.borderSubtle }]}
+      >
+        {images.length > 0 ? (
+          <View style={styles.images} testID="chat-bubble-images">
+            {images.map((image, index) => (
+              <Pressable
+                key={`${image.uri}-${index}`}
+                accessibilityRole="imagebutton"
+                accessibilityLabel={image.label}
+                onPress={() => onImage(image)}
+                testID={`chat-bubble-image-${index}`}
+              >
+                <RemoteImage
+                  uri={image.uri}
+                  headers={image.headers}
+                  contentFit="cover"
+                  style={styles.thumb}
+                />
+              </Pressable>
+            ))}
+          </View>
+        ) : null}
+        {text ? (
+          <SelectableText
+            text={text}
+            style={[scaleType(typeScale.reading, textScale), styles.text, { color: t.textPrimary }]}
+          />
+        ) : null}
+        {attachmentNames.length > 0 ? (
+          <View style={styles.attachments} testID="chat-bubble-attachments">
+            {attachmentNames.map((name, index) => (
+              <View
+                key={`${name}-${index}`}
+                style={[
+                  styles.attachmentChip,
+                  { backgroundColor: t.overlaySubtle, borderColor: t.borderSubtle },
+                ]}
+              >
+                <Paperclip size={13} color={t.textSecondary} />
+                <Text
+                  numberOfLines={1}
+                  ellipsizeMode="middle"
+                  style={[typeScale.footnote, styles.attachmentName, { color: t.textSecondary }]}
+                >
+                  {name}
+                </Text>
+              </View>
+            ))}
+          </View>
         ) : null}
       </View>
-      {expanded ? (
-        <ScrollView
-          testID="chat-prompt-expanded"
-          nestedScrollEnabled
-          directionalLockEnabled
-          bounces={false}
-          overScrollMode="never"
-          showsHorizontalScrollIndicator={false}
-          showsVerticalScrollIndicator={false}
-          keyboardShouldPersistTaps="handled"
-          style={styles.scroll}
-          contentContainerStyle={styles.body}
+      {showMeta ? (
+        <View
+          style={[styles.metaRow, hasText ? styles.metaRowWithActions : styles.metaRowTimeOnly]}
+          testID="chat-user-meta"
         >
-          {text ? (
-            <SelectableText
-              text={text}
-              style={[scaleType(typeScale.reading, textScale), { color: t.textBody }]}
-            />
-          ) : null}
-          {images.length ? (
-            <View style={styles.images} testID="chat-bubble-images">
-              {images.map((image, index) => (
-                <Pressable
-                  key={index}
-                  accessibilityRole="imagebutton"
-                  accessibilityLabel={image.label}
-                  onPress={() => onImage(image)}
-                  testID={`chat-bubble-image-${index}`}
-                >
-                  <RemoteImage
-                    uri={image.uri}
-                    headers={image.headers}
-                    contentFit="cover"
-                    style={styles.thumb}
-                  />
-                </Pressable>
-              ))}
-            </View>
-          ) : null}
-          {attachmentNames.map((name, index) => (
-            <Text key={index} style={[typeScale.footnote, { color: t.textSecondary }]}>
-              {name}
+          {timeLabel ? (
+            <Text
+              testID="chat-user-time"
+              style={[
+                typeScale.caption1,
+                hasText ? styles.timestampWithActions : null,
+                { color: t.textTertiary },
+              ]}
+            >
+              {timeLabel}
             </Text>
-          ))}
-        </ScrollView>
+          ) : null}
+          {hasText ? (
+            <>
+              <CopyButton
+                text={text}
+                label={strings.chat.copyMessage}
+                copiedLabel={strings.chat.copied}
+                testID="chat-prompt-copy"
+                size={32}
+              />
+              <IconButton
+                testID="chat-prompt-edit"
+                label={strings.chat.editMessage}
+                size={32}
+                onPress={() => onEdit(text)}
+              >
+                <Pencil size={15} color={t.textSecondary} strokeWidth={1.8} />
+              </IconButton>
+            </>
+          ) : null}
+        </View>
       ) : null}
     </View>
   );
 }
 
 const styles = StyleSheet.create({
-  card: {
-    borderRadius: radius.card,
-    ...continuousCorners,
-    borderWidth: StyleSheet.hairlineWidth,
-    overflow: 'hidden',
+  container: {
+    alignSelf: 'stretch',
+    alignItems: 'flex-end',
   },
-  header: { flexDirection: 'row', alignItems: 'center' },
-  count: { flexDirection: 'row', alignItems: 'center', gap: 3, flexShrink: 0 },
-  summary: {
-    flex: 1,
+  bubble: {
+    alignSelf: 'flex-end',
+    maxWidth: '86%',
+    borderRadius: radius.bubble,
+    ...continuousCorners,
+    borderWidth: 1,
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+    gap: 8,
+  },
+  text: {
+    flexShrink: 1,
+  },
+  images: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 6,
+  },
+  thumb: {
+    width: 80,
+    height: 80,
+    borderRadius: radius.card,
+  },
+  attachments: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 6,
+  },
+  attachmentChip: {
     flexDirection: 'row',
     alignItems: 'center',
-    minHeight: layout.hitTarget,
-    gap: 8,
-    paddingVertical: 6,
-    paddingHorizontal: 12,
+    gap: 4,
+    maxWidth: '100%',
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+    borderRadius: radius.pill,
+    ...continuousCorners,
+    borderWidth: StyleSheet.hairlineWidth,
   },
-  preview: { flex: 1, fontWeight: '500' },
-  scroll: { flexGrow: 0, flexShrink: 1 },
-  body: { paddingHorizontal: 12, paddingBottom: 12, gap: 8 },
-  images: { flexDirection: 'row', flexWrap: 'wrap', gap: 6 },
-  thumb: { width: 72, height: 72, borderRadius: radius.card },
+  attachmentName: {
+    flexShrink: 1,
+  },
+  metaRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'flex-end',
+    gap: 2,
+    marginTop: 2,
+  },
+  metaRowWithActions: {
+    marginRight: -6,
+  },
+  metaRowTimeOnly: {
+    marginRight: 4,
+    marginTop: 4,
+  },
+  timestampWithActions: {
+    marginRight: 4,
+  },
 });
